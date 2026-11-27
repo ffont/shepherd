@@ -383,7 +383,7 @@ void Sequencer::wsMessageReceived (const juce::String& serializedMessage)
 
 void Sequencer::initializeWS() {
     wsServer.setSequencerPointer(this);
-    wsServer.startThread(0);
+    wsServer.startThread(juce::Thread::Priority::low);
 }
 
 bool Sequencer::midiOutputDeviceAlreadyInitialized(const juce::String& deviceName)
