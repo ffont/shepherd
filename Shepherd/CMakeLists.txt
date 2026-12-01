@@ -26,9 +26,15 @@ add_subdirectory(${SHEPHERD_JUCE_DIR} JUCE)
 set(SHEPHERD_IOS_OPTIONS)
 set(SHEPHERD_PLUGINHOST_AU TRUE)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    # On iOS PLUGINHOST_AU would also add the Inter-App Audio entitlement, which hosting AUv3 doesn't need and which
-    # wildcard provisioning profiles don't allow: AU hosting is enabled with JUCE_PLUGINHOST_AU and CoreAudioKit instead
-    set(SHEPHERD_PLUGINHOST_AU FALSE)
+    # On iOS PLUGINHOST_AU also adds the Inter-App Audio entitlement, which is what gives the app access to the AUv3
+    # extensions installed in the system (without it AudioComponentFindNext finds Apple's Audio Units only). Wildcard
+    # provisioning profiles (and free developer accounts) don't allow that entitlement: building with
+    # -DSHEPHERD_IOS_INTER_APP_AUDIO=OFF signs with them, but then only Apple's Audio Units are available.
+    option(SHEPHERD_IOS_INTER_APP_AUDIO "Inter-App Audio entitlement on iOS (needed to find AUv3 plugins)" ON)
+    if(NOT SHEPHERD_IOS_INTER_APP_AUDIO)
+        set(SHEPHERD_PLUGINHOST_AU FALSE)  # AU hosting is still enabled with JUCE_PLUGINHOST_AU and CoreAudioKit
+        message(WARNING "No Inter-App Audio entitlement: the app will not find third-party AUv3 plugins")
+    endif()
     set(SHEPHERD_IOS_OPTIONS
         TARGETED_DEVICE_FAMILY 2  # iPad
         IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
@@ -67,7 +73,8 @@ target_sources(Shepherd PRIVATE
     Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp
     Source/ui/ShepherdWidgets.cpp
-    Source/ui/ClipEditor.cpp)
+    Source/ui/ClipEditor.cpp
+    Source/ui/KeyboardPanel.cpp)
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui)
 
@@ -83,7 +90,7 @@ target_compile_definitions(Shepherd PRIVATE
     SHEPHERD_NATIVE_UI=1)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    target_link_libraries(Shepherd PRIVATE "-framework CoreAudioKit")  # AUv3 views (PLUGINHOST_AU is off on iOS, see above)
+    target_link_libraries(Shepherd PRIVATE "-framework CoreAudioKit")  # AUv3 views (also when PLUGINHOST_AU is off, see above)
 endif()
 
 target_link_libraries(Shepherd PRIVATE

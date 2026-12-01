@@ -27,6 +27,7 @@
 #endif
 
 #define INTERNAL_OUTPUT_MIDI_DEVICE_NAME "ShpInternalOutput"
+#define ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME "ShpOnScreenKeyboard"  // Input device of the native UI's keyboard (no real MIDI device)
 
 #define ACTION_ADDRESS_TRANSPORT "/transport"
 #define ACTION_ADDRESS_TRANSPORT_PLAY_STOP "/transport/playStop"

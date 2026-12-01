@@ -233,7 +233,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             notify ("Duplicated scene: " + juce::String (selectedScene + 1));
         }
     };
-    // Modifier buttons: a quick tap without using them latches them (Rec: records on the selected track instead)
+    // Modifier buttons: a quick tap without using them latches them (Rec: stops recording if any clip records)
     for (auto* button : { &recordButton, &clearButton, &doubleButton, &quantizeButton, &undoButton })
     {
         button->onPressedChanged = [this, button] (bool pressed)
@@ -247,7 +247,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                 return;
             if (button == &recordButton)
             {
-                globalRecord();
+                recordTapped();
                 return;
             }
             const auto modifier = button == &clearButton ? Modifier::clear : button == &doubleButton ? Modifier::doubleClip
@@ -255,8 +255,9 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             latchedModifier = latchedModifier == modifier ? Modifier::none : modifier;
         };
     }
+    keysButton.onTap = [this] { showKeyboard (keyboardPanel == nullptr); };
     for (auto* button : { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton, &clearButton,
-                          &doubleButton, &quantizeButton, &undoButton, &duplicateButton })
+                          &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton })
         addAndMakeVisible (button);
 
     for (auto* label : { &tempoLabel, &positionLabel })
@@ -285,6 +286,7 @@ ShepherdUI::~ShepherdUI()
     if (audioEngine != nullptr)
         audioEngine->onMessage = nullptr;
     floatingPanels.clear();
+    keyboardPanel.reset();
     sheet.reset();
     closingSheets.clear();
 }
@@ -302,18 +304,28 @@ void ShepherdUI::resized()
     const int gap = 6;
     auto left = b.removeFromLeft (juce::jlimit (80, 120, b.getWidth() / 10));
     b.removeFromLeft (gap);
+    if (keyboardPanel != nullptr)
+    {
+        // The keyboard at the bottom, below the grid and the scene buttons
+        keyboardPanel->setBounds (b.removeFromBottom (juce::jlimit (140, 220, getHeight() * 22 / 100)).expanded (4, 0).withBottom (getHeight()));
+        b.removeFromBottom (gap);
+    }
     auto right = b.removeFromRight (juce::jlimit (70, 110, b.getWidth() / 11));
     b.removeFromRight (gap);
 
-    auto knobRow = b.removeFromTop (juce::jlimit (46, 64, b.getHeight() / 13));
+    // The top rows keep their size when the keyboard is shown
+    const int fullHeight = left.getHeight();
+    auto knobRow = b.removeFromTop (juce::jlimit (46, 64, fullHeight / 13));
     b.removeFromTop (gap);
     const int knobWidth = knobRow.getWidth() / 8;
     for (auto& knob : knobs)
         knob.setBounds (knobRow.removeFromLeft (knobWidth));
 
-    display.setBounds (b.removeFromTop (juce::jlimit (48, 64, b.getHeight() / 12)));
+    const int heightBelowKnobs = fullHeight - (b.getY() - left.getY());
+    display.setBounds (b.removeFromTop (juce::jlimit (48, 64, heightBelowKnobs / 12)));
     b.removeFromTop (gap);
-    auto trackRow = b.removeFromTop (juce::jlimit (34, 46, b.getHeight() / 14));
+    const int heightBelowDisplay = fullHeight - (b.getY() - left.getY());
+    auto trackRow = b.removeFromTop (juce::jlimit (34, 46, heightBelowDisplay / 14));
     b.removeFromTop (gap);
     const int trackWidth = trackRow.getWidth() / 8;
     for (auto& button : trackButtons)
@@ -328,10 +340,10 @@ void ShepherdUI::resized()
     for (int i = 0; i < 8; ++i)
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
-    // Left column: 10 buttons
-    std::array<LedButton*, 10> leftButtons { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton,
-                                             &clearButton, &doubleButton, &quantizeButton, &undoButton, &duplicateButton };
-    const int buttonHeight = (left.getHeight() - gap * 9) / 10;
+    // Left column: 11 buttons
+    std::array<LedButton*, 11> leftButtons { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton,
+                                             &clearButton, &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton };
+    const int buttonHeight = (left.getHeight() - gap * ((int) leftButtons.size() - 1)) / (int) leftButtons.size();
     for (auto* button : leftButtons)
     {
         button->setBounds (left.removeFromTop (buttonHeight));
@@ -344,7 +356,10 @@ void ShepherdUI::resized()
 
 juce::Rectangle<int> ShepherdUI::sheetBounds() const
 {
-    // Over the grid and the scene buttons, below the first rows of clips
+    // Over the grid and the scene buttons, below the first rows of clips (the first one only when the keyboard is
+    // shown, above it, so that the sheet has room)
+    if (keyboardPanel != nullptr)
+        return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, grid.getY() + grid.getHeight() / 8, getWidth() - 4, keyboardPanel->getY() - 4);
     const int top = grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
     return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, top, getWidth() - 4, getHeight());
 }
@@ -527,7 +542,9 @@ void ShepherdUI::update()
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
     }
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
-    recordButton.setLed (anyRecording || recordButton.isPressed() ? ShepherdColours::red : ShepherdColours::control, recordButton.isPressed());
+    const bool recordLatched = latchedModifier == Modifier::record && ! recordButton.isPressed();
+    recordButton.setLed (anyRecording || recordButton.isPressed() || recordLatched ? ShepherdColours::red : ShepherdColours::control, recordLatched);
+    keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     metronomeButton.setLed ((bool) sess.getProperty (ShepherdIDs::metronomeOn, true) ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     const int fixedLength = sess.getProperty (ShepherdIDs::fixedLengthRecordingBars, 0);
     fixedLengthButton.setLabel (fixedLength > 0 ? "Fixed\n" + juce::String (fixedLength) + (fixedLength == 1 ? " bar" : " bars") : "Fixed");
@@ -696,8 +713,15 @@ void ShepherdUI::padTapped (int track, int scene)
     switch (modifier)
     {
         case Modifier::record:
+        {
+            // Record on/off in the clip; its track is selected so that it plays the input while recording
             clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene);
+            if (track != selectedTrack)
+                selectTrack (track);
+            const bool stopping = clip.recording || clip.cuedToRecord;
+            notify ((stopping ? "Stop recording clip: " : "Record clip: ") + name);
             break;
+        }
         case Modifier::clear:
             if (! clip.isEmpty())
             {
@@ -756,10 +780,17 @@ void ShepherdUI::selectTrack (int track)
     update();
 }
 
-void ShepherdUI::globalRecord()
+void ShepherdUI::recordTapped()
 {
-    // In the selected track, record on/off in the clip that plays (or is cued to record); in the other tracks, stop
-    // recording (and clear record cues), as in the Push2 controller
+    // Tap on Rec: while clips record (or are cued to record), stop them; otherwise latch Rec, so that the next clip
+    // tapped records (tap Rec again to cancel)
+    if (latchedModifier == Modifier::record)
+    {
+        latchedModifier = Modifier::none;
+        update();
+        return;
+    }
+    bool stopped = false;
     const auto tracks = ShepherdModel::getTracks (state());
     for (int t = 0; t < (int) tracks.size(); ++t)
     {
@@ -767,26 +798,52 @@ void ShepherdUI::globalRecord()
         for (int s = 0; s < (int) clips.size(); ++s)
         {
             const auto clip = ClipInfo::fromState (clips[(size_t) s]);
-            if (t == selectedTrack)
-            {
-                if (clip.playing || clip.cuedToRecord)
-                {
-                    clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, t, s);
-                    break;
-                }
-            }
-            else if (clip.recording || clip.cuedToRecord)
+            if ((clip.recording || clip.cuedToRecord) && ! clip.cuedToStopRecording)
             {
                 clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, t, s);
+                stopped = true;
             }
         }
     }
+    if (stopped)
+    {
+        notify ("Stop recording");
+    }
+    else
+    {
+        latchedModifier = Modifier::record;
+        notify ("Tap a clip to record in it");
+    }
+    update();
+}
+
+void ShepherdUI::showKeyboard (bool shouldShow)
+{
+    if (shouldShow == (keyboardPanel != nullptr))
+        return;
+    if (shouldShow)
+    {
+        keyboardPanel = std::make_unique<KeyboardPanel>();
+        keyboardPanel->onMidiMessage = [this] (const juce::MidiMessage& message) { sequencer.addOnScreenKeyboardMessage (message); };
+        addAndMakeVisible (*keyboardPanel);
+        notify ("Keyboard: plays track " + juce::String (selectedTrack + 1));
+    }
+    else
+    {
+        keyboardPanel.reset();  // Sends the note offs of the keys being played
+    }
+    resized();
+    // Floating panels (plugin UIs) stay on top
+    for (auto& panel : floatingPanels)
+        panel->toFront (false);
+    update();
 }
 
 void ShepherdUI::openTrackPanel (int track)
 {
     if (audioEngine == nullptr || ! juce::isPositiveAndBelow (track, (int) ShepherdModel::getTracks (state()).size()))
         return;
+    audioEngine->scanPlugins();  // Plugins installed since the last scan (the scan doesn't instantiate them)
     auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track);
     panel->showPluginEditor = [this] (std::shared_ptr<PluginSlot> slot, const juce::String& title) { showPluginEditor (slot, title); };
     panel->closePluginEditor = [this] (PluginSlot* slot)

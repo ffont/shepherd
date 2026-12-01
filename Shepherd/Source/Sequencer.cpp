@@ -463,7 +463,7 @@ void Sequencer::initializeMIDIInputs()
                 } else {
                     midiInDevices.add(midiDeviceData);
                 }
-            } else {
+            } else if (hwDevice->getMidiInputDeviceName() != ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME) {
                 // If device is already initialized, then re-initialize it and replace existing one
                 auto initializedMidiDevice = getMidiInputDeviceData(hwDevice->getMidiInputDeviceName());
                 
@@ -633,6 +633,21 @@ MidiInputDeviceData* Sequencer::initializeMidiInputDevice(juce::String deviceNam
 {
     JUCE_ASSERT_MESSAGE_THREAD
     
+    if (deviceName == ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME){
+        // The native UI's keyboard: a MidiInputDeviceData without an actual midi device, whose collector receives the
+        // messages from addOnScreenKeyboardMessage
+        MidiInputDeviceData* deviceData = new MidiInputDeviceData();
+        deviceData->buffer.ensureSize(MIDI_BUFFER_MIN_BYTES);
+        deviceData->collector.ensureStorageAllocated(MIDI_BUFFER_MIN_BYTES);
+        deviceData->identifier = ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME;
+        deviceData->name = ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME;
+        deviceData->device = nullptr;
+        if (sampleRate > 0){
+            deviceData->collector.reset(sampleRate);
+        }
+        return deviceData;
+    }
+    
     auto midiInputs = juce::MidiInput::getAvailableDevices();
     juce::String inDeviceIdentifier = "";
     for (int i=0; i<midiInputs.size(); i++){
@@ -679,6 +694,22 @@ MidiInputDeviceData* Sequencer::getMidiInputDeviceData(juce::String deviceName)
     // instead of setting a flag, but this optimization is probably not necessary.
     shouldTryInitializeMidiInputs = true;
     return nullptr;
+}
+
+void Sequencer::addOnScreenKeyboardMessage(const juce::MidiMessage& message)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (sampleRate <= 0){
+        return;  // The collectors are reset when the audio starts (they need the sample rate)
+    }
+    for (auto deviceData: midiInDevices){
+        if (deviceData != nullptr && deviceData->name == ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME){
+            auto timedMessage = message;
+            timedMessage.setTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001);
+            deviceData->collector.addMessageToQueue(timedMessage);
+            return;
+        }
+    }
 }
 
 void Sequencer::collectorsRetrieveLatestBlockOfMessages(int sliceNumSamples)
@@ -825,6 +856,22 @@ void Sequencer::initializeHardwareDevices()
                                                                                   INTERNAL_OUTPUT_MIDI_DEVICE_NAME,
                                                                                   channel), -1, nullptr);
     }
+    #endif
+    
+    #if SHEPHERD_NATIVE_UI
+    // The on-screen keyboard of the native UI, as an input device
+    hardwareDevicesState.addChild(ShepherdHelpers::createInputHardwareDevice("On-screen keyboard",
+                                                                             "Keys",
+                                                                             ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME,
+                                                                             ShepherdDefaults::controlChangeMessagesAreRelative,
+                                                                             ShepherdDefaults::allowedMidiInputChannel,
+                                                                             ShepherdDefaults::allowNoteMessages,
+                                                                             ShepherdDefaults::allowControllerMessages,
+                                                                             ShepherdDefaults::allowPitchBendMessages,
+                                                                             ShepherdDefaults::allowAftertouchMessages,
+                                                                             ShepherdDefaults::allowChannelPressureMessages,
+                                                                             "",
+                                                                             ""), -1, nullptr);
     #endif
     
     // Now do create the actual HardwareDevice objects

@@ -143,6 +143,8 @@ public:
     // Plugins found on the system (Audio Units, including AUv3)
     const std::vector<juce::PluginDescription>& getInstrumentPlugins() const { return instrumentPlugins; }
     const std::vector<juce::PluginDescription>& getEffectPlugins() const { return effectPlugins; }
+    /** Finds the installed plugins again (on the message thread; e.g. AUv3s installed while the app runs). */
+    void scanPlugins();
 
     juce::AudioDeviceManager& getDeviceManager() { return deviceManager; }
 
@@ -152,7 +154,6 @@ private:
     struct TrackRender;
     class SineSynth;
 
-    void scanPlugins();
     void rebuild();
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
@@ -182,6 +183,16 @@ private:
     int currentBlockSize = 0;
     bool needsRebuild = false;
     juce::String lastDeviceSignature;
+
+    /** The metronome's sound: a short sine "click" per tick (higher on the first beat of the bar). Audio thread. */
+    struct MetronomeClick
+    {
+        void start (bool high, double sampleRate);
+        void render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels);
+        double phase = 0.0, phaseIncrement = 0.0;
+        float level = 0.0f, decay = 0.0f;
+        int samplesLeft = 0;
+    } metronomeClick;
 
     juce::ValueTree state;
 

@@ -457,6 +457,42 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         for (int c = 0; c < outputs; ++c)
             buffer.addFrom (c, startSample, trackBuffer, outputs == 1 ? 0 : c, 0, numSamples);
     }
+
+    // Metronome: a click for each tick of the sequencer's metronome (its MIDI notes; the high one is above 72)
+    int position = 0;
+    for (const auto metadata : sequencer.getLastSliceMetronomeMidiBuffer())
+    {
+        const auto message = metadata.getMessage();
+        if (! message.isNoteOn())
+            continue;
+        const int tickPosition = juce::jlimit (0, numSamples, metadata.samplePosition);
+        metronomeClick.render (buffer, startSample + position, tickPosition - position, outputs);
+        position = tickPosition;
+        metronomeClick.start (message.getNoteNumber() > 72, currentSampleRate);
+    }
+    metronomeClick.render (buffer, startSample + position, numSamples - position, outputs);
+}
+
+void TrackAudioEngine::MetronomeClick::start (bool high, double sampleRate)
+{
+    // 1760 Hz on the first beat of the bar, 1320 Hz on the others, decaying in about 40 ms
+    phase = 0.0;
+    phaseIncrement = juce::MathConstants<double>::twoPi * (high ? 1760.0 : 1320.0) / sampleRate;
+    level = high ? 0.45f : 0.3f;
+    samplesLeft = (int) (0.04 * sampleRate);
+    decay = std::pow (0.001f, 1.0f / (float) juce::jmax (1, samplesLeft));  // -60 dB at the end
+}
+
+void TrackAudioEngine::MetronomeClick::render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels)
+{
+    for (int i = 0; i < numSamples && samplesLeft > 0; ++i, --samplesLeft)
+    {
+        const float sample = level * (float) std::sin (phase);
+        phase += phaseIncrement;
+        level *= decay;
+        for (int c = 0; c < numChannels; ++c)
+            buffer.addSample (c, startSample + i, sample);
+    }
 }
 
 //==============================================================================

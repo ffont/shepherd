@@ -245,9 +245,12 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   track panel; long press: input monitoring on/off.
 - The 8x8 clip grid (tracks in columns, scenes in rows, with the pad colours of the Push2 controller): each clip shows
   its notes, a playhead and its length. Long press a clip to open the clip editor. Scene buttons on the right.
-- Play, Rec (tap: global record; hold + tap a clip: record on/off in that clip), Metro, Fixed (cycles fixed lengths
-  of 1 to 8 bars; long press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip) and
-  Duplicate (scene).
+- Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
+  plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
+  press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene) and Keys.
+- Keys shows an on-screen keyboard at the bottom (multitouch, velocity from where the key is touched, octave
+  buttons). It is the "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it,
+  and clips recording record it.
 - Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,
   quantization, BPM multiplier, view scale, grid, view; selected note: note, start, duration, micro time, chance,
   velocity; generator: algorithm and its parameters, tap the first knob to generate) and buttons (play, record,
@@ -260,6 +263,9 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   bypass, move, remove), scrolling horizontally when there are many; and the gain and a level meter. "Audio
   settings" chooses the audio device and its inputs and outputs.
 
+The metronome (Metro button, and the count in) clicks in the app's audio output (higher on the first beat of the bar),
+besides sending its MIDI notes to the `metronomeMidiDevice` of the settings file, if any.
+
 New sessions have 8 tracks and 8 scenes. The app defines internal output devices ("Internal ch N") played by a
 simple sine synth, so it makes sound without hardware; `hardwareDevices.json` (in `~/Documents/Shepherd` on macOS and
 in the app's Documents folder on iPad, which is visible in the Files app) adds real MIDI devices. Output devices can
@@ -270,6 +276,11 @@ The tracks' audio (source, effects, gain) is stored in the session, in a `TRACK_
 `TRACK` (plugin states are stored when the session is saved). The audio engine is `TrackAudioEngine`; the audio thread
 and the message thread share the engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it
 while it renders a block, and the message thread while it changes engine objects (actions, timers, plugin swaps).
+
+On iPad the app needs the Inter-App Audio entitlement to find the AUv3 plugins installed in the system (without it,
+only Apple's Audio Units are found). Wildcard provisioning profiles and free developer accounts don't allow it: to sign
+with them, build with `CMAKE_ARGS=-DSHEPHERD_IOS_INTER_APP_AUDIO=OFF` (no third-party AUv3s). The plugin list is
+scanned again when a track panel opens.
 
 Building (needs CMake and Ninja, and Xcode for the iPad):
 

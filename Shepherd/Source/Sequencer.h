@@ -90,8 +90,14 @@ public:
     /** For the audio engine of the native app (audio thread, holding the engine lock): the MIDI that the track with
         this index rendered in the last slice (nullptr if there is no such track). */
     juce::MidiBuffer* getTrackLastSliceMidiBuffer (int trackIndex);
+    /** For the audio engine of the native app (audio thread, holding the engine lock): the metronome ticks of the last
+        slice (note ons, the high note on the first beat of the bar), also during the count in. */
+    const juce::MidiBuffer& getLastSliceMetronomeMidiBuffer() const { return midiMetronomeMessages; }
     /** Whether a track's MIDI goes to its output hardware device (message thread). */
     void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
+    /** MIDI from the native UI's on-screen keyboard (message thread). It comes in as the MIDI of the "On-screen
+        keyboard" input device: the tracks monitoring their input play it, and clips recording record it. */
+    void addOnScreenKeyboardMessage (const juce::MidiMessage& message);
 
     // Other useful public functions
     juce::File getDataLocation();

@@ -18,10 +18,11 @@
     - The 8x8 clip grid (tracks in columns, scenes in rows) with the clip
       states of the Push2 pads, the notes of each clip, a playhead and the
       length; and a button per scene to play it. Long press a clip to edit it.
-    - Transport and action buttons: Play, Rec (tap: record on the selected
-      track; hold or latch + tap a clip: record on/off in that clip),
-      Metronome, Fixed length, Setup, and Delete, Double, Quantize and Undo
-      (tap to latch, or hold, then tap a clip), Duplicate (scene).
+    - Transport and action buttons: Play, Rec (tap to latch, or hold, then
+      tap a clip: record on/off in that clip; tap while recording: stop
+      recording), Metronome, Fixed length, Setup, and Delete, Double,
+      Quantize and Undo (tap to latch, or hold, then tap a clip), Duplicate
+      (scene), and Keys (on-screen keyboard).
     - Panels that slide up from the bottom: the clip editor and the track
       panel (output, instrument plugin, effects, gain and level).
 
@@ -40,6 +41,7 @@
 #include "PushDisplay.h"
 #include "ClipEditor.h"
 #include "TrackPanel.h"
+#include "KeyboardPanel.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -103,7 +105,8 @@ private:
     void padTapped (int track, int scene);
     void sceneTapped (int scene);
     void selectTrack (int track);
-    void globalRecord();
+    void recordTapped();
+    void showKeyboard (bool shouldShow);
     void notify (const juce::String& text) { display.showNotification (text); }
 
     // Panels from the bottom
@@ -146,13 +149,14 @@ private:
     std::array<LedButton, 8> sceneButtons;
     LedButton playButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Metro" }, fixedLengthButton { "Fixed" };
     LedButton setupButton { "Setup" }, clearButton { "Delete" }, doubleButton { "Double" }, quantizeButton { "Quantize" };
-    LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" };
+    LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" }, keysButton { "Keys" };
     juce::Label tempoLabel, positionLabel;
 
     std::unique_ptr<BottomSheet> sheet;
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
+    std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;
