@@ -309,7 +309,9 @@ void TrackAudioEngine::scanPlugins()
     {
         if (format->getName() != "AudioUnit")
             continue;
-        for (const auto& identifier : format->searchPathsForPlugins ({}, true, false))
+        // true: also the plugins that must be instantiated asynchronously, i.e. all AUv3s (loadPlugin creates them
+        // asynchronously)
+        for (const auto& identifier : format->searchPathsForPlugins ({}, true, true))
         {
             juce::PluginDescription description;
             description.fileOrIdentifier = identifier;
