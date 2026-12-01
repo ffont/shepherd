@@ -24,7 +24,11 @@ set(SHEPHERD_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/JUCE" CACHE PATH "JU
 add_subdirectory(${SHEPHERD_JUCE_DIR} JUCE)
 
 set(SHEPHERD_IOS_OPTIONS)
+set(SHEPHERD_PLUGINHOST_AU TRUE)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # On iOS PLUGINHOST_AU would also add the Inter-App Audio entitlement, which hosting AUv3 doesn't need and which
+    # wildcard provisioning profiles don't allow: AU hosting is enabled with JUCE_PLUGINHOST_AU and CoreAudioKit instead
+    set(SHEPHERD_PLUGINHOST_AU FALSE)
     set(SHEPHERD_IOS_OPTIONS
         TARGETED_DEVICE_FAMILY 2  # iPad
         IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
@@ -45,7 +49,7 @@ juce_add_gui_app(Shepherd
     ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png
     MICROPHONE_PERMISSION_ENABLED TRUE   # Audio inputs (external devices' audio)
     MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs."
-    PLUGINHOST_AU TRUE
+    PLUGINHOST_AU ${SHEPHERD_PLUGINHOST_AU}
     ${SHEPHERD_IOS_OPTIONS})
 
 juce_generate_juce_header(Shepherd)
@@ -77,6 +81,10 @@ target_compile_definitions(Shepherd PRIVATE
     CREATE_INTERNAL_HW_OUTPUT_DEVICES=1  # "Internal ch N" output devices, played by the built-in test synth
     JUCE_PLUGINHOST_AU=1               # Hosting Audio Units (AUv3 on iOS) as instruments and effects
     SHEPHERD_NATIVE_UI=1)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_link_libraries(Shepherd PRIVATE "-framework CoreAudioKit")  # AUv3 views (PLUGINHOST_AU is off on iOS, see above)
+endif()
 
 target_link_libraries(Shepherd PRIVATE
     juce::juce_audio_basics
