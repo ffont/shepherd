@@ -281,6 +281,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 ShepherdUI::~ShepherdUI()
 {
     stopTimer();
+    debugStressTimer.reset();
     if (audioEngine != nullptr)
         audioEngine->onMessage = nullptr;
     floatingPanels.clear();
@@ -863,6 +864,96 @@ juce::Image ShepherdUI::createSnapshot (float scale)
     return createComponentSnapshot (getLocalBounds(), true, scale);
 }
 
+void ShepherdUI::debugStressStep (juce::Random& random)
+{
+    const int track = random.nextInt (8), scene = random.nextInt (4);
+    switch (random.nextInt (16))
+    {
+        case 0: clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene); break;
+        case 1: sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (80 + random.nextInt (80)) }); break;
+        case 2: clipAction (ACTION_ADDRESS_CLIP_SET_LENGTH, track, scene, { juce::String (1 + random.nextInt (16)) }); break;
+        case 3:
+        {
+            auto* eventData = new juce::DynamicObject();
+            eventData->setProperty ("type", (int) SequenceEventType::note);
+            eventData->setProperty ("midiNote", 48 + random.nextInt (24));
+            eventData->setProperty ("midiVelocity", 0.8);
+            eventData->setProperty ("timestamp", random.nextInt (32) * 0.25);
+            eventData->setProperty ("duration", 0.25 + random.nextInt (4) * 0.25);
+            eventData->setProperty ("utime", 0.0);
+            eventData->setProperty ("chance", 1.0);
+            auto* data = new juce::DynamicObject();
+            data->setProperty ("action", "addEvent");
+            data->setProperty ("eventData", juce::var (eventData));
+            clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, track, scene, { juce::JSON::toString (juce::var (data), true) });
+            break;
+        }
+        case 4:
+        {
+            const auto notes = ClipInfo::getNoteEvents (ShepherdModel::getClip (state(), track, scene));
+            if (! notes.empty())
+            {
+                auto* data = new juce::DynamicObject();
+                data->setProperty ("action", "removeEvent");
+                data->setProperty ("eventUUID", notes[(size_t) random.nextInt ((int) notes.size())].uuid);
+                clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, track, scene, { juce::JSON::toString (juce::var (data), true) });
+            }
+            break;
+        }
+        case 5: clipAction (random.nextBool() ? ACTION_ADDRESS_CLIP_DOUBLE : ACTION_ADDRESS_CLIP_UNDO, track, scene); break;
+        case 6: clipAction (ACTION_ADDRESS_CLIP_QUANTIZE, track, scene, { random.nextBool() ? "0.25" : "0" }); break;
+        case 7: sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { juce::String (scene) }); break;
+        case 8: if (random.nextInt (20) == 0) sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); break;
+        case 9: if (audioEngine != nullptr) audioEngine->setGain (track, -24.0f + (float) random.nextInt (24)); break;
+        case 10:
+            if (audioEngine != nullptr && random.nextInt (4) == 0)
+                audioEngine->addEffect (track, BuiltInEffects::getTypes()[random.nextInt (BuiltInEffects::getTypes().size())]);
+            break;
+        case 11:
+            if (audioEngine != nullptr)
+            {
+                const auto audio = audioEngine->getTrackAudioState (track, false);
+                if (audio.getNumChildren() > 0)
+                {
+                    const auto effect = audio.getChild (random.nextInt (audio.getNumChildren()));
+                    const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+                    const auto specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
+                    switch (random.nextInt (4))
+                    {
+                        case 0: audioEngine->removeEffect (track, uuid); break;
+                        case 1: audioEngine->moveEffect (track, uuid, random.nextBool() ? 1 : -1); break;
+                        case 2: audioEngine->setEffectBypassed (track, uuid, random.nextBool()); break;
+                        default:
+                            if (! specs.empty())
+                            {
+                                const auto& spec = specs[(size_t) random.nextInt ((int) specs.size())];
+                                audioEngine->setEffectParameter (track, uuid, spec.id, spec.minimum + random.nextFloat() * (spec.maximum - spec.minimum));
+                            }
+                            break;
+                    }
+                }
+            }
+            break;
+        case 12:
+            if (audioEngine != nullptr && random.nextInt (10) == 0)
+            {
+                // Only Apple's (other plugins may show dialogs)
+                std::vector<juce::PluginDescription> plugins;
+                for (const auto& description : audioEngine->getInstrumentPlugins())
+                    if (description.manufacturerName == "Apple" || description.fileOrIdentifier.contains ("appl"))
+                        plugins.push_back (description);
+                if (random.nextBool() && ! plugins.empty())
+                    audioEngine->setInstrument (track, plugins[(size_t) random.nextInt ((int) plugins.size())]);
+                else
+                    audioEngine->setSource (track, random.nextBool() ? "device" : "plugin");
+            }
+            break;
+        case 13: selectTrack (track); break;
+        case 14: if (random.nextInt (150) == 0) sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { "0" }); break;
+        default: clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene); break;
+    }
+}
+
 void ShepherdUI::setUpDebugHooks()
 {
     // Debug hooks (environment variables, for development on the Mac):
@@ -942,6 +1033,20 @@ void ShepherdUI::setUpDebugHooks()
             safe->sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { "0" });
             safe->sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
         });
+    }
+    // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check
+    // the threading with ThreadSanitizer (SHEPHERD_DEBUG_STRESS_SEED: the random seed)
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_STRESS", {}) == "1")
+    {
+        struct StressTimer : juce::Timer
+        {
+            std::function<void()> callback;
+            void timerCallback() override { callback(); }
+        };
+        auto timer = std::make_unique<StressTimer>();
+        timer->callback = [this, random = std::make_shared<juce::Random> (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_STRESS_SEED", "7").getLargeIntValue())] { debugStressStep (*random); };
+        timer->startTimer (20);
+        debugStressTimer = std::move (timer);
     }
     const auto snapshotPath = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_SNAPSHOT", {});
     if (snapshotPath.isNotEmpty())

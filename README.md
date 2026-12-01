@@ -288,7 +288,19 @@ Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips wit
 `SHEPHERD_DEBUG_PAGE=setup` opens the setup page, `SHEPHERD_DEBUG_SNAPSHOT=<png>` renders the UI to a PNG and quits
 (after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`),
 `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` opens the clip editor, `SHEPHERD_DEBUG_TRACK_PANEL=<track>` opens the track
-panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`).
+panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`),
+`SHEPHERD_DEBUG_STRESS=1` performs random actions every 20 ms (clips, notes, tempo, effects, Apple's instrument
+plugins, session loads; `SHEPHERD_DEBUG_STRESS_SEED` sets the seed).
+
+ThreadSanitizer build (run it after threading changes, with the stress hook):
+
+```
+cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+      -DCMAKE_C_FLAGS="-fsanitize=thread" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+cmake --build build-tsan --target Shepherd
+SHEPHERD_DEBUG_STRESS=1 SHEPHERD_DEBUG_DEMO=1 SHEPHERD_DEBUG_SNAPSHOT=/tmp/s.png SHEPHERD_DEBUG_SNAPSHOT_DELAY=60000 \
+      ./build-tsan/Shepherd_artefacts/Debug/Shepherd.app/Contents/MacOS/Shepherd 2>&1 | grep -A30 ThreadSanitizer
+```
 
 Not there yet: MIDI routing and device setup from the UI, per-track MIDI effects.
 

@@ -12,3 +12,4 @@ shepherd.code-workspace
 test.py
 Shepherd/build/
 Shepherd/build-ios/
+Shepherd/build-tsan/

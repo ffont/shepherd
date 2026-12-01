@@ -130,6 +130,8 @@ private:
     void modifierUsed();
 
     void setUpDebugHooks();
+    void debugStressStep (juce::Random& random);
+    std::unique_ptr<juce::Timer> debugStressTimer;
 
     Sequencer& sequencer;
     TrackAudioEngine* audioEngine = nullptr;
