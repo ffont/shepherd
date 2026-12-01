@@ -41,6 +41,8 @@ juce_add_gui_app(Shepherd
     COMPANY_NAME "ffont"
     BUNDLE_ID com.ffont.Shepherd
     VERSION ${PROJECT_VERSION}
+    ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png    # 8x8 clip grid in the track colours (Resources/make_icon.py)
+    ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png
     MICROPHONE_PERMISSION_ENABLED TRUE   # Audio inputs (external devices' audio)
     MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs."
     PLUGINHOST_AU TRUE

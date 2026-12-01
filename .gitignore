@@ -13,3 +13,4 @@ test.py
 Shepherd/build/
 Shepherd/build-ios/
 Shepherd/build-tsan/
+Shepherd/build-release/
