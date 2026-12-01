@@ -39,8 +39,7 @@
 #include "ShepherdWidgets.h"
 #include "PushDisplay.h"
 #include "ClipEditor.h"
-
-class TrackAudioEngine;
+#include "TrackPanel.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -114,6 +113,10 @@ private:
     void closeSheet();
     juce::Rectangle<int> sheetBounds() const;
     ClipEditor* getClipEditor() const;
+    void showFloatingPanel (const juce::String& title, std::unique_ptr<juce::Component> content, std::shared_ptr<PluginSlot> slot = {});
+    void closeFloatingPanel (FloatingPanel* panel);
+    void showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce::String& title);
+    void showAudioSettings();
     bool isTrackPanelOpenFor (int track) const;
 
     /** Performs an action on a clip (with the track and clip UUIDs, and the extra parameters). */
@@ -147,6 +150,7 @@ private:
     std::unique_ptr<BottomSheet> sheet;
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
+    std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;

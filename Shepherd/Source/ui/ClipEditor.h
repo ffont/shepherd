@@ -17,7 +17,8 @@
 
     And a piano roll: tap an empty cell to add a note (of the grid's length),
     tap a note to select it, double tap it to delete it, drag it to move it
-    (time and pitch), drag its left or right edge to change its start or end.
+    (time and pitch), drag its left or right edge to change its start or end;
+    tap the selected note to unselect it.
     Drag the empty area or the keyboard (or scroll) to move the view, pinch to
     zoom.
 
@@ -85,7 +86,8 @@ private:
         bool dragged = false;
         double dragViewStart = 0.0;
         int dragLowestNote = 0;
-        juce::String lastAddedNote;  // A double tap on an empty cell must not delete the note its first tap added
+        juce::String lastAddedNote;
+        juce::String tappedSelectedNote;  // The touch started on the note that was selected  // A double tap on an empty cell must not delete the note its first tap added
     };
 
     // Helpers to read the clip and send actions

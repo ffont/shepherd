@@ -5,6 +5,7 @@
 #include "Sequencer.h"
 #if SHEPHERD_NATIVE_UI
 #include "ShepherdUI.h"
+#include "TrackAudioEngine.h"
 #else
 #include "DevelopmentUIComponent.h"
 #endif
@@ -40,7 +41,13 @@ public:
         internalSynthCombinedBuffer.ensureSize(MIDI_BUFFER_MIN_BYTES * 10);
         samplerCombinedBuffer.ensureSize(MIDI_BUFFER_MIN_BYTES * 10);
         
+        #if SHEPHERD_NATIVE_UI
+        // The tracks' audio: hosted instruments and effects, external devices' audio inputs, gains and meters
+        audioEngine = std::make_unique<TrackAudioEngine> (sequencer, deviceManager);
+        int numInputChannels = 2;
+        #else
         int numInputChannels = 0;
+        #endif
         int numOutputChannels = 2;
         
         // Some platforms require permissions to open input channels so request that here
@@ -65,7 +72,7 @@ public:
         
         // Add debug UI components
         #if SHEPHERD_NATIVE_UI
-        ui = std::make_unique<ShepherdUI> (sequencer);
+        ui = std::make_unique<ShepherdUI> (sequencer, audioEngine.get());
         addAndMakeVisible (*ui);
         setSize (1180, 820);
         #elif SHEPHERD_DEV_UI
@@ -82,6 +89,10 @@ public:
     ~MainComponent() override
     {
         shutdownAudio();
+        #if SHEPHERD_NATIVE_UI
+        ui.reset();
+        audioEngine.reset();
+        #endif
     }
     
     void actionListenerCallback (const juce::String &message) override
@@ -99,20 +110,33 @@ public:
     void prepareToPlay (int samplesPerBlockExpected, double sampleRate) override
     {
         std::cout << "Prepare to play called with samples per block " << samplesPerBlockExpected << " and sample rate " << sampleRate << std::endl;
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         sineSynth.setCurrentPlaybackSampleRate (sampleRate);
         sequencer.prepareSequencer(samplesPerBlockExpected, sampleRate);
+        #if SHEPHERD_NATIVE_UI
+        numActiveInputChannels = 0;
+        if (auto* device = deviceManager.getCurrentAudioDevice())
+            numActiveInputChannels = device->getActiveInputChannels().countNumberOfSetBits();
+        audioEngine->prepareToPlay (samplesPerBlockExpected, sampleRate);
+        #endif
     }
     
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferToFill) override
     {
-        bufferToFill.clearActiveBufferRegion();
-        
         int sliceNumSamples = bufferToFill.numSamples;
         // The message thread holds this lock only briefly (actions, timers); see ShepherdHelpers::getEngineLock
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         sequencer.getNextMIDISlice(sliceNumSamples);
-        
-        #if SHEPHERD_TEST_SYNTH
+
+        #if SHEPHERD_NATIVE_UI
+        // The buffer holds the audio input; the engine renders and mixes the tracks (the internal test devices
+        // play a sine synth per track)
+        audioEngine->process (*bufferToFill.buffer, bufferToFill.startSample, sliceNumSamples, numActiveInputChannels);
+        #else
+        bufferToFill.clearActiveBufferRegion();
+        #endif
+
+        #if SHEPHERD_TEST_SYNTH && ! SHEPHERD_NATIVE_UI
         // All buffers are combined into a single buffer which is then sent to the synth
         internalSynthCombinedBuffer.clear();
         for (auto deviceData: *sequencer.getMidiOutDevices()){
@@ -129,6 +153,10 @@ public:
     
     void releaseResources() override
     {
+        #if SHEPHERD_NATIVE_UI
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        audioEngine->releaseResources();
+        #endif
     }
 
     void paint (juce::Graphics& g) override
@@ -160,7 +188,9 @@ private:
     int nSynthVoices = 32;
     
     #if SHEPHERD_NATIVE_UI
+    std::unique_ptr<TrackAudioEngine> audioEngine;
     std::unique_ptr<ShepherdUI> ui;  // Created after the sequencer (and destroyed before it)
+    int numActiveInputChannels = 0;
     #elif SHEPHERD_DEV_UI
     // Only for desktop app UI
     DevelopmentUIComponent devUiComponent;

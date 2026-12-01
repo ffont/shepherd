@@ -68,6 +68,8 @@ public:
             setContentOwned (new MainComponent(), true);
 
            #if JUCE_IOS || JUCE_ANDROID
+            // Landscape only (also set in the app's Info.plist)
+            juce::Desktop::getInstance().setOrientationsEnabled (juce::Desktop::rotatedClockwise | juce::Desktop::rotatedAntiClockwise);
             setFullScreen (true);
             juce::Desktop::getInstance().setKioskModeComponent (this, false);  // Hides the status bar
            #else

@@ -236,21 +236,40 @@ my local development setup:
 sequencer state directly (on the message thread, through `Sequencer::performAction`, the same actions that the Push2
 controller sends). It does not need the Push2Controller or the WebSocket server. The UI follows the Push2 controller:
 
-- 8 endless knobs at the top (drag up/down or use the mouse wheel; tap to "press" them). In the session page, knob N
-  changes the length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed
-  length, fixed velocity, metronome, the built-in test synth, and save/load a session (turn to pick the slot, tap to
-  save or load).
-- A simulated Push2 display (960x160, drawn like `Push2Controller/utils.py`): playing clips with their progress,
-  length and notes, the knob titles and values in the setup page, the track labels (output device, `+` when the
-  track monitors its input) and notifications.
-- Track buttons (tap: select the track, which also monitors its input; long press: input monitoring on/off), the 8x8 clip grid (tracks in columns, scenes in rows,
-  with the pad colours of the Push2 controller) and scene buttons.
-- Play, Rec (tap: global record; hold + tap a clip: record on/off in that clip), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long press: off),
-  Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip) and Duplicate (scene).
+- 8 endless knobs at the top (drag up/down or use the mouse wheel; tap to "press" them) and, below them, a slim
+  display with what each knob does (title and value) and notifications. In the session page, knob N changes the
+  length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed length, fixed
+  velocity, metronome, the built-in test synth, and save/load a session (turn to pick the slot, tap to save or load).
+- Track buttons with the track's output device; the selected one is black, the others in the track colour, and a dot
+  shows input monitoring. Tap: select the track (it also monitors its input); tap the selected track: open its
+  track panel; long press: input monitoring on/off.
+- The 8x8 clip grid (tracks in columns, scenes in rows, with the pad colours of the Push2 controller): each clip shows
+  its notes, a playhead and its length. Long press a clip to open the clip editor. Scene buttons on the right.
+- Play, Rec (tap: global record; hold + tap a clip: record on/off in that clip), Metro, Fixed (cycles fixed lengths
+  of 1 to 8 bars; long press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip) and
+  Duplicate (scene).
+- Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,
+  quantization, BPM multiplier, view scale, grid, view; selected note: note, start, duration, micro time, chance,
+  velocity; generator: algorithm and its parameters, tap the first knob to generate) and buttons (play, record,
+  quantize, double, clear, undo, delete note, generate, grid). Piano roll: tap an empty cell to add a note, tap a
+  note to select it (tap again to unselect), double tap to delete it, drag it to move it, drag its edges to change
+  its start and end; drag the empty area to scroll, pinch or scroll to zoom.
+- Track panel (slides up from the bottom), from left to right: the source, either the external device (its MIDI
+  output and the audio inputs where its audio comes in) or an instrument plugin (Audio Units, AUv3 on iPad, with a
+  button to show its UI); the effects (built-in filter, delay, reverb, drive and compressor, and effect plugins;
+  bypass, move, remove), scrolling horizontally when there are many; and the gain and a level meter. "Audio
+  settings" chooses the audio device and its inputs and outputs.
 
 New sessions have 8 tracks and 8 scenes. The app defines internal output devices ("Internal ch N") played by a
 simple sine synth, so it makes sound without hardware; `hardwareDevices.json` (in `~/Documents/Shepherd` on macOS and
-in the app's Documents folder on iPad, which is visible in the Files app) adds real MIDI devices.
+in the app's Documents folder on iPad, which is visible in the Files app) adds real MIDI devices. Output devices can
+have an `"audioInputChannels"` property (e.g. `"1-2"` or `"3"`): the audio interface inputs where their audio comes
+in, mixed in the tracks that play them (a track can also choose its own inputs).
+
+The tracks' audio (source, effects, gain) is stored in the session, in a `TRACK_AUDIO` child at the end of each
+`TRACK` (plugin states are stored when the session is saved). The audio engine is `TrackAudioEngine`; the audio thread
+and the message thread share the engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it
+while it renders a block, and the message thread while it changes engine objects (actions, timers, plugin swaps).
 
 Building (needs CMake and Ninja, and Xcode for the iPad):
 
@@ -267,10 +286,11 @@ TEAM_ID=<team id> ./build_ios.sh --device --install   # connected iPad
 
 Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips with notes and starts playing,
 `SHEPHERD_DEBUG_PAGE=setup` opens the setup page, `SHEPHERD_DEBUG_SNAPSHOT=<png>` renders the UI to a PNG and quits
-(after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`).
+(after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`),
+`SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` opens the clip editor, `SHEPHERD_DEBUG_TRACK_PANEL=<track>` opens the track
+panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`).
 
-Not there yet: editing clips (notes) from the UI, MIDI routing and device setup, hosting AUv3 instruments, an audio
-mixer and track effects.
+Not there yet: MIDI routing and device setup from the UI, per-track MIDI effects.
 
 ### Push2Controller
 

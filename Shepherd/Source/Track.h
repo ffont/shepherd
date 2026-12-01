@@ -69,6 +69,9 @@ public:
     
     void setInputMonitoring(bool enabled);
     
+    /** Whether the track's MIDI goes to its output hardware device (off when it plays a hosted instrument). */
+    void setSendMidiToOutputDevice (bool shouldSend) { sendMidiToOutputDevice = shouldSend; }
+
     void clearMidiBuffers();
     juce::MidiBuffer* getLastSliceMidiBuffer();
     void writeLastSliceMidiBufferToHardwareDeviceMidiBuffer();
@@ -82,6 +85,7 @@ private:
     juce::CachedValue<bool> inputMonitoring;
     
     HardwareDevice* outputHwDevice = nullptr;
+    std::atomic<bool> sendMidiToOutputDevice { true };
     void setOutputHardwareDevice(HardwareDevice* device);
     
     juce::MidiBuffer lastSliceMidiBuffer;

@@ -87,6 +87,12 @@ public:
         (see defines_shepherd.h, e.g. ACTION_ADDRESS_CLIP_PLAY_STOP with the track and clip UUIDs). */
     void performAction (const juce::String& action, const juce::StringArray& parameters);
     
+    /** For the audio engine of the native app (audio thread, holding the engine lock): the MIDI that the track with
+        this index rendered in the last slice (nullptr if there is no such track). */
+    juce::MidiBuffer* getTrackLastSliceMidiBuffer (int trackIndex);
+    /** Whether a track's MIDI goes to its output hardware device (message thread). */
+    void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
+
     // Other useful public functions
     juce::File getDataLocation();
     bool shouldRenderWithInternalSynth() { return renderWithInternalSynth;}

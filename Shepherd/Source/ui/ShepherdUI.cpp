@@ -269,6 +269,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     tempoLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
+    if (audioEngine != nullptr)
+        audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
     setUpDebugHooks();
     // Select the first track (only the selected track monitors its input, as in the Push2 controller)
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->selectTrack (0); });
@@ -279,6 +281,9 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 ShepherdUI::~ShepherdUI()
 {
     stopTimer();
+    if (audioEngine != nullptr)
+        audioEngine->onMessage = nullptr;
+    floatingPanels.clear();
     sheet.reset();
     closingSheets.clear();
 }
@@ -457,7 +462,10 @@ void ShepherdUI::update()
     // Pulses follow the beats while playing (otherwise 2 per second)
     const float pulsePhase = playing ? (float) position : (float) nowSeconds() * 2.0f;
 
-    display.update (getKnobs());
+    const auto knobInfo = getKnobs();
+    display.update (knobInfo);
+    for (size_t i = 0; i < knobs.size(); ++i)
+        knobs[i].setDisplay (knobInfo[i].position, knobInfo[i].colour, knobInfo[i].title.isNotEmpty());
 
     // Clip grid (the colours of the Push2 pads in ClipTriggeringMode, and the notes of each clip)
     const auto* editor = getClipEditor();
@@ -547,15 +555,17 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getSetupKnobs() const
     const int fixedVelocity = st.getProperty (ShepherdIDs::fixedVelocity, -1);
     const bool metronomeOn = sess.getProperty (ShepherdIDs::metronomeOn, true);
     const bool testSynthOn = st.getProperty (ShepherdIDs::renderWithInternalSynth, true);
+    const double bpm = sess.getProperty (ShepherdIDs::bpm, 120.0);
+    const int meter = sess.getProperty (ShepherdIDs::meter, 4);
     return {{
-        { "TEMPO", juce::String ((double) sess.getProperty (ShepherdIDs::bpm, 120.0), 1) },
-        { "METER", juce::String ((int) sess.getProperty (ShepherdIDs::meter, 4)) + " beats" },
-        { "FIXED LENGTH", fixedLength > 0 ? juce::String (fixedLength) + " bars" : juce::String ("Off") },
-        { "FIXED VELOCITY", fixedVelocity > 0 ? juce::String (fixedVelocity) : juce::String ("Off") },
-        { "METRONOME", metronomeOn ? "On" : "Off", metronomeOn ? ShepherdColours::green : ShepherdColours::white },
-        { "TEST SYNTH", testSynthOn ? "On" : "Off", testSynthOn ? ShepherdColours::green : ShepherdColours::white },
-        { "SAVE SESSION", juce::String (saveSlot), ShepherdColours::orange },
-        { "LOAD SESSION", juce::String (loadSlot), ShepherdColours::orange },
+        { "TEMPO", juce::String (bpm, 1), ShepherdColours::white, (float) ((bpm - 10.0) / 290.0) },
+        { "METER", juce::String (meter) + " beats", ShepherdColours::white, (float) (meter - 1) / 15.0f },
+        { "FIXED LENGTH", fixedLength > 0 ? juce::String (fixedLength) + " bars" : juce::String ("Off"), ShepherdColours::white, (float) fixedLength / 16.0f },
+        { "FIXED VELOCITY", fixedVelocity > 0 ? juce::String (fixedVelocity) : juce::String ("Off"), ShepherdColours::white, (float) juce::jmax (0, fixedVelocity) / 127.0f },
+        { "METRONOME", metronomeOn ? "On" : "Off", metronomeOn ? ShepherdColours::green : ShepherdColours::white, metronomeOn ? 1.0f : 0.0f },
+        { "TEST SYNTH", testSynthOn ? "On" : "Off", testSynthOn ? ShepherdColours::green : ShepherdColours::white, testSynthOn ? 1.0f : 0.0f },
+        { "SAVE SESSION", juce::String (saveSlot), ShepherdColours::orange, (float) saveSlot / 99.0f },
+        { "LOAD SESSION", juce::String (loadSlot), ShepherdColours::orange, (float) loadSlot / 99.0f },
     }};
 }
 
@@ -632,6 +642,8 @@ void ShepherdUI::knobTapped (int knob)
         return;
     if (knob == 6)
     {
+        if (audioEngine != nullptr)
+            audioEngine->storePluginStates();
         sequencer.performAction (ACTION_ADDRESS_SETTINGS_SAVE_SESSION, { juce::String (saveSlot) });
         notify ("Saved session " + juce::String (saveSlot));
     }
@@ -772,7 +784,78 @@ void ShepherdUI::globalRecord()
 
 void ShepherdUI::openTrackPanel (int track)
 {
-    notify ("Track " + juce::String (track + 1) + " panel: coming soon");
+    if (audioEngine == nullptr || ! juce::isPositiveAndBelow (track, (int) ShepherdModel::getTracks (state()).size()))
+        return;
+    auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track);
+    panel->showPluginEditor = [this] (std::shared_ptr<PluginSlot> slot, const juce::String& title) { showPluginEditor (slot, title); };
+    panel->closePluginEditor = [this] (PluginSlot* slot)
+    {
+        for (auto& floating : floatingPanels)
+            if (floating->getSlot() == slot)
+                return closeFloatingPanel (floating.get());
+    };
+    panel->showAudioSettings = [this] { showAudioSettings(); };
+    showSheet (std::move (panel));
+    trackPanelTrack = track;
+}
+
+void ShepherdUI::showFloatingPanel (const juce::String& title, std::unique_ptr<juce::Component> content, std::shared_ptr<PluginSlot> slot)
+{
+    auto panel = std::make_unique<FloatingPanel> (title, std::move (content), std::move (slot));
+    auto* raw = panel.get();
+    panel->onClose = [this, raw] { closeFloatingPanel (raw); };
+    addAndMakeVisible (*panel);
+    panel->fitToContent (true);
+    floatingPanels.push_back (std::move (panel));
+}
+
+void ShepherdUI::closeFloatingPanel (FloatingPanel* panel)
+{
+    // Deleted asynchronously (this can be called from one of its buttons)
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this), panel]
+    {
+        if (safe == nullptr)
+            return;
+        auto& panels = safe->floatingPanels;
+        panels.erase (std::remove_if (panels.begin(), panels.end(), [panel] (const auto& p) { return p.get() == panel; }), panels.end());
+    });
+}
+
+void ShepherdUI::showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce::String& title)
+{
+    if (slot == nullptr || slot->instance == nullptr)
+        return;
+    for (auto& panel : floatingPanels)
+    {
+        if (panel->getSlot() == slot.get())
+        {
+            panel->toFront (true);
+            return;
+        }
+    }
+    std::unique_ptr<juce::Component> editor (slot->instance->hasEditor() ? slot->instance->createEditorIfNeeded() : nullptr);
+    if (editor == nullptr)
+        editor = std::make_unique<juce::GenericAudioProcessorEditor> (*slot->instance);
+    if (editor->getWidth() <= 0 || editor->getHeight() <= 0)
+        editor->setSize (480, 320);
+    showFloatingPanel (title, std::move (editor), slot);
+}
+
+void ShepherdUI::showAudioSettings()
+{
+    if (audioEngine == nullptr)
+        return;
+    for (auto& panel : floatingPanels)
+    {
+        if (dynamic_cast<juce::AudioDeviceSelectorComponent*> (panel->getChildComponent (0)) != nullptr)
+        {
+            panel->toFront (true);
+            return;
+        }
+    }
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (audioEngine->getDeviceManager(), 0, 16, 2, 2, false, false, false, false);
+    selector->setSize (520, 420);
+    showFloatingPanel ("Audio settings", std::move (selector));
 }
 
 juce::Image ShepherdUI::createSnapshot (float scale)
@@ -802,11 +885,28 @@ void ShepherdUI::setUpDebugHooks()
     if (trackPanel > 0)
         juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), trackPanel]
         {
-            if (safe != nullptr)
+            if (safe == nullptr)
+                return;
+            // SHEPHERD_DEBUG_TRACK_EFFECTS=<type>,<type>... adds effects (built-in types, or "plugin:<name>")
+            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it
+            if (auto* engine = safe->audioEngine)
             {
-                safe->selectTrack (trackPanel - 1);
-                safe->openTrackPanel (trackPanel - 1);
+                const auto instrument = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {});
+                for (const auto& description : engine->getInstrumentPlugins())
+                    if (instrument.isNotEmpty() && description.name.containsIgnoreCase (instrument))
+                        { engine->setInstrument (trackPanel - 1, description); break; }
+                for (const auto& type : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_EFFECTS", {}), ",", ""))
+                {
+                    if (! type.startsWith ("plugin:"))
+                        engine->addEffect (trackPanel - 1, type);
+                    else
+                        for (const auto& description : engine->getEffectPlugins())
+                            if (description.name.containsIgnoreCase (type.fromFirstOccurrenceOf (":", false, false)))
+                                { engine->addEffect (trackPanel - 1, "plugin", &description); break; }
+                }
             }
+            safe->selectTrack (trackPanel - 1);
+            safe->openTrackPanel (trackPanel - 1);
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEMO", {}) == "1")
     {

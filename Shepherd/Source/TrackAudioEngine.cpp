@@ -1,0 +1,943 @@
+/*
+  ==============================================================================
+
+    TrackAudioEngine.cpp
+
+  ==============================================================================
+*/
+
+#include "TrackAudioEngine.h"
+#include "SynthAudioSource.h"
+
+//==============================================================================
+// Built-in effects
+
+juce::String BuiltInEffects::getName (const juce::String& type)
+{
+    if (type == "filter") return "Filter";
+    if (type == "delay") return "Delay";
+    if (type == "reverb") return "Reverb";
+    if (type == "drive") return "Drive";
+    if (type == "compressor") return "Compressor";
+    return type;
+}
+
+std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::String& type)
+{
+    if (type == "filter")
+        return { { "mode", "Mode", "", 0.0f, 2.0f, 0.0f, -1.0f, { "LP", "HP", "BP" } },
+                 { "cutoff", "Cutoff", " Hz", 20.0f, 20000.0f, 2000.0f, 1000.0f },
+                 { "resonance", "Reso", "", 0.3f, 10.0f, 0.707f, 1.5f } };
+    if (type == "delay")
+        return { { "time", "Time", " ms", 10.0f, 2000.0f, 375.0f, 400.0f },
+                 { "feedback", "Feedback", " %", 0.0f, 95.0f, 35.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 30.0f } };
+    if (type == "reverb")
+        return { { "size", "Size", " %", 0.0f, 100.0f, 50.0f },
+                 { "damping", "Damping", " %", 0.0f, 100.0f, 50.0f },
+                 { "width", "Width", " %", 0.0f, 100.0f, 100.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 25.0f } };
+    if (type == "drive")
+        return { { "drive", "Drive", " dB", 0.0f, 36.0f, 12.0f },
+                 { "tone", "Tone", " Hz", 500.0f, 20000.0f, 8000.0f, 4000.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "compressor")
+        return { { "threshold", "Threshold", " dB", -60.0f, 0.0f, -18.0f },
+                 { "ratio", "Ratio", ":1", 1.0f, 20.0f, 4.0f, 4.0f },
+                 { "attack", "Attack", " ms", 0.1f, 100.0f, 10.0f, 10.0f },
+                 { "release", "Release", " ms", 10.0f, 1000.0f, 150.0f, 150.0f },
+                 { "makeup", "Makeup", " dB", 0.0f, 24.0f, 0.0f } };
+    return {};
+}
+
+namespace
+{
+    /** A view of the first numSamples of the first two channels of a buffer (no allocation). */
+    juce::dsp::AudioBlock<float> stereoBlock (juce::AudioBuffer<float>& buffer, int numSamples)
+    {
+        return juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, (size_t) juce::jmin (2, buffer.getNumChannels()))
+                                                    .getSubBlock (0, (size_t) numSamples);
+    }
+
+    class FilterEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double sampleRate, int maximumBlockSize) override
+        {
+            filter.prepare ({ sampleRate, (juce::uint32) maximumBlockSize, 2 });
+            filter.reset();
+        }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            const int mode = juce::roundToInt (getParameter (0));
+            filter.setType (mode == 1 ? juce::dsp::StateVariableTPTFilterType::highpass
+                          : mode == 2 ? juce::dsp::StateVariableTPTFilterType::bandpass : juce::dsp::StateVariableTPTFilterType::lowpass);
+            filter.setCutoffFrequency (juce::jlimit (20.0f, 20000.0f, getParameter (1)));
+            filter.setResonance (juce::jmax (0.1f, getParameter (2)));
+            auto block = stereoBlock (buffer, numSamples);
+            filter.process (juce::dsp::ProcessContextReplacing<float> (block));
+        }
+        void reset() override { filter.reset(); }
+    private:
+        juce::dsp::StateVariableTPTFilter<float> filter;
+    };
+
+    class DelayEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double newSampleRate, int) override
+        {
+            sampleRate = newSampleRate;
+            lines.setSize (2, (int) (sampleRate * 2.1) + 1);
+            lines.clear();
+            writePosition = 0;
+            smoothedTime.reset (sampleRate, 0.15);
+            smoothedTime.setCurrentAndTargetValue (getParameter (0));
+        }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            const int length = lines.getNumSamples();
+            const float feedback = getParameter (1) * 0.01f, mix = getParameter (2) * 0.01f;
+            smoothedTime.setTargetValue (getParameter (0));
+            const int channels = juce::jmin (2, buffer.getNumChannels());
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float delaySamples = juce::jlimit (1.0f, (float) length - 2.0f, smoothedTime.getNextValue() * 0.001f * (float) sampleRate);
+                float readPosition = (float) writePosition - delaySamples;
+                if (readPosition < 0.0f)
+                    readPosition += (float) length;
+                const int index = (int) readPosition;
+                const float fraction = readPosition - (float) index;
+                for (int c = 0; c < channels; ++c)
+                {
+                    auto* line = lines.getWritePointer (c);
+                    const float delayed = line[index] + fraction * (line[(index + 1) % length] - line[index]);
+                    auto* data = buffer.getWritePointer (c);
+                    line[writePosition] = data[i] + delayed * feedback;
+                    data[i] = data[i] * (1.0f - mix) + delayed * mix;
+                }
+                writePosition = (writePosition + 1) % length;
+            }
+        }
+        void reset() override { lines.clear(); }
+    private:
+        double sampleRate = 44100.0;
+        juce::AudioBuffer<float> lines;
+        int writePosition = 0;
+        juce::SmoothedValue<float> smoothedTime;
+    };
+
+    class ReverbEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double sampleRate, int) override { reverb.setSampleRate (sampleRate); reverb.reset(); }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            juce::Reverb::Parameters p;
+            p.roomSize = getParameter (0) * 0.01f;
+            p.damping = getParameter (1) * 0.01f;
+            p.width = getParameter (2) * 0.01f;
+            p.wetLevel = getParameter (3) * 0.01f;
+            p.dryLevel = 1.0f - p.wetLevel * 0.5f;
+            reverb.setParameters (p);
+            if (buffer.getNumChannels() >= 2)
+                reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples);
+            else
+                reverb.processMono (buffer.getWritePointer (0), numSamples);
+        }
+        void reset() override { reverb.reset(); }
+    private:
+        juce::Reverb reverb;
+    };
+
+    class DriveEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double newSampleRate, int) override { sampleRate = newSampleRate; state = { 0.0f, 0.0f }; }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            const float drive = juce::Decibels::decibelsToGain (getParameter (0));
+            const float compensation = 1.0f / std::sqrt (drive);
+            const float coefficient = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * getParameter (1) / (float) sampleRate);
+            const float mix = getParameter (2) * 0.01f;
+            for (int c = 0; c < juce::jmin (2, buffer.getNumChannels()); ++c)
+            {
+                auto* data = buffer.getWritePointer (c);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float shaped = std::tanh (data[i] * drive) * compensation;
+                    state[(size_t) c] += coefficient * (shaped - state[(size_t) c]);  // Tone: one pole low-pass
+                    data[i] = data[i] * (1.0f - mix) + state[(size_t) c] * mix;
+                }
+            }
+        }
+        void reset() override { state = { 0.0f, 0.0f }; }
+    private:
+        double sampleRate = 44100.0;
+        std::array<float, 2> state { 0.0f, 0.0f };
+    };
+
+    class CompressorEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double sampleRate, int maximumBlockSize) override
+        {
+            compressor.prepare ({ sampleRate, (juce::uint32) maximumBlockSize, 2 });
+            compressor.reset();
+        }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            compressor.setThreshold (getParameter (0));
+            compressor.setRatio (juce::jmax (1.0f, getParameter (1)));
+            compressor.setAttack (getParameter (2));
+            compressor.setRelease (getParameter (3));
+            auto block = stereoBlock (buffer, numSamples);
+            compressor.process (juce::dsp::ProcessContextReplacing<float> (block));
+            block.multiplyBy (juce::Decibels::decibelsToGain (getParameter (4)));
+        }
+        void reset() override { compressor.reset(); }
+    private:
+        juce::dsp::Compressor<float> compressor;
+    };
+
+    std::unique_ptr<AudioEffectModule> createBuiltInEffect (const juce::String& type)
+    {
+        if (type == "filter") return std::make_unique<FilterEffect>();
+        if (type == "delay") return std::make_unique<DelayEffect>();
+        if (type == "reverb") return std::make_unique<ReverbEffect>();
+        if (type == "drive") return std::make_unique<DriveEffect>();
+        if (type == "compressor") return std::make_unique<CompressorEffect>();
+        return {};
+    }
+
+    /** "1-2" -> (0, 1), "3" -> (2, 2), anything else -> none. */
+    std::pair<int, int> parseChannels (const juce::String& text)
+    {
+        if (text.isEmpty() || text == "none")
+            return { -1, -1 };
+        const auto first = text.upToFirstOccurrenceOf ("-", false, false).getIntValue() - 1;
+        const auto second = text.contains ("-") ? text.fromFirstOccurrenceOf ("-", false, false).getIntValue() - 1 : first;
+        if (first < 0 || second < 0)
+            return { -1, -1 };
+        return { first, second };
+    }
+
+    void preparePlugin (PluginSlot& slot, double sampleRate, int blockSize)
+    {
+        auto& plugin = *slot.instance;
+        plugin.setRateAndBufferSizeDetails (sampleRate, blockSize);
+        plugin.prepareToPlay (sampleRate, blockSize);
+        slot.scratch.setSize (juce::jmax (2, plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels()), blockSize, false, true, false);
+        slot.emptyMidi.ensureSize (2048);
+    }
+
+    /** A view of the first numSamples of a buffer (no allocation). */
+    juce::AudioBuffer<float> viewOf (juce::AudioBuffer<float>& buffer, int numSamples)
+    {
+        return juce::AudioBuffer<float> (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), numSamples);
+    }
+}
+
+//==============================================================================
+
+class TrackAudioEngine::SineSynth : public juce::Synthesiser
+{
+public:
+    SineSynth()
+    {
+        for (int i = 0; i < 8; ++i)
+            addVoice (new SineWaveVoice());
+        addSound (new SineWaveSound());
+    }
+};
+
+struct TrackAudioEngine::TrackRender
+{
+    struct Effect
+    {
+        std::shared_ptr<AudioEffectModule> builtIn;
+        std::shared_ptr<PluginSlot> plugin;
+    };
+
+    // Set while holding the engine lock
+    int trackIndex = 0;
+    bool usePlugin = false, useSynth = false;
+    std::shared_ptr<PluginSlot> instrument;
+    std::vector<Effect> effects;
+    std::pair<int, int> inputChannels { -1, -1 };
+    std::unique_ptr<SineSynth> synth;
+
+    std::atomic<float> gain { 1.0f };
+    juce::SmoothedValue<float> smoothedGain { 1.0f };
+    std::atomic<float> peakLeft { 0.0f }, peakRight { 0.0f };
+};
+
+//==============================================================================
+
+TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDeviceManager& deviceManagerToUse)
+    : sequencer (sequencerToUse), deviceManager (deviceManagerToUse)
+{
+    juce::addDefaultFormatsToManager (formatManager);
+    scanPlugins();
+    state = sequencer.getState();
+    state.addListener (this);
+    rebuild();
+    startTimerHz (10);
+}
+
+TrackAudioEngine::~TrackAudioEngine()
+{
+    stopTimer();
+    state.removeListener (this);
+    std::vector<std::shared_ptr<TrackRender>> old;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        std::swap (old, renderTracks);
+    }
+    old.clear();
+    renderTracksByUuid.clear();
+    pluginSlots.clear();
+}
+
+void TrackAudioEngine::scanPlugins()
+{
+    // Audio Units (also AUv3 on iOS): the identifiers of the installed components, described without instantiating
+    // them (instantiating each one would be slow, and AUv3s can't be created synchronously on the message thread)
+    instrumentPlugins.clear();
+    effectPlugins.clear();
+    for (auto* format : formatManager.getFormats())
+    {
+        if (format->getName() != "AudioUnit")
+            continue;
+        for (const auto& identifier : format->searchPathsForPlugins ({}, true, false))
+        {
+            juce::PluginDescription description;
+            description.fileOrIdentifier = identifier;
+            description.pluginFormatName = format->getName();
+            const auto fullName = format->getNameOfPluginFromIdentifier (identifier);
+            description.manufacturerName = fullName.containsChar (':') ? fullName.upToFirstOccurrenceOf (":", false, false).trim() : juce::String();
+            description.name = description.descriptiveName = fullName.containsChar (':') ? fullName.fromFirstOccurrenceOf (":", false, false).trim() : fullName;
+            const auto type = identifier.fromFirstOccurrenceOf ("/", false, false).substring (0, 4);
+            description.isInstrument = type == "aumu";
+            if (type == "aumu")
+                instrumentPlugins.push_back (description);
+            else if (type == "aufx" || type == "aumf")
+                effectPlugins.push_back (description);
+        }
+    }
+    auto byName = [] (const juce::PluginDescription& a, const juce::PluginDescription& b)
+    {
+        return (a.manufacturerName + a.name).compareIgnoreCase (b.manufacturerName + b.name) < 0;
+    };
+    std::sort (instrumentPlugins.begin(), instrumentPlugins.end(), byName);
+    std::sort (effectPlugins.begin(), effectPlugins.end(), byName);
+}
+
+//==============================================================================
+// Audio thread
+
+void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sampleRate)
+{
+    // Called by the audio device when it starts (holding the engine lock)
+    currentSampleRate = sampleRate;
+    currentBlockSize = juce::jmax (samplesPerBlockExpected, 2048);
+    inputCopy.setSize (32, currentBlockSize, false, true, false);
+    trackBuffer.setSize (2, currentBlockSize, false, true, false);
+    for (auto& track : renderTracks)
+    {
+        if (track->synth != nullptr)
+            track->synth->setCurrentPlaybackSampleRate (sampleRate);
+        track->smoothedGain.reset (sampleRate, 0.05);
+        if (track->instrument != nullptr && track->instrument->instance != nullptr)
+            preparePlugin (*track->instrument, sampleRate, currentBlockSize);
+        for (auto& effect : track->effects)
+        {
+            if (effect.builtIn != nullptr)
+                effect.builtIn->prepare (sampleRate, currentBlockSize);
+            if (effect.plugin != nullptr && effect.plugin->instance != nullptr)
+                preparePlugin (*effect.plugin, sampleRate, currentBlockSize);
+        }
+    }
+}
+
+void TrackAudioEngine::releaseResources()
+{
+    for (auto& slot : pluginSlots)
+        if (slot.second->instance != nullptr)
+            slot.second->instance->releaseResources();
+}
+
+void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numInputChannels)
+{
+    if (numSamples > trackBuffer.getNumSamples() || currentSampleRate <= 0.0)
+    {
+        buffer.clear (startSample, numSamples);
+        return;
+    }
+
+    // Keep the audio input, then clear the output
+    const int inputs = juce::jmin (numInputChannels, buffer.getNumChannels(), inputCopy.getNumChannels());
+    for (int c = 0; c < inputs; ++c)
+        inputCopy.copyFrom (c, 0, buffer, c, startSample, numSamples);
+    buffer.clear (startSample, numSamples);
+    const int outputs = juce::jmin (2, buffer.getNumChannels());
+
+    for (auto& track : renderTracks)
+    {
+        trackBuffer.clear (0, numSamples);
+        auto* midi = sequencer.getTrackLastSliceMidiBuffer (track->trackIndex);
+
+        // Source
+        if (track->usePlugin)
+        {
+            auto* slot = track->instrument.get();
+            if (slot != nullptr && slot->instance != nullptr && midi != nullptr && numSamples <= slot->scratch.getNumSamples())
+            {
+                auto scratch = viewOf (slot->scratch, numSamples);
+                scratch.clear();
+                slot->instance->processBlock (scratch, *midi);
+                const int pluginOutputs = juce::jmax (1, slot->instance->getTotalNumOutputChannels());
+                trackBuffer.copyFrom (0, 0, scratch, 0, 0, numSamples);
+                trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);
+            }
+        }
+        else
+        {
+            const auto [left, right] = track->inputChannels;
+            if (left >= 0 && left < inputs)
+                trackBuffer.copyFrom (0, 0, inputCopy, left, 0, numSamples);
+            if (right >= 0 && right < inputs)
+                trackBuffer.copyFrom (1, 0, inputCopy, right, 0, numSamples);
+            if (track->useSynth && track->synth != nullptr && midi != nullptr)
+                track->synth->renderNextBlock (trackBuffer, *midi, 0, numSamples);
+        }
+
+        // Effects
+        for (auto& effect : track->effects)
+        {
+            if (effect.builtIn != nullptr)
+            {
+                if (! effect.builtIn->bypassed)
+                    effect.builtIn->process (trackBuffer, numSamples);
+            }
+            else if (auto* slot = effect.plugin.get())
+            {
+                if (slot->instance == nullptr || slot->bypassed || numSamples > slot->scratch.getNumSamples())
+                    continue;
+                auto scratch = viewOf (slot->scratch, numSamples);
+                scratch.clear();
+                for (int c = 0; c < 2; ++c)
+                    scratch.copyFrom (c, 0, trackBuffer, c, 0, numSamples);
+                slot->emptyMidi.clear();
+                slot->instance->processBlock (scratch, slot->emptyMidi);
+                const int pluginOutputs = juce::jmax (1, slot->instance->getTotalNumOutputChannels());
+                trackBuffer.copyFrom (0, 0, scratch, 0, 0, numSamples);
+                trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);
+            }
+        }
+
+        // Gain, level and mix
+        track->smoothedGain.setTargetValue (track->gain.load());
+        if (track->smoothedGain.isSmoothing())
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float g = track->smoothedGain.getNextValue();
+                trackBuffer.getWritePointer (0)[i] *= g;
+                trackBuffer.getWritePointer (1)[i] *= g;
+            }
+        }
+        else
+        {
+            trackBuffer.applyGain (0, numSamples, track->smoothedGain.getTargetValue());
+        }
+        const float left = trackBuffer.getMagnitude (0, 0, numSamples), right = trackBuffer.getMagnitude (1, 0, numSamples);
+        if (left > track->peakLeft.load()) track->peakLeft.store (left);
+        if (right > track->peakRight.load()) track->peakRight.store (right);
+        for (int c = 0; c < outputs; ++c)
+            buffer.addFrom (c, startSample, trackBuffer, outputs == 1 ? 0 : c, 0, numSamples);
+    }
+}
+
+//==============================================================================
+// Message thread
+
+juce::ValueTree TrackAudioEngine::getTrackState (int trackIndex) const
+{
+    const auto tracks = sequencer.getState().getChildWithName (ShepherdIDs::SESSION);
+    int index = 0;
+    for (const auto& child : tracks)
+        if (child.hasType (ShepherdIDs::TRACK) && index++ == trackIndex)
+            return child;
+    return {};
+}
+
+juce::ValueTree TrackAudioEngine::getTrackAudioState (int trackIndex, bool createIfNeeded)
+{
+    auto track = getTrackState (trackIndex);
+    if (! track.isValid())
+        return {};
+    auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+    if (! audio.isValid() && createIfNeeded)
+    {
+        // At the end of the track (after the clips)
+        audio = juce::ValueTree (TrackAudioIDs::TRACK_AUDIO);
+        audio.setProperty (TrackAudioIDs::source, "device", nullptr);
+        audio.setProperty (TrackAudioIDs::gain, 0.0f, nullptr);
+        audio.setProperty (TrackAudioIDs::audioInput, "", nullptr);
+        track.appendChild (audio, nullptr);
+    }
+    return audio;
+}
+
+juce::ValueTree TrackAudioEngine::getEffectState (int trackIndex, const juce::String& effectUuid)
+{
+    auto audio = getTrackAudioState (trackIndex, false);
+    for (auto effect : audio)
+        if (effect.hasType (TrackAudioIDs::AUDIO_EFFECT) && effect.getProperty (TrackAudioIDs::uuid).toString() == effectUuid)
+            return effect;
+    return {};
+}
+
+std::optional<juce::PluginDescription> TrackAudioEngine::descriptionFromXml (const juce::String& xml)
+{
+    if (auto element = juce::parseXML (xml))
+    {
+        juce::PluginDescription description;
+        if (description.loadFromXml (*element))
+            return description;
+    }
+    return {};
+}
+
+std::shared_ptr<PluginSlot> TrackAudioEngine::loadPlugin (const juce::PluginDescription& description, const juce::String& stateBase64)
+{
+    auto slot = std::make_shared<PluginSlot>();
+    slot->description = description;
+    slot->loading = true;
+    const double sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+    const int blockSize = currentBlockSize > 0 ? currentBlockSize : 512;
+    std::weak_ptr<PluginSlot> weakSlot = slot;
+    formatManager.createPluginInstanceAsync (description, sampleRate, blockSize,
+        [this, weakSlot, stateBase64, sampleRate, blockSize] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
+        {
+            auto slot = weakSlot.lock();
+            if (slot == nullptr)
+                return;  // Removed while loading (the instance is deleted here, on the message thread)
+            slot->loading = false;
+            if (instance == nullptr)
+            {
+                slot->error = error.isNotEmpty() ? error : juce::String ("Could not load the plugin");
+                if (onMessage)
+                    onMessage (slot->description.name + ": " + slot->error);
+                return;
+            }
+            if (stateBase64.isNotEmpty())
+            {
+                juce::MemoryBlock data;
+                if (data.fromBase64Encoding (stateBase64))
+                    instance->setStateInformation (data.getData(), (int) data.getSize());
+            }
+            {
+                // Prepare and publish it (the audio thread starts using it once it holds the lock again)
+                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+                slot->instance = std::move (instance);
+                preparePlugin (*slot, currentSampleRate > 0.0 ? currentSampleRate : sampleRate, currentBlockSize > 0 ? currentBlockSize : blockSize);
+            }
+        });
+    return slot;
+}
+
+std::shared_ptr<AudioEffectModule> TrackAudioEngine::getOrCreateBuiltInEffect (const juce::ValueTree& effect)
+{
+    const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+    auto it = builtInEffects.find (uuid);
+    if (it != builtInEffects.end())
+        return it->second;
+    const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+    std::shared_ptr<AudioEffectModule> module = createBuiltInEffect (type);
+    if (module == nullptr)
+        return {};
+    const auto specs = BuiltInEffects::getParameters (type);
+    for (int i = 0; i < (int) specs.size(); ++i)
+        module->setParameter (i, effect.getProperty (specs[(size_t) i].id, specs[(size_t) i].defaultValue));
+    module->bypassed = (bool) effect.getProperty (TrackAudioIDs::bypassed, false);
+    if (currentSampleRate > 0.0)
+        module->prepare (currentSampleRate, currentBlockSize);
+    builtInEffects[uuid] = module;
+    return module;
+}
+
+void TrackAudioEngine::rebuild()
+{
+    needsRebuild = false;
+    struct Config
+    {
+        juce::String uuid;
+        bool usePlugin = false, useSynth = false;
+        std::shared_ptr<PluginSlot> instrument;
+        std::vector<TrackRender::Effect> effects;
+        std::pair<int, int> inputChannels { -1, -1 };
+        float gain = 1.0f;
+        bool sendMidiToDevice = true;
+    };
+    std::vector<Config> configs;
+    std::map<juce::String, std::shared_ptr<PluginSlot>> usedSlots;
+    std::map<juce::String, std::shared_ptr<AudioEffectModule>> usedEffects;
+    const bool testSynthOn = sequencer.getState().getProperty (ShepherdIDs::renderWithInternalSynth, true);
+
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            break;
+        Config config;
+        config.uuid = track.getProperty (ShepherdIDs::uuid).toString();
+        const auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+        config.usePlugin = audio.getProperty (TrackAudioIDs::source, "device").toString() == "plugin";
+        config.gain = juce::Decibels::decibelsToGain ((float) audio.getProperty (TrackAudioIDs::gain, 0.0f), -80.0f);
+        if (config.usePlugin)
+        {
+            config.sendMidiToDevice = false;
+            const auto key = config.uuid + "/instrument";
+            const auto descriptionXml = audio.getProperty (TrackAudioIDs::pluginDescription).toString();
+            if (const auto description = descriptionFromXml (descriptionXml))
+            {
+                auto it = pluginSlots.find (key);
+                if (it != pluginSlots.end() && it->second->description.fileOrIdentifier == description->fileOrIdentifier)
+                    config.instrument = it->second;
+                else
+                    config.instrument = loadPlugin (*description, audio.getProperty (TrackAudioIDs::pluginState).toString());
+                usedSlots[key] = config.instrument;
+            }
+        }
+        else
+        {
+            const auto device = track.getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+            config.useSynth = testSynthOn && device.startsWith ("Int");
+            config.inputChannels = parseChannels (getEffectiveAudioInput (t));
+        }
+        for (const auto& effect : audio)
+        {
+            if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
+                continue;
+            const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+            TrackRender::Effect entry;
+            if (effect.getProperty (TrackAudioIDs::effectType).toString() == "plugin")
+            {
+                if (const auto description = descriptionFromXml (effect.getProperty (TrackAudioIDs::pluginDescription).toString()))
+                {
+                    auto it = pluginSlots.find (uuid);
+                    entry.plugin = it != pluginSlots.end() ? it->second
+                                 : loadPlugin (*description, effect.getProperty (TrackAudioIDs::pluginState).toString());
+                    entry.plugin->bypassed = (bool) effect.getProperty (TrackAudioIDs::bypassed, false);
+                    usedSlots[uuid] = entry.plugin;
+                }
+            }
+            else
+            {
+                entry.builtIn = getOrCreateBuiltInEffect (effect);
+                if (entry.builtIn != nullptr)
+                    usedEffects[uuid] = entry.builtIn;
+            }
+            if (entry.builtIn != nullptr || entry.plugin != nullptr)
+                config.effects.push_back (entry);
+        }
+        configs.push_back (std::move (config));
+    }
+
+    // The render objects (kept per track across rebuilds) and synths for the tracks that need them
+    std::vector<std::shared_ptr<TrackRender>> newRenderTracks;
+    std::map<juce::String, std::shared_ptr<TrackRender>> newByUuid;
+    for (const auto& config : configs)
+    {
+        auto it = renderTracksByUuid.find (config.uuid);
+        auto render = it != renderTracksByUuid.end() ? it->second : std::make_shared<TrackRender>();
+        newRenderTracks.push_back (render);
+        newByUuid[config.uuid] = render;
+    }
+    std::vector<std::unique_ptr<SineSynth>> newSynths (configs.size());
+    for (size_t i = 0; i < configs.size(); ++i)
+    {
+        if (configs[i].useSynth && newRenderTracks[i]->synth == nullptr)
+        {
+            newSynths[i] = std::make_unique<SineSynth>();
+            newSynths[i]->setCurrentPlaybackSampleRate (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+        }
+    }
+
+    // Swap (holding the engine lock: the audio thread is not rendering); what is not used anymore is deleted after
+    std::vector<std::shared_ptr<TrackRender>> oldRenderTracks;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        for (size_t i = 0; i < configs.size(); ++i)
+        {
+            auto& render = *newRenderTracks[i];
+            const bool isNew = render.instrument == nullptr && render.effects.empty() && ! render.usePlugin && ! render.useSynth && render.inputChannels.first < 0;
+            render.trackIndex = (int) i;
+            render.usePlugin = configs[i].usePlugin;
+            render.useSynth = configs[i].useSynth;
+            render.instrument = configs[i].instrument;
+            render.effects = configs[i].effects;
+            render.inputChannels = configs[i].inputChannels;
+            render.gain = configs[i].gain;
+            if (isNew)
+                render.smoothedGain.setCurrentAndTargetValue (configs[i].gain);
+            render.smoothedGain.reset (currentSampleRate > 0.0 ? currentSampleRate : 44100.0, 0.05);
+            if (newSynths[i] != nullptr)
+                render.synth = std::move (newSynths[i]);
+        }
+        std::swap (oldRenderTracks, renderTracks);
+        renderTracks = newRenderTracks;
+    }
+    oldRenderTracks.clear();
+    renderTracksByUuid = std::move (newByUuid);
+    pluginSlots = std::move (usedSlots);
+    builtInEffects = std::move (usedEffects);
+
+    // MIDI of the tracks that play a plugin does not go to their devices
+    for (size_t i = 0; i < configs.size(); ++i)
+        sequencer.setTrackSendsMidiToOutputDevice ((int) i, configs[i].sendMidiToDevice);
+}
+
+void TrackAudioEngine::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
+{
+    // New tracks or a new session (loaded): rebuild (later, in the timer)
+    if (parent.hasType (ShepherdIDs::STATE) || child.hasType (ShepherdIDs::TRACK) || child.hasType (ShepherdIDs::SESSION))
+        needsRebuild = true;
+}
+
+void TrackAudioEngine::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
+{
+    if (parent.hasType (ShepherdIDs::STATE) || child.hasType (ShepherdIDs::TRACK) || child.hasType (ShepherdIDs::SESSION))
+        needsRebuild = true;
+}
+
+void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
+{
+    needsRebuild = true;
+}
+
+void TrackAudioEngine::timerCallback()
+{
+    // Also rebuild if the output devices or the test synth changed
+    juce::StringArray devices;
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            break;
+        devices.add (track.getProperty (ShepherdIDs::outputHardwareDeviceName).toString());
+    }
+    devices.add (sequencer.getState().getProperty (ShepherdIDs::renderWithInternalSynth, true).toString());
+    const auto signature = devices.joinIntoString ("|");
+    if (signature != lastDeviceSignature)
+    {
+        lastDeviceSignature = signature;
+        needsRebuild = true;
+    }
+    if (needsRebuild)
+        rebuild();
+}
+
+//==============================================================================
+// Settings (message thread)
+
+void TrackAudioEngine::setSource (int trackIndex, const juce::String& source)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::source, source, nullptr);
+    rebuild();
+}
+
+void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescription& description)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    if (auto xml = description.createXml())
+        audio.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
+    audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
+    audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
+    pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
+    rebuild();
+}
+
+void TrackAudioEngine::setAudioInput (int trackIndex, const juce::String& channels)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::audioInput, channels, nullptr);
+    rebuild();
+}
+
+void TrackAudioEngine::setGain (int trackIndex, float decibels)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::gain, decibels, nullptr);
+    if (juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        renderTracks[(size_t) trackIndex]->gain = juce::Decibels::decibelsToGain (decibels, -80.0f);
+}
+
+juce::String TrackAudioEngine::addEffect (int trackIndex, const juce::String& type, const juce::PluginDescription* plugin)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return {};
+    juce::ValueTree effect (TrackAudioIDs::AUDIO_EFFECT);
+    const auto uuid = juce::Uuid().toString();
+    effect.setProperty (TrackAudioIDs::uuid, uuid, nullptr);
+    effect.setProperty (TrackAudioIDs::effectType, type, nullptr);
+    effect.setProperty (TrackAudioIDs::bypassed, false, nullptr);
+    if (plugin != nullptr)
+    {
+        if (auto xml = plugin->createXml())
+            effect.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
+    }
+    else
+    {
+        for (const auto& spec : BuiltInEffects::getParameters (type))
+            effect.setProperty (spec.id, spec.defaultValue, nullptr);
+    }
+    audio.appendChild (effect, nullptr);
+    rebuild();
+    return uuid;
+}
+
+void TrackAudioEngine::removeEffect (int trackIndex, const juce::String& effectUuid)
+{
+    auto effect = getEffectState (trackIndex, effectUuid);
+    if (! effect.isValid())
+        return;
+    effect.getParent().removeChild (effect, nullptr);
+    rebuild();
+}
+
+void TrackAudioEngine::moveEffect (int trackIndex, const juce::String& effectUuid, int delta)
+{
+    auto effect = getEffectState (trackIndex, effectUuid);
+    if (! effect.isValid())
+        return;
+    auto parent = effect.getParent();
+    const int index = parent.indexOf (effect);
+    // Effects are the only children of TRACK_AUDIO
+    const int newIndex = juce::jlimit (0, parent.getNumChildren() - 1, index + delta);
+    if (newIndex != index)
+    {
+        parent.moveChild (index, newIndex, nullptr);
+        rebuild();
+    }
+}
+
+void TrackAudioEngine::setEffectBypassed (int trackIndex, const juce::String& effectUuid, bool shouldBeBypassed)
+{
+    auto effect = getEffectState (trackIndex, effectUuid);
+    if (! effect.isValid())
+        return;
+    effect.setProperty (TrackAudioIDs::bypassed, shouldBeBypassed, nullptr);
+    auto it = builtInEffects.find (effectUuid);
+    if (it != builtInEffects.end())
+    {
+        it->second->bypassed = shouldBeBypassed;
+    }
+    else if (auto slot = getEffectPluginSlot (trackIndex, effectUuid))
+    {
+        slot->bypassed = shouldBeBypassed;
+    }
+}
+
+void TrackAudioEngine::setEffectParameter (int trackIndex, const juce::String& effectUuid, const juce::String& parameterId, float value)
+{
+    auto effect = getEffectState (trackIndex, effectUuid);
+    if (! effect.isValid())
+        return;
+    effect.setProperty (parameterId, value, nullptr);
+    auto it = builtInEffects.find (effectUuid);
+    if (it == builtInEffects.end())
+        return;
+    const auto specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
+    for (int i = 0; i < (int) specs.size(); ++i)
+        if (specs[(size_t) i].id == parameterId)
+            it->second->setParameter (i, value);
+}
+
+std::shared_ptr<PluginSlot> TrackAudioEngine::getInstrumentSlot (int trackIndex) const
+{
+    const auto it = pluginSlots.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
+    return it != pluginSlots.end() ? it->second : nullptr;
+}
+
+std::shared_ptr<PluginSlot> TrackAudioEngine::getEffectPluginSlot (int, const juce::String& effectUuid) const
+{
+    const auto it = pluginSlots.find (effectUuid);
+    return it != pluginSlots.end() ? it->second : nullptr;
+}
+
+void TrackAudioEngine::storePluginStates()
+{
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            break;
+        auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+        if (! audio.isValid())
+            continue;
+        auto store = [] (juce::ValueTree tree, const std::shared_ptr<PluginSlot>& slot)
+        {
+            if (slot == nullptr || slot->instance == nullptr)
+                return;
+            juce::MemoryBlock data;
+            slot->instance->getStateInformation (data);
+            tree.setProperty (TrackAudioIDs::pluginState, data.toBase64Encoding(), nullptr);
+        };
+        store (audio, getInstrumentSlot (t));
+        for (auto effect : audio)
+            if (effect.getProperty (TrackAudioIDs::effectType).toString() == "plugin")
+                store (effect, getEffectPluginSlot (t, effect.getProperty (TrackAudioIDs::uuid).toString()));
+    }
+}
+
+std::pair<float, float> TrackAudioEngine::getAndResetPeakLevels (int trackIndex)
+{
+    if (! juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        return { 0.0f, 0.0f };
+    auto& track = *renderTracks[(size_t) trackIndex];
+    return { track.peakLeft.exchange (0.0f), track.peakRight.exchange (0.0f) };
+}
+
+juce::StringArray TrackAudioEngine::getInputChannelNames() const
+{
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        juce::StringArray names;
+        const auto active = device->getActiveInputChannels();
+        const auto all = device->getInputChannelNames();
+        for (int i = 0; i < all.size(); ++i)
+            if (active[i])
+                names.add (all[i]);
+        return names;
+    }
+    return {};
+}
+
+juce::String TrackAudioEngine::getEffectiveAudioInput (int trackIndex) const
+{
+    const auto track = getTrackState (trackIndex);
+    const auto own = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::audioInput).toString();
+    if (own == "none")
+        return {};
+    if (own.isNotEmpty())
+        return own;
+    // The inputs of the track's output device (hardwareDevices.json, "audioInputChannels")
+    const auto deviceName = track.getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+    for (const auto& device : sequencer.getState().getChildWithName (ShepherdIDs::HARDWARE_DEVICES))
+        if (device.getProperty (ShepherdIDs::shortName).toString() == deviceName || device.getProperty (ShepherdIDs::name).toString() == deviceName)
+            return device.getProperty (ShepherdIDs::audioInputChannels).toString();
+    return {};
+}

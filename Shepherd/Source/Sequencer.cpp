@@ -159,6 +159,10 @@ bool Sequencer::validateAndUpdateStateToLoad(juce::ValueTree& stateToCheck)
             int nClips = 0;
             for (int j=0; j<firstLevelChild.getNumChildren(); j++){
                 auto secondLevelChild = firstLevelChild.getChild(j);
+                if (secondLevelChild.hasType("TRACK_AUDIO")){
+                    // Audio settings of the track in the native app (TrackAudioEngine), after the clips
+                    continue;
+                }
                 if (!secondLevelChild.hasType(ShepherdIDs::CLIP)){
                     DBG("Track element contains child elements of type other than CLIP");
                     return false;
@@ -390,6 +394,20 @@ void Sequencer::performAction (const juce::String& action, const juce::StringArr
 {
     JUCE_ASSERT_MESSAGE_THREAD
     processMessageFromController (action, parameters);
+}
+
+juce::MidiBuffer* Sequencer::getTrackLastSliceMidiBuffer (int trackIndex)
+{
+    if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        return nullptr;
+    return tracks->objects[trackIndex]->getLastSliceMidiBuffer();
+}
+
+void Sequencer::setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend)
+{
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    if (tracks != nullptr && juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        tracks->objects[trackIndex]->setSendMidiToOutputDevice (shouldSend);
 }
 
 void Sequencer::initializeWS() {
@@ -762,10 +780,11 @@ void Sequencer::initializeHardwareDevices()
                     if (type == "output"){
                         juce::String midiOutDeviceName = deviceInfo.getProperty("midiOutputDeviceName", "NoMIDIOutDevice").toString();
                         int midiChannel = (int)deviceInfo.getProperty("midiChannel", "NoMIDIOutDevice");
-                        hardwareDevicesState.addChild(ShepherdHelpers::createOutputHardwareDevice(name,
-                                                                                                  shortName,
-                                                                                                  midiOutDeviceName,
-                                                                                                  midiChannel), -1, nullptr);
+                        auto device = ShepherdHelpers::createOutputHardwareDevice(name, shortName, midiOutDeviceName, midiChannel);
+                        // Optional: the audio interface inputs where the device's audio comes in (e.g. "1-2" or "3"),
+                        // used to mix it in the native app
+                        device.setProperty(ShepherdIDs::audioInputChannels, deviceInfo.getProperty("audioInputChannels", "").toString(), nullptr);
+                        hardwareDevicesState.addChild(device, -1, nullptr);
                     } else if (type == "input"){
                         juce::String midiInDeviceName = deviceInfo.getProperty("midiInputDeviceName", "NoMIDIInDevice").toString();
                         bool controlChangeMessagesAreRelative = (bool)deviceInfo.getProperty("controlChangeMessagesAreRelative", ShepherdDefaults::controlChangeMessagesAreRelative);

@@ -30,8 +30,14 @@ namespace ShepherdUIHelpers
 class EncoderKnob : public juce::Component
 {
 public:
+    EncoderKnob();
+
     std::function<void (int increment)> onIncrement;
     std::function<void()> onTap;
+
+    /** What it shows: the value's position (0..1, or -1 for none: only the turning thumb), its colour, and whether
+        it does something now. */
+    void setDisplay (float newPosition, juce::Colour newColour, bool isActive);
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -45,7 +51,11 @@ private:
     void step (int increment);
     float lastY = 0.0f, accumulated = 0.0f;
     bool dragged = false;
-    float angle = 0.0f;  // Visual feedback of the rotation (the encoder has no position)
+    float angle = 0.0f;  // Visual feedback of the rotation when there is no position
+    float position = -1.0f;
+    juce::Colour colour = ShepherdColours::white;
+    bool active = true;
+    juce::Slider style;  // Not shown: its colours for the look and feel's rotary slider drawing
 };
 
 

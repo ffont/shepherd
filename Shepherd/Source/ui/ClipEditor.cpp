@@ -277,12 +277,12 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
         if (const auto note = getNote (selectedNote))
         {
             return {{
-                { "NOTE", noteName (note->midiNote) + " (" + juce::String (note->midiNote) + ")", colour },
-                { "START", juce::String (note->timestamp, 3) },
+                { "NOTE", noteName (note->midiNote) + " (" + juce::String (note->midiNote) + ")", colour, (float) note->midiNote / 127.0f },
+                { "START", juce::String (note->timestamp, 3), colour, info.length > 0.0 ? (float) (note->timestamp / info.length) : 0.0f },
                 { "DURATION", juce::String (note->duration, 3) },
                 { "uTIME", juce::String (note->uTime, 3) },
-                { "CHANCE", juce::String (juce::roundToInt (note->chance * 100.0f)) + "%" },
-                { "VELOCITY", juce::String (juce::roundToInt (note->velocity * 127.0f)) },
+                { "CHANCE", juce::String (juce::roundToInt (note->chance * 100.0f)) + "%", colour, note->chance },
+                { "VELOCITY", juce::String (juce::roundToInt (note->velocity * 127.0f)), colour, note->velocity },
                 {},
                 { "VIEW", noteName (lowestNote) + "+" },
             }};
@@ -290,13 +290,13 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
     }
     return {{
         { "CLIP", juce::String (track + 1) + "-" + juce::String (scene + 1), colour },
-        { "LENGTH", juce::String (info.length, 1) },
+        { "LENGTH", juce::String (info.length, 1), colour, (float) juce::jmin (1.0, info.length / 64.0) },
         { "QUANTIZATION", quantizationLabel (info.quantizationStep) },
         { "BPM MULTIPLIER", juce::String (info.bpmMultiplier, 3) },
         { "VIEW SCALE", juce::String (viewLength(), 1) + (viewScale > 0.0 ? "" : " (fit)") },
-        { "GRID", snapLabel (snapStep()) },
+        { "GRID", snapLabel (snapStep()), colour, (float) snapIndex / (float) (snaps.size() - 1) },
         {},
-        { "VIEW", noteName (lowestNote) + "+" },
+        { "VIEW", noteName (lowestNote) + "+", colour, (float) lowestNote / 127.0f },
     }};
 }
 
@@ -576,6 +576,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     if (const auto* note = noteAt (e.position))
     {
         dragNote = *note;
+        tappedSelectedNote = note->uuid == owner.selectedNote ? note->uuid : juce::String();
         const auto bounds = noteBounds (*note);
         const float edge = juce::jmin (edgeWidth, bounds.getWidth() / 3.0f);
         drag = e.position.x >= bounds.getRight() - edge ? Drag::resizeEnd
@@ -655,14 +656,15 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
                     owner.setLength (std::ceil (note->end() / owner.meter()) * owner.meter());
         return;
     }
-    if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth && e.getNumberOfClicks() == 1)
+    if (finishedDrag != Drag::scroll && finishedDrag != Drag::none && e.getNumberOfClicks() == 1 && dragNote.uuid == tappedSelectedNote)
     {
-        // Tap on an empty cell: a new note of the grid's length (when a note was selected, the tap unselects it)
-        if (owner.selectedNote.isNotEmpty())
-        {
-            owner.selectNote ({});
-            return;
-        }
+        // Tap on the selected note: unselect it
+        owner.selectNote ({});
+        return;
+    }
+    if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth)
+    {
+        // Tap on an empty cell: a new note of the grid's length
         const double step = owner.snapStep() > 0.0 ? owner.snapStep() : 0.25;
         const double start = juce::jmax (0.0, owner.snapStep() > 0.0 ? std::floor (beatForX (e.position.x) / step) * step : beatForX (e.position.x));
         const int note = juce::jlimit (0, 127, noteForY (e.position.y));

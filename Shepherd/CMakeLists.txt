@@ -41,6 +41,9 @@ juce_add_gui_app(Shepherd
     COMPANY_NAME "ffont"
     BUNDLE_ID com.ffont.Shepherd
     VERSION ${PROJECT_VERSION}
+    MICROPHONE_PERMISSION_ENABLED TRUE   # Audio inputs (external devices' audio)
+    MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs."
+    PLUGINHOST_AU TRUE
     ${SHEPHERD_IOS_OPTIONS})
 
 juce_generate_juce_header(Shepherd)
@@ -53,7 +56,9 @@ target_sources(Shepherd PRIVATE
     Source/Playhead.cpp
     Source/MusicalContext.cpp
     Source/HardwareDevice.cpp
+    Source/TrackAudioEngine.cpp
     Source/ui/ShepherdUI.cpp
+    Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp
     Source/ui/ShepherdWidgets.cpp
     Source/ui/ClipEditor.cpp)
@@ -68,6 +73,7 @@ target_compile_definitions(Shepherd PRIVATE
     JUCE_DISPLAY_SPLASH_SCREEN=0
     USE_WS_SERVER=0                    # The native UI accesses the state directly (no external controller)
     CREATE_INTERNAL_HW_OUTPUT_DEVICES=1  # "Internal ch N" output devices, played by the built-in test synth
+    JUCE_PLUGINHOST_AU=1               # Hosting Audio Units (AUv3 on iOS) as instruments and effects
     SHEPHERD_NATIVE_UI=1)
 
 target_link_libraries(Shepherd PRIVATE
@@ -76,6 +82,7 @@ target_link_libraries(Shepherd PRIVATE
     juce::juce_audio_formats
     juce::juce_audio_processors
     juce::juce_audio_utils
+    juce::juce_dsp
     juce::juce_core
     juce::juce_data_structures
     juce::juce_events

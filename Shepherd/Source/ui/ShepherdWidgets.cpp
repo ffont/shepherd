@@ -13,22 +13,40 @@ using namespace ShepherdUIHelpers;
 //==============================================================================
 // EncoderKnob
 
+EncoderKnob::EncoderKnob()
+{
+    style.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    style.setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+}
+
+void EncoderKnob::setDisplay (float newPosition, juce::Colour newColour, bool isActive)
+{
+    if (newPosition == position && newColour == colour && isActive == active)
+        return;
+    position = newPosition;
+    colour = newColour;
+    active = isActive;
+    repaint();
+}
+
 void EncoderKnob::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat();
-    const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 4.0f;
-    const auto circle = juce::Rectangle<float> (size, size).withCentre (bounds.getCentre());
-    g.setColour (ShepherdColours::control);
-    g.fillEllipse (circle);
-    g.setColour (ShepherdColours::control.brighter (0.4f));
-    g.drawEllipse (circle.reduced (1.0f), 1.5f);
-    // A notch that turns with the increments (the encoder has no position, this only shows that it moves)
-    const auto centre = circle.getCentre();
-    const float radius = size * 0.5f;
-    const auto inner = centre.getPointOnCircumference (radius * 0.35f, angle);
-    const auto outer = centre.getPointOnCircumference (radius * 0.85f, angle);
-    g.setColour (ShepherdColours::white);
-    g.drawLine ({ inner, outer }, 2.5f);
+    // Drawn as the JUCE rotary sliders (like the knobs of the track panel)
+    const auto bounds = getLocalBounds().reduced (2);
+    const float startAngle = juce::MathConstants<float>::pi * 1.2f, endAngle = juce::MathConstants<float>::pi * 2.8f;
+    const auto fill = ! active ? ShepherdColours::control : colour == ShepherdColours::white ? ShepherdColours::orange : colour;
+    style.setColour (juce::Slider::rotarySliderFillColourId, position >= 0.0f ? fill : juce::Colours::transparentBlack);
+    style.setColour (juce::Slider::thumbColourId, active ? ShepherdColours::white : ShepherdColours::grayDark);
+    float drawnPosition = position;
+    if (drawnPosition < 0.0f)
+    {
+        // Endless: the thumb turns with the increments
+        drawnPosition = std::fmod (angle / (endAngle - startAngle), 1.0f);
+        if (drawnPosition < 0.0f)
+            drawnPosition += 1.0f;
+    }
+    getLookAndFeel().drawRotarySlider (g, bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
+                                       juce::jlimit (0.0f, 1.0f, drawnPosition), startAngle, endAngle, style);
 }
 
 void EncoderKnob::mouseDown (const juce::MouseEvent& e)
@@ -73,7 +91,7 @@ void EncoderKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWhee
 
 void EncoderKnob::step (int increment)
 {
-    angle += (float) increment * 0.3f;
+    angle += (float) increment * 0.15f;
     repaint();
     if (onIncrement)
         onIncrement (increment);

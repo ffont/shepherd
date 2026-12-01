@@ -347,6 +347,8 @@ juce::MidiBuffer* Track::getLastSliceMidiBuffer()
 
 void Track::writeLastSliceMidiBufferToHardwareDeviceMidiBuffer()
 {
+    if (! sendMidiToOutputDevice)
+        return;
     juce::MidiBuffer* hardwareDeviceMidiBuffer = getMidiOutputDeviceBufferIfDevice();
     if (hardwareDeviceMidiBuffer != nullptr){
         hardwareDeviceMidiBuffer->addEvents(lastSliceMidiBuffer, 0, getGlobalSettings().samplesPerSlice, 0);
