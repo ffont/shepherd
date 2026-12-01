@@ -1,0 +1,165 @@
+/*
+  ==============================================================================
+
+    ShepherdModel.h
+
+    Colours and read-only views of the sequencer state for the native UI.
+
+    - ShepherdColours: the colours of the Push2 controller (definitions.py), with
+      their "darker1" and "darker2" versions, and the colour of each track.
+    - ClipInfo / TrackInfo / SessionInfo: what the UI needs from the state
+      (read on the message thread, where the state is modified).
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <JuceHeader.h>
+#include "defines_shepherd.h"
+
+
+namespace ShepherdColours
+{
+    const juce::Colour black      { 0xff000000 };
+    const juce::Colour grayDark   { 0xff5a5a5a };
+    const juce::Colour grayLight  { 0xffb4b4b4 };
+    const juce::Colour white      { 0xffffffff };
+    const juce::Colour yellow     { 0xfffff100 };
+    const juce::Colour orange     { 0xffff8c00 };
+    const juce::Colour red        { 0xffe81123 };
+    const juce::Colour pink       { 0xffec008c };
+    const juce::Colour purple     { 0xff68217a };
+    const juce::Colour blue       { 0xff00188f };
+    const juce::Colour cyan       { 0xff00bcf2 };
+    const juce::Colour turquoise  { 0xff00b294 };
+    const juce::Colour green      { 0xff009e49 };
+    const juce::Colour lime       { 0xffbad80a };
+
+    // UI chrome (not Push colours)
+    const juce::Colour background { 0xff101010 };
+    const juce::Colour panel      { 0xff1c1c1c };
+    const juce::Colour control    { 0xff3a3a3a };
+    const juce::Colour dimText    { 0xff9a9a9a };
+
+    /** Colour with its lightness (HLS) multiplied, like the "darker1" (0.35) and "darker2" (0.05) colours of Push. */
+    inline juce::Colour withLightness (juce::Colour c, float factor)
+    {
+        return juce::Colour::fromHSL (c.getHue(), c.getSaturationHSL(), juce::jlimit (0.0f, 1.0f, c.getLightness() * factor), c.getFloatAlpha());
+    }
+    inline juce::Colour darker1 (juce::Colour c) { return withLightness (c, 0.35f); }
+    inline juce::Colour darker2 (juce::Colour c) { return withLightness (c, 0.05f); }
+
+    /** The colour of each track (as in the Push2 controller: the first 8 colours, repeated). */
+    inline juce::Colour trackColour (int trackIndex)
+    {
+        static const juce::Colour colours[] = { orange, yellow, turquoise, lime, red, pink, purple, blue };
+        return colours[(size_t) (juce::jmax (0, trackIndex) % 8)];
+    }
+}
+
+
+/** A note of a clip as it is rendered (after quantization), in beats. */
+struct NoteInfo
+{
+    int midiNote = 0;
+    double start = 0.0, end = 0.0;
+    float chance = 1.0f;
+};
+
+struct ClipInfo
+{
+    juce::String uuid;
+    double length = 0.0;            // Beats (0: empty clip)
+    double playhead = 0.0;          // Beats
+    double quantizationStep = 0.0;
+    bool playing = false, cuedToPlay = false, cuedToStop = false;
+    bool recording = false, cuedToRecord = false, cuedToStopRecording = false;
+
+    bool isEmpty() const { return length <= 0.0; }
+    bool isRecordingOrCued() const { return recording || cuedToRecord || cuedToStopRecording; }
+
+    static ClipInfo fromState (const juce::ValueTree& clip)
+    {
+        ClipInfo info;
+        info.uuid = clip.getProperty (ShepherdIDs::uuid).toString();
+        info.length = clip.getProperty (ShepherdIDs::clipLengthInBeats, 0.0);
+        info.playhead = clip.getProperty (ShepherdIDs::playheadPositionInBeats, 0.0);
+        info.quantizationStep = clip.getProperty (ShepherdIDs::currentQuantizationStep, 0.0);
+        info.playing = clip.getProperty (ShepherdIDs::playing, false);
+        info.cuedToPlay = (double) clip.getProperty (ShepherdIDs::willPlayAt, -1.0) >= 0.0;
+        info.cuedToStop = (double) clip.getProperty (ShepherdIDs::willStopAt, -1.0) >= 0.0;
+        info.recording = clip.getProperty (ShepherdIDs::recording, false);
+        info.cuedToRecord = (double) clip.getProperty (ShepherdIDs::willStartRecordingAt, -1.0) >= 0.0;
+        info.cuedToStopRecording = (double) clip.getProperty (ShepherdIDs::willStopRecordingAt, -1.0) >= 0.0;
+        return info;
+    }
+
+    /** The notes that are rendered (their rendered start time is not negative). */
+    static std::vector<NoteInfo> getNotes (const juce::ValueTree& clip)
+    {
+        std::vector<NoteInfo> notes;
+        for (const auto& event : clip)
+        {
+            if (! event.hasType (ShepherdIDs::SEQUENCE_EVENT) || (int) event.getProperty (ShepherdIDs::type, -1) != SequenceEventType::note)
+                continue;
+            const double start = event.getProperty (ShepherdIDs::renderedStartTimestamp, -1.0);
+            if (start < 0.0)
+                continue;
+            notes.push_back ({ (int) event.getProperty (ShepherdIDs::midiNote, 0), start,
+                               (double) event.getProperty (ShepherdIDs::renderedEndTimestamp, start),
+                               (float) event.getProperty (ShepherdIDs::chance, 1.0f) });
+        }
+        return notes;
+    }
+};
+
+
+namespace ShepherdModel
+{
+    inline juce::ValueTree getSession (const juce::ValueTree& state) { return state.getChildWithName (ShepherdIDs::SESSION); }
+
+    inline std::vector<juce::ValueTree> getTracks (const juce::ValueTree& state)
+    {
+        std::vector<juce::ValueTree> tracks;
+        for (const auto& child : getSession (state))
+            if (child.hasType (ShepherdIDs::TRACK))
+                tracks.push_back (child);
+        return tracks;
+    }
+
+    inline std::vector<juce::ValueTree> getClips (const juce::ValueTree& track)
+    {
+        std::vector<juce::ValueTree> clips;
+        for (const auto& child : track)
+            if (child.hasType (ShepherdIDs::CLIP))
+                clips.push_back (child);
+        return clips;
+    }
+
+    /** The clip of a track in a scene (invalid if there is none). */
+    inline juce::ValueTree getClip (const juce::ValueTree& state, int trackIndex, int sceneIndex)
+    {
+        const auto tracks = getTracks (state);
+        if (! juce::isPositiveAndBelow (trackIndex, (int) tracks.size()))
+            return {};
+        const auto clips = getClips (tracks[(size_t) trackIndex]);
+        return juce::isPositiveAndBelow (sceneIndex, (int) clips.size()) ? clips[(size_t) sceneIndex] : juce::ValueTree();
+    }
+
+    /** The clip that is playing in a track or, if none, the one cued to play (-1 if none). */
+    inline int getPlayingOrCuedClipIndex (const juce::ValueTree& track)
+    {
+        const auto clips = getClips (track);
+        for (int i = 0; i < (int) clips.size(); ++i)
+        {
+            const auto info = ClipInfo::fromState (clips[(size_t) i]);
+            if (info.playing || info.cuedToStop)
+                return i;
+        }
+        for (int i = 0; i < (int) clips.size(); ++i)
+            if (ClipInfo::fromState (clips[(size_t) i]).cuedToPlay)
+                return i;
+        return -1;
+    }
+}

@@ -77,6 +77,14 @@ public:
     // Public method for receiving WS messages
     void wsMessageReceived  (const juce::String& serializedMessage);
     
+    // Direct access for a UI running in the same app (native UI). Both must be used from the message thread: the
+    // state is modified there (the audio thread never reads or writes it directly).
+    /** The whole state (STATE root with the SESSION, its TRACKs, CLIPs and SEQUENCE_EVENTs, and HARDWARE_DEVICES). */
+    juce::ValueTree getState() const { return state; }
+    /** Performs an action, with the same names and parameters as the actions received from controllers
+        (see defines_shepherd.h, e.g. ACTION_ADDRESS_CLIP_PLAY_STOP with the track and clip UUIDs). */
+    void performAction (const juce::String& action, const juce::StringArray& parameters);
+    
     // Other useful public functions
     juce::File getDataLocation();
     bool shouldRenderWithInternalSynth() { return renderWithInternalSynth;}

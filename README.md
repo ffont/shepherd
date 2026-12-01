@@ -230,6 +230,48 @@ my local development setup:
 
 ## Shepherd Controllers
 
+### Native app (macOS and iPad)
+
+`Shepherd/CMakeLists.txt` builds Shepherd as a standalone app with a native JUCE UI that reads and changes the
+sequencer state directly (on the message thread, through `Sequencer::performAction`, the same actions that the Push2
+controller sends). It does not need the Push2Controller or the WebSocket server. The UI follows the Push2 controller:
+
+- 8 endless knobs at the top (drag up/down or use the mouse wheel; tap to "press" them). In the session page, knob N
+  changes the length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed
+  length, fixed velocity, metronome, the built-in test synth, and save/load a session (turn to pick the slot, tap to
+  save or load).
+- A simulated Push2 display (960x160, drawn like `Push2Controller/utils.py`): playing clips with their progress,
+  length and notes, the knob titles and values in the setup page, the track labels (output device, `+` when the
+  track monitors its input) and notifications.
+- Track buttons (tap: select the track, which also monitors its input; long press: input monitoring on/off), the 8x8 clip grid (tracks in columns, scenes in rows,
+  with the pad colours of the Push2 controller) and scene buttons.
+- Play, Rec (tap: global record; hold + tap a clip: record on/off in that clip), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long press: off),
+  Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip) and Duplicate (scene).
+
+New sessions have 8 tracks and 8 scenes. The app defines internal output devices ("Internal ch N") played by a
+simple sine synth, so it makes sound without hardware; `hardwareDevices.json` (in `~/Documents/Shepherd` on macOS and
+in the app's Documents folder on iPad, which is visible in the Files app) adds real MIDI devices.
+
+Building (needs CMake and Ninja, and Xcode for the iPad):
+
+```
+git submodule update --init Shepherd/3rdParty/JUCE
+cd Shepherd
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --target Shepherd
+open build/Shepherd_artefacts/Debug/Shepherd.app
+
+./build_ios.sh --simulator --install                  # iPad simulator (booted)
+TEAM_ID=<team id> ./build_ios.sh --device --install   # connected iPad
+```
+
+Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips with notes and starts playing,
+`SHEPHERD_DEBUG_PAGE=setup` opens the setup page, `SHEPHERD_DEBUG_SNAPSHOT=<png>` renders the UI to a PNG and quits
+(after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`).
+
+Not there yet: editing clips (notes) from the UI, MIDI routing and device setup, hosting AUv3 instruments, an audio
+mixer and track effects.
+
 ### Push2Controller
 
 The Push2Controller is a Python 3 script which interacts with the Shepherd backend and a Push2 device to provide the UI.

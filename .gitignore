@@ -10,3 +10,5 @@ make_and_run_shepherd.sh
 shepherd.code-workspace
 .idea
 test.py
+Shepherd/build/
+Shepherd/build-ios/

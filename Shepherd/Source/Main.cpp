@@ -69,6 +69,7 @@ public:
 
            #if JUCE_IOS || JUCE_ANDROID
             setFullScreen (true);
+            juce::Desktop::getInstance().setKioskModeComponent (this, false);  // Hides the status bar
            #else
             setResizable (true, true);
             centreWithSize (getWidth(), getHeight());

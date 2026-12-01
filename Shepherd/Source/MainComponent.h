@@ -3,7 +3,22 @@
 
 #include <JuceHeader.h>
 #include "Sequencer.h"
+#if SHEPHERD_NATIVE_UI
+#include "ShepherdUI.h"
+#else
 #include "DevelopmentUIComponent.h"
+#endif
+
+// With the native UI (SHEPHERD_NATIVE_UI, CMake builds), the UI accesses the sequencer's state directly and the
+// built-in test synth is available in all builds. Otherwise (Projucer builds), a development UI with the Push2
+// simulator is shown in Debug builds.
+#if SHEPHERD_NATIVE_UI
+ #define SHEPHERD_TEST_SYNTH 1
+ #define SHEPHERD_DEV_UI 0
+#else
+ #define SHEPHERD_TEST_SYNTH JUCE_DEBUG
+ #define SHEPHERD_DEV_UI JUCE_DEBUG
+#endif
 
 
 //==============================================================================
@@ -16,7 +31,7 @@ class MainComponent: public juce::AudioAppComponent,
                        
 {
 public:
-    #if JUCE_DEBUG
+    #if SHEPHERD_DEV_UI
     MainComponent() : devUiComponent(&sequencer)
     #else
     MainComponent()
@@ -42,14 +57,18 @@ public:
         }
         
         // Init sine synth with nSynthVoices voices (used for testig purposes only)
-        #if JUCE_DEBUG
+        #if SHEPHERD_TEST_SYNTH
         for (auto i = 0; i < nSynthVoices; ++i)
             sineSynth.addVoice (new SineWaveVoice());
         sineSynth.addSound (new SineWaveSound());
         #endif
         
         // Add debug UI components
-        #if JUCE_DEBUG
+        #if SHEPHERD_NATIVE_UI
+        ui = std::make_unique<ShepherdUI> (sequencer);
+        addAndMakeVisible (*ui);
+        setSize (1180, 820);
+        #elif SHEPHERD_DEV_UI
         addAndMakeVisible(devUiComponent);
         setSize (devUiComponent.getWidth(), devUiComponent.getHeight());
         #else
@@ -70,7 +89,7 @@ public:
         juce::String actionName = message.substring(0, message.indexOf(":"));
         juce::String actionData = message.substring(message.indexOf(":") + 1);
     
-        #if JUCE_DEBUG
+        #if SHEPHERD_DEV_UI
         if (actionName == ACTION_UPDATE_DEVUI_RELOAD_BROWSER) {
             devUiComponent.reloadBrowser();
         }
@@ -91,7 +110,7 @@ public:
         int sliceNumSamples = bufferToFill.numSamples;
         sequencer.getNextMIDISlice(sliceNumSamples);
         
-        #if JUCE_DEBUG
+        #if SHEPHERD_TEST_SYNTH
         // All buffers are combined into a single buffer which is then sent to the synth
         internalSynthCombinedBuffer.clear();
         for (auto deviceData: *sequencer.getMidiOutDevices()){
@@ -117,7 +136,10 @@ public:
     
     void resized() override
     {
-        #if JUCE_DEBUG
+        #if SHEPHERD_NATIVE_UI
+        if (ui != nullptr)
+            ui->setBounds (getLocalBounds());
+        #elif SHEPHERD_DEV_UI
         devUiComponent.setBounds(getLocalBounds());
         #else
         setSize(10, 10); // I think this needs to be called anyway...
@@ -135,7 +157,9 @@ private:
     juce::Synthesiser sineSynth;
     int nSynthVoices = 32;
     
-    #if JUCE_DEBUG
+    #if SHEPHERD_NATIVE_UI
+    std::unique_ptr<ShepherdUI> ui;  // Created after the sequencer (and destroyed before it)
+    #elif SHEPHERD_DEV_UI
     // Only for desktop app UI
     DevelopmentUIComponent devUiComponent;
     #endif

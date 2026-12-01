@@ -1,0 +1,86 @@
+cmake_minimum_required(VERSION 3.22)
+
+# Shepherd: MIDI clip launcher with a native JUCE UI (macOS and iPad standalone app).
+#
+# The minimum OS versions are set before project(), which would otherwise create CMAKE_OSX_DEPLOYMENT_TARGET as an
+# empty cache entry (empty means "the version of the system building it").
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Minimum iOS version" FORCE)
+    endif()
+elseif(CMAKE_HOST_APPLE AND NOT CMAKE_SYSTEM_NAME)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version" FORCE)
+    endif()
+endif()
+
+project(Shepherd VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(SHEPHERD_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/JUCE" CACHE PATH "JUCE checkout (JUCE 9)")
+add_subdirectory(${SHEPHERD_JUCE_DIR} JUCE)
+
+set(SHEPHERD_IOS_OPTIONS)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(SHEPHERD_IOS_OPTIONS
+        TARGETED_DEVICE_FAMILY 2  # iPad
+        IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        BACKGROUND_AUDIO_ENABLED TRUE
+        BACKGROUND_BLE_ENABLED TRUE   # Bluetooth MIDI
+        FILE_SHARING_ENABLED TRUE     # Sessions are visible in the Files app
+        DOCUMENT_BROWSER_ENABLED TRUE
+        STATUS_BAR_HIDDEN TRUE
+        REQUIRES_FULL_SCREEN TRUE)
+endif()
+
+juce_add_gui_app(Shepherd
+    PRODUCT_NAME "Shepherd"
+    COMPANY_NAME "ffont"
+    BUNDLE_ID com.ffont.Shepherd
+    VERSION ${PROJECT_VERSION}
+    ${SHEPHERD_IOS_OPTIONS})
+
+juce_generate_juce_header(Shepherd)
+
+target_sources(Shepherd PRIVATE
+    Source/Main.cpp
+    Source/Sequencer.cpp
+    Source/Track.cpp
+    Source/Clip.cpp
+    Source/Playhead.cpp
+    Source/MusicalContext.cpp
+    Source/HardwareDevice.cpp
+    Source/ui/ShepherdUI.cpp
+    Source/ui/PushDisplay.cpp)
+
+target_include_directories(Shepherd PRIVATE Source Source/common Source/ui)
+
+target_compile_definitions(Shepherd PRIVATE
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_VERSION>"
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    USE_WS_SERVER=0                    # The native UI accesses the state directly (no external controller)
+    CREATE_INTERNAL_HW_OUTPUT_DEVICES=1  # "Internal ch N" output devices, played by the built-in test synth
+    SHEPHERD_NATIVE_UI=1)
+
+target_link_libraries(Shepherd PRIVATE
+    juce::juce_audio_basics
+    juce::juce_audio_devices
+    juce::juce_audio_formats
+    juce::juce_audio_processors
+    juce::juce_audio_utils
+    juce::juce_core
+    juce::juce_data_structures
+    juce::juce_events
+    juce::juce_graphics
+    juce::juce_gui_basics
+    juce::juce_gui_extra
+    juce::juce_osc
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags)

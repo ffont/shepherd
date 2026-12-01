@@ -381,6 +381,12 @@ void Sequencer::wsMessageReceived (const juce::String& serializedMessage)
     processMessageFromController(action, actionParameters);
 }
 
+void Sequencer::performAction (const juce::String& action, const juce::StringArray& parameters)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    processMessageFromController (action, parameters);
+}
+
 void Sequencer::initializeWS() {
     wsServer.setSequencerPointer(this);
     wsServer.startThread(juce::Thread::Priority::low);
