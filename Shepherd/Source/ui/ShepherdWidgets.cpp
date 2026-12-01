@@ -1,0 +1,223 @@
+/*
+  ==============================================================================
+
+    ShepherdWidgets.cpp
+
+  ==============================================================================
+*/
+
+#include "ShepherdWidgets.h"
+
+using namespace ShepherdUIHelpers;
+
+//==============================================================================
+// EncoderKnob
+
+void EncoderKnob::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 4.0f;
+    const auto circle = juce::Rectangle<float> (size, size).withCentre (bounds.getCentre());
+    g.setColour (ShepherdColours::control);
+    g.fillEllipse (circle);
+    g.setColour (ShepherdColours::control.brighter (0.4f));
+    g.drawEllipse (circle.reduced (1.0f), 1.5f);
+    // A notch that turns with the increments (the encoder has no position, this only shows that it moves)
+    const auto centre = circle.getCentre();
+    const float radius = size * 0.5f;
+    const auto inner = centre.getPointOnCircumference (radius * 0.35f, angle);
+    const auto outer = centre.getPointOnCircumference (radius * 0.85f, angle);
+    g.setColour (ShepherdColours::white);
+    g.drawLine ({ inner, outer }, 2.5f);
+}
+
+void EncoderKnob::mouseDown (const juce::MouseEvent& e)
+{
+    lastY = e.position.y;
+    accumulated = 0.0f;
+    dragged = false;
+}
+
+void EncoderKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    // Up increases, down decreases
+    accumulated += (lastY - e.position.y);
+    lastY = e.position.y;
+    if (e.getDistanceFromDragStart() > 4)
+        dragged = true;
+    while (std::abs (accumulated) >= pixelsPerStep)
+    {
+        const int increment = accumulated > 0.0f ? 1 : -1;
+        accumulated -= (float) increment * pixelsPerStep;
+        step (increment);
+    }
+}
+
+void EncoderKnob::mouseUp (const juce::MouseEvent&)
+{
+    if (! dragged && onTap)
+        onTap();
+}
+
+void EncoderKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    const float delta = (std::abs (wheel.deltaY) >= std::abs (wheel.deltaX) ? wheel.deltaY : wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
+    accumulated += delta * 60.0f;
+    while (std::abs (accumulated) >= pixelsPerStep)
+    {
+        const int increment = accumulated > 0.0f ? 1 : -1;
+        accumulated -= (float) increment * pixelsPerStep;
+        step (increment);
+    }
+}
+
+void EncoderKnob::step (int increment)
+{
+    angle += (float) increment * 0.3f;
+    repaint();
+    if (onIncrement)
+        onIncrement (increment);
+}
+
+//==============================================================================
+// LedButton
+
+void LedButton::setLed (juce::Colour newColour, bool shouldPulse)
+{
+    if (! led.has_value() || *led != newColour || shouldPulse != pulse || shouldPulse)
+    {
+        led = newColour;
+        pulse = shouldPulse;
+        repaint();
+    }
+}
+
+void LedButton::paint (juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat().reduced (1.5f);
+    auto colour = led.value_or (ShepherdColours::control);
+    if (pulse)
+        colour = colour.withMultipliedBrightness (pulseAmount ((float) nowSeconds() * 2.0f));
+    if (pressed)
+        colour = colour.brighter (0.3f);
+    g.setColour (colour);
+    g.fillRoundedRectangle (bounds, 5.0f);
+    g.setColour (enabledLook ? labelColour : labelColour.withAlpha (0.35f));
+    g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 16.0f, bounds.getHeight() * 0.32f), juce::Font::bold)));
+    g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
+}
+
+void LedButton::mouseDown (const juce::MouseEvent&)
+{
+    pressed = true;
+    longPressTriggered = false;
+    pressTime = nowSeconds();
+    repaint();
+    if (onLongPress != nullptr)
+        startTimer (50);
+    if (onPressedChanged)
+        onPressedChanged (true);
+}
+
+void LedButton::mouseUp (const juce::MouseEvent&)
+{
+    stopTimer();
+    pressed = false;
+    repaint();
+    if (onPressedChanged)
+        onPressedChanged (false);
+    if (! longPressTriggered && onTap)
+        onTap();
+}
+
+void LedButton::timerCallback()
+{
+    if (pressed && ! longPressTriggered && onLongPress != nullptr && nowSeconds() - pressTime >= longPressSeconds)
+    {
+        longPressTriggered = true;
+        stopTimer();
+        onLongPress();
+    }
+}
+
+//==============================================================================
+// TrackButton
+
+void TrackButton::setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring)
+{
+    if (newName == name && newOutput == output && newColour == colour && isSelected == selected && isMonitoring == monitoring)
+        return;
+    name = newName;
+    output = newOutput;
+    colour = newColour;
+    selected = isSelected;
+    monitoring = isMonitoring;
+    repaint();
+}
+
+void TrackButton::paint (juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat().reduced (1.5f);
+    // Not selected: "inverted" (track colour background, black text). Selected: black with the track colour.
+    const auto background = selected ? ShepherdColours::black : (pressed ? colour.brighter (0.2f) : colour);
+    const auto text = selected ? colour : ShepherdColours::black;
+    g.setColour (background);
+    g.fillRoundedRectangle (bounds, 5.0f);
+    if (selected)
+    {
+        g.setColour (colour);
+        g.drawRoundedRectangle (bounds.reduced (1.0f), 5.0f, 2.0f);
+    }
+    auto content = bounds.reduced (8.0f, 3.0f);
+    if (monitoring)
+    {
+        // Input monitoring: a dot before the name
+        const float dot = 8.0f;
+        g.setColour (text);
+        g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre ({ content.getX() + dot * 0.5f, content.getCentreY() }));
+        content.removeFromLeft (dot + 6.0f);
+    }
+    g.setColour (text);
+    const bool twoLines = output.isNotEmpty() && content.getHeight() >= 30.0f;
+    if (twoLines)
+    {
+        g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 15.0f, content.getHeight() * 0.42f), juce::Font::bold)));
+        g.drawText (name, content.removeFromTop (content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
+        g.setFont (juce::Font (juce::FontOptions (juce::jlimit (10.0f, 13.0f, content.getHeight() * 0.8f))));
+        g.drawText (output, content, juce::Justification::topLeft, true);
+    }
+    else
+    {
+        g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 15.0f, content.getHeight() * 0.5f), juce::Font::bold)));
+        g.drawText (output.isNotEmpty() ? output : name, content, juce::Justification::centredLeft, true);
+    }
+}
+
+void TrackButton::mouseDown (const juce::MouseEvent&)
+{
+    pressed = true;
+    longPressTriggered = false;
+    pressTime = nowSeconds();
+    startTimer (50);
+    repaint();
+}
+
+void TrackButton::mouseUp (const juce::MouseEvent& e)
+{
+    stopTimer();
+    pressed = false;
+    repaint();
+    if (! longPressTriggered && getLocalBounds().contains (e.getPosition()) && onTap)
+        onTap();
+}
+
+void TrackButton::timerCallback()
+{
+    if (pressed && ! longPressTriggered && nowSeconds() - pressTime >= LedButton::longPressSeconds)
+    {
+        longPressTriggered = true;
+        stopTimer();
+        if (onLongPress)
+            onLongPress();
+    }
+}

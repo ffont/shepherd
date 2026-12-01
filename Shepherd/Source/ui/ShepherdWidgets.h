@@ -1,0 +1,132 @@
+/*
+  ==============================================================================
+
+    ShepherdWidgets.h
+
+    Controls shared by the native UI: endless knobs, buttons with a "LED"
+    colour (like the Push2 buttons), the track buttons, small value controls,
+    and the base class of the panels that slide up from the bottom (clip
+    editor, track panel).
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <JuceHeader.h>
+#include "ShepherdModel.h"
+#include "PushDisplay.h"
+
+namespace ShepherdUIHelpers
+{
+    inline double nowSeconds() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
+
+    /** Pulsing brightness (0..1) for a phase in beats: fades out during each beat (like the Push2 pulsing animation). */
+    inline float pulseAmount (float phase) { return 0.35f + 0.65f * (1.0f - (phase - std::floor (phase))); }
+}
+
+
+/** An endless rotary encoder: dragging up/down (or the mouse wheel) sends increments, tapping it calls onTap. */
+class EncoderKnob : public juce::Component
+{
+public:
+    std::function<void (int increment)> onIncrement;
+    std::function<void()> onTap;
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+    static constexpr float pixelsPerStep = 8.0f;
+
+private:
+    void step (int increment);
+    float lastY = 0.0f, accumulated = 0.0f;
+    bool dragged = false;
+    float angle = 0.0f;  // Visual feedback of the rotation (the encoder has no position)
+};
+
+
+/** A button with a "LED" colour (off: dark), like the Push2 buttons. It can pulse (cued states). */
+class LedButton : public juce::Component,
+                  private juce::Timer
+{
+public:
+    explicit LedButton (const juce::String& text = {}) : label (text) {}
+
+    std::function<void()> onTap;        // Quick press (released before the long press time)
+    std::function<void()> onLongPress;  // Held for longPressSeconds
+    std::function<void (bool)> onPressedChanged;
+
+    void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
+    void setLed (juce::Colour newColour, bool shouldPulse = false);
+    void setLabelColour (juce::Colour colour) { if (colour != labelColour) { labelColour = colour; repaint(); } }
+    void setEnabledLook (bool enabled) { if (enabled != enabledLook) { enabledLook = enabled; repaint(); } }
+    bool isPressed() const { return pressed; }
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    static constexpr double longPressSeconds = 0.5;
+
+private:
+    void timerCallback() override;
+    juce::String label;
+    std::optional<juce::Colour> led;
+    juce::Colour labelColour = ShepherdColours::white;
+    bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true;
+    double pressTime = 0.0;
+};
+
+
+/** A track's button: its name and output, all in the track colour except the selected one (black, with the
+    track colour for the text and the frame). A dot shows that the track monitors its input. */
+class TrackButton : public juce::Component,
+                    private juce::Timer
+{
+public:
+    std::function<void()> onTap, onLongPress;
+
+    void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    juce::String name, output;
+    juce::Colour colour = ShepherdColours::orange;
+    bool selected = false, monitoring = false, pressed = false, longPressTriggered = false;
+    double pressTime = 0.0;
+};
+
+
+/** A panel that slides up from the bottom of the window (clip editor, track panel). While it is open it can take
+    over the knobs and the display. */
+class BottomSheet : public juce::Component
+{
+public:
+    std::function<void()> onClose;
+    std::function<void (const juce::String&)> notify;
+
+    /** Called at 30 Hz while the sheet is open. */
+    virtual void update() = 0;
+
+    /** What the knobs do while the sheet is open (nothing: they keep their function). */
+    virtual bool usesKnobs() const { return false; }
+    virtual std::array<PushDisplay::KnobInfo, 8> getKnobs() { return {}; }
+    virtual void knobIncrement (int /*knob*/, int /*increment*/) {}
+    virtual void knobTapped (int /*knob*/) {}
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (ShepherdColours::panel.darker (0.3f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat().withTrimmedBottom (-8.0f), 10.0f);
+        g.setColour (ShepherdColours::control);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (-8.0f), 10.0f, 1.0f);
+    }
+};

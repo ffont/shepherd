@@ -67,9 +67,20 @@ struct NoteInfo
     float chance = 1.0f;
 };
 
-struct ClipInfo
+/** A note event of a clip as it is stored (what the clip editor edits), in beats. */
+struct NoteEvent
 {
     juce::String uuid;
+    int midiNote = 0;
+    double timestamp = 0.0, duration = 0.0, uTime = 0.0;
+    float velocity = 1.0f, chance = 1.0f;
+    double end() const { return timestamp + duration; }
+};
+
+struct ClipInfo
+{
+    juce::String uuid, name;
+    double bpmMultiplier = 1.0;
     double length = 0.0;            // Beats (0: empty clip)
     double playhead = 0.0;          // Beats
     double quantizationStep = 0.0;
@@ -83,6 +94,8 @@ struct ClipInfo
     {
         ClipInfo info;
         info.uuid = clip.getProperty (ShepherdIDs::uuid).toString();
+        info.name = clip.getProperty (ShepherdIDs::name).toString();
+        info.bpmMultiplier = clip.getProperty (ShepherdIDs::bpmMultiplier, 1.0);
         info.length = clip.getProperty (ShepherdIDs::clipLengthInBeats, 0.0);
         info.playhead = clip.getProperty (ShepherdIDs::playheadPositionInBeats, 0.0);
         info.quantizationStep = clip.getProperty (ShepherdIDs::currentQuantizationStep, 0.0);
@@ -109,6 +122,27 @@ struct ClipInfo
             notes.push_back ({ (int) event.getProperty (ShepherdIDs::midiNote, 0), start,
                                (double) event.getProperty (ShepherdIDs::renderedEndTimestamp, start),
                                (float) event.getProperty (ShepherdIDs::chance, 1.0f) });
+        }
+        return notes;
+    }
+
+    /** The note events of a clip (as stored, before quantization). */
+    static std::vector<NoteEvent> getNoteEvents (const juce::ValueTree& clip)
+    {
+        std::vector<NoteEvent> notes;
+        for (const auto& event : clip)
+        {
+            if (! event.hasType (ShepherdIDs::SEQUENCE_EVENT) || (int) event.getProperty (ShepherdIDs::type, -1) != SequenceEventType::note)
+                continue;
+            NoteEvent note;
+            note.uuid = event.getProperty (ShepherdIDs::uuid).toString();
+            note.midiNote = event.getProperty (ShepherdIDs::midiNote, 0);
+            note.timestamp = event.getProperty (ShepherdIDs::timestamp, 0.0);
+            note.duration = event.getProperty (ShepherdIDs::duration, 0.0);
+            note.uTime = event.getProperty (ShepherdIDs::uTime, 0.0);
+            note.velocity = event.getProperty (ShepherdIDs::midiVelocity, 1.0f);
+            note.chance = event.getProperty (ShepherdIDs::chance, 1.0f);
+            notes.push_back (note);
         }
         return notes;
     }

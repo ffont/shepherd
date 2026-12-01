@@ -5,19 +5,25 @@
 
     Native UI of Shepherd (macOS and iPad), laid out like the Push2 controller:
 
-    - 8 endless knobs at the top. Their function depends on the page: in the
-      session page, knob N changes the length of the clip playing in track N;
-      in the setup page they set the tempo, meter, fixed length, fixed
-      velocity, metronome, test synth, and save and load sessions (turn to
-      choose the slot, tap the knob to save/load).
-    - The simulated Push2 display (PushDisplay).
-    - A button per track (select it; long press: input monitoring on/off).
+    - 8 endless knobs at the top and, below them, a slim display with what each
+      knob does (title and value). In the session page, knob N changes the
+      length of the clip playing in track N; in the setup page they set the
+      tempo, meter, fixed length, fixed velocity, metronome, test synth, and
+      save and load sessions (turn to choose the slot, tap the knob to
+      save/load). The clip editor uses them for its clip, note and generator
+      settings.
+    - A button per track: its name and output, a dot if it monitors its input,
+      the selected one in black. Tap: select it (and monitor its input), tap
+      the selected one: open the track panel. Long press: input monitoring.
     - The 8x8 clip grid (tracks in columns, scenes in rows) with the clip
-      states of the Push2 pads, and a button per scene to play it.
+      states of the Push2 pads, the notes of each clip, a playhead and the
+      length; and a button per scene to play it. Long press a clip to edit it.
     - Transport and action buttons: Play, Rec (tap: record on the selected
       track; hold or latch + tap a clip: record on/off in that clip),
       Metronome, Fixed length, Setup, and Delete, Double, Quantize and Undo
       (tap to latch, or hold, then tap a clip), Duplicate (scene).
+    - Panels that slide up from the bottom: the clip editor and the track
+      panel (output, instrument plugin, effects, gain and level).
 
     The UI reads the sequencer's state on the message thread and changes it
     with Sequencer::performAction (the same actions as the Push2 controller).
@@ -30,65 +36,14 @@
 #include <JuceHeader.h>
 #include "Sequencer.h"
 #include "ShepherdModel.h"
+#include "ShepherdWidgets.h"
 #include "PushDisplay.h"
+#include "ClipEditor.h"
+
+class TrackAudioEngine;
 
 
-/** An endless rotary encoder: dragging up/down (or the mouse wheel) sends increments, tapping it calls onTap. */
-class EncoderKnob : public juce::Component
-{
-public:
-    std::function<void (int increment)> onIncrement;
-    std::function<void()> onTap;
-
-    void paint (juce::Graphics& g) override;
-    void mouseDown (const juce::MouseEvent& e) override;
-    void mouseDrag (const juce::MouseEvent& e) override;
-    void mouseUp (const juce::MouseEvent& e) override;
-    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
-
-    static constexpr float pixelsPerStep = 8.0f;
-
-private:
-    void step (int increment);
-    float lastY = 0.0f, accumulated = 0.0f;
-    bool dragged = false;
-    float angle = 0.0f;  // Visual feedback of the rotation (the encoder has no position)
-};
-
-
-/** A button with a "LED" colour (off: dark), like the Push2 buttons. It can pulse (cued states). */
-class LedButton : public juce::Component
-{
-public:
-    explicit LedButton (const juce::String& text = {}) : label (text) {}
-
-    std::function<void()> onTap;        // Quick press (released before the long press time)
-    std::function<void()> onLongPress;  // Held for longPressSeconds
-    std::function<void (bool)> onPressedChanged;
-
-    void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
-    void setLed (juce::Colour newColour, bool shouldPulse = false);
-    void setLabelColour (juce::Colour colour) { labelColour = colour; repaint(); }
-    bool isPressed() const { return pressed; }
-
-    void paint (juce::Graphics& g) override;
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override;
-
-    static constexpr double longPressSeconds = 0.5;
-
-private:
-    juce::String label;
-    std::optional<juce::Colour> led;
-    juce::Colour labelColour = ShepherdColours::white;
-    bool pulse = false, pressed = false, longPressTriggered = false;
-    double pressTime = 0.0;
-    friend class ShepherdUI;
-    void checkLongPress();
-};
-
-
-/** The 8x8 clip grid. */
+/** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
 class ClipGrid : public juce::Component
 {
 public:
@@ -97,19 +52,24 @@ public:
 
     struct Pad
     {
-        juce::Colour colour = ShepherdColours::black;
-        bool pulse = false;
+        juce::Colour colour = ShepherdColours::black;  // Black: empty
+        juce::Colour noteColour = ShepherdColours::white;
+        bool pulse = false, playing = false, editing = false;
+        double length = 0.0, playhead = 0.0;
+        std::vector<NoteInfo> notes;
     };
-    void setPads (const std::array<std::array<Pad, 8>, 8>& newPads, float newPulsePhase);  // [scene][track]
+    void setPads (std::array<std::array<Pad, 8>, 8>&& newPads, float newPulsePhase);  // [scene][track]
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
     void checkLongPresses();
 
+    juce::Rectangle<float> padBounds (int track, int scene) const;
+
 private:
     juce::Point<int> padAt (juce::Point<float> position) const;  // (track, scene), -1 if none
-    juce::Rectangle<float> padBounds (int track, int scene) const;
+    void paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<float> bounds, float pulse) const;
 
     std::array<std::array<Pad, 8>, 8> pads {};
     float pulsePhase = 0.0f;
@@ -122,7 +82,7 @@ class ShepherdUI : public juce::Component,
                    private juce::Timer
 {
 public:
-    explicit ShepherdUI (Sequencer& sequencerToUse);
+    ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngineToUse = nullptr);
     ~ShepherdUI() override;
 
     void paint (juce::Graphics& g) override;
@@ -136,6 +96,7 @@ private:
 
     void timerCallback() override;
     void update();
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() const;
     std::array<PushDisplay::KnobInfo, 8> getSetupKnobs() const;
     void knobIncrement (int knob, int increment);
     void knobTapped (int knob);
@@ -145,6 +106,15 @@ private:
     void selectTrack (int track);
     void globalRecord();
     void notify (const juce::String& text) { display.showNotification (text); }
+
+    // Panels from the bottom
+    void openClipEditor (int track, int scene);
+    void openTrackPanel (int track);
+    void showSheet (std::unique_ptr<BottomSheet> newSheet);
+    void closeSheet();
+    juce::Rectangle<int> sheetBounds() const;
+    ClipEditor* getClipEditor() const;
+    bool isTrackPanelOpenFor (int track) const;
 
     /** Performs an action on a clip (with the track and clip UUIDs, and the extra parameters). */
     void clipAction (const juce::String& action, int track, int scene, juce::StringArray extra = {});
@@ -159,19 +129,24 @@ private:
     void setUpDebugHooks();
 
     Sequencer& sequencer;
+    TrackAudioEngine* audioEngine = nullptr;
     Page page = Page::session;
     int selectedTrack = 0, selectedScene = 0;
     int saveSlot = 0, loadSlot = 0;
 
     std::array<EncoderKnob, 8> knobs;
     PushDisplay display;
-    std::array<LedButton, 8> trackButtons;
+    std::array<TrackButton, 8> trackButtons;
     ClipGrid grid;
     std::array<LedButton, 8> sceneButtons;
     LedButton playButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Metro" }, fixedLengthButton { "Fixed" };
     LedButton setupButton { "Setup" }, clearButton { "Delete" }, doubleButton { "Double" }, quantizeButton { "Quantize" };
     LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" };
     juce::Label tempoLabel, positionLabel;
+
+    std::unique_ptr<BottomSheet> sheet;
+    int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
+    std::vector<std::unique_ptr<BottomSheet>> closingSheets;
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;

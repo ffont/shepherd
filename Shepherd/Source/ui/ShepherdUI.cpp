@@ -8,146 +8,14 @@
 
 #include "ShepherdUI.h"
 
-namespace
-{
-    double nowSeconds() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
-
-    /** Pulsing brightness (0..1) for a phase in beats: fades out during each beat (like the Push2 pulsing animation). */
-    float pulseAmount (float phase) { return 0.35f + 0.65f * (1.0f - (phase - std::floor (phase))); }
-}
-
-//==============================================================================
-// EncoderKnob
-
-void EncoderKnob::paint (juce::Graphics& g)
-{
-    const auto bounds = getLocalBounds().toFloat();
-    const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 4.0f;
-    const auto circle = juce::Rectangle<float> (size, size).withCentre (bounds.getCentre());
-    g.setColour (ShepherdColours::control);
-    g.fillEllipse (circle);
-    g.setColour (ShepherdColours::control.brighter (0.4f));
-    g.drawEllipse (circle.reduced (1.0f), 1.5f);
-    // A notch that turns with the increments (the encoder has no position, this only shows that it moves)
-    const auto centre = circle.getCentre();
-    const float radius = size * 0.5f;
-    const auto inner = centre.getPointOnCircumference (radius * 0.35f, angle);
-    const auto outer = centre.getPointOnCircumference (radius * 0.85f, angle);
-    g.setColour (ShepherdColours::white);
-    g.drawLine ({ inner, outer }, 2.5f);
-}
-
-void EncoderKnob::mouseDown (const juce::MouseEvent& e)
-{
-    lastY = e.position.y;
-    accumulated = 0.0f;
-    dragged = false;
-}
-
-void EncoderKnob::mouseDrag (const juce::MouseEvent& e)
-{
-    // Up increases, down decreases (and right/left, for horizontal drags)
-    accumulated += (lastY - e.position.y);
-    lastY = e.position.y;
-    if (e.getDistanceFromDragStart() > 4)
-        dragged = true;
-    while (std::abs (accumulated) >= pixelsPerStep)
-    {
-        const int increment = accumulated > 0.0f ? 1 : -1;
-        accumulated -= (float) increment * pixelsPerStep;
-        step (increment);
-    }
-}
-
-void EncoderKnob::mouseUp (const juce::MouseEvent&)
-{
-    if (! dragged && onTap)
-        onTap();
-}
-
-void EncoderKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
-{
-    const float delta = (std::abs (wheel.deltaY) >= std::abs (wheel.deltaX) ? wheel.deltaY : wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
-    accumulated += delta * 60.0f;
-    while (std::abs (accumulated) >= pixelsPerStep)
-    {
-        const int increment = accumulated > 0.0f ? 1 : -1;
-        accumulated -= (float) increment * pixelsPerStep;
-        step (increment);
-    }
-}
-
-void EncoderKnob::step (int increment)
-{
-    angle += (float) increment * 0.3f;
-    repaint();
-    if (onIncrement)
-        onIncrement (increment);
-}
-
-//==============================================================================
-// LedButton
-
-void LedButton::setLed (juce::Colour newColour, bool shouldPulse)
-{
-    if (! led.has_value() || *led != newColour || shouldPulse != pulse || shouldPulse)
-    {
-        led = newColour;
-        pulse = shouldPulse;
-        repaint();
-    }
-}
-
-void LedButton::paint (juce::Graphics& g)
-{
-    auto bounds = getLocalBounds().toFloat().reduced (1.5f);
-    auto colour = led.value_or (ShepherdColours::control);
-    if (pulse)
-        colour = colour.withMultipliedBrightness (pulseAmount ((float) nowSeconds() * 2.0f));
-    if (pressed)
-        colour = colour.brighter (0.3f);
-    g.setColour (colour);
-    g.fillRoundedRectangle (bounds, 5.0f);
-    g.setColour (labelColour);
-    g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 16.0f, bounds.getHeight() * 0.32f), juce::Font::bold)));
-    g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
-}
-
-void LedButton::mouseDown (const juce::MouseEvent&)
-{
-    pressed = true;
-    longPressTriggered = false;
-    pressTime = nowSeconds();
-    repaint();
-    if (onPressedChanged)
-        onPressedChanged (true);
-}
-
-void LedButton::mouseUp (const juce::MouseEvent&)
-{
-    pressed = false;
-    repaint();
-    if (onPressedChanged)
-        onPressedChanged (false);
-    if (! longPressTriggered && onTap)
-        onTap();
-}
-
-void LedButton::checkLongPress()
-{
-    if (pressed && ! longPressTriggered && onLongPress != nullptr && nowSeconds() - pressTime >= longPressSeconds)
-    {
-        longPressTriggered = true;
-        onLongPress();
-    }
-}
+using namespace ShepherdUIHelpers;
 
 //==============================================================================
 // ClipGrid
 
-void ClipGrid::setPads (const std::array<std::array<Pad, 8>, 8>& newPads, float newPulsePhase)
+void ClipGrid::setPads (std::array<std::array<Pad, 8>, 8>&& newPads, float newPulsePhase)
 {
-    pads = newPads;
+    pads = std::move (newPads);
     pulsePhase = newPulsePhase;
     repaint();
 }
@@ -167,24 +35,74 @@ juce::Point<int> ClipGrid::padAt (juce::Point<float> position) const
     return { track, scene };
 }
 
+void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<float> bounds, float pulse) const
+{
+    auto colour = pad.colour;
+    if (pad.pulse)
+        colour = colour.withMultipliedBrightness (pulse);
+    const bool empty = pad.colour == ShepherdColours::black;
+    g.setColour (empty ? ShepherdColours::panel : colour);
+    g.fillRoundedRectangle (bounds, 4.0f);
+    g.setColour (pad.editing ? ShepherdColours::white : ShepherdColours::control);
+    g.drawRoundedRectangle (bounds, 4.0f, pad.editing ? 2.0f : 1.0f);
+    if (pad.length <= 0.0)
+        return;
+
+    // The notes (one row per note between the lowest and the highest, as utils.draw_clip), the playhead, the length
+    const auto area = bounds.reduced (4.0f, 5.0f);
+    juce::Graphics::ScopedSaveState saved (g);
+    g.reduceClipRegion (bounds.toNearestInt());
+    if (! pad.notes.empty())
+    {
+        int lowest = 127, highest = 0;
+        for (const auto& note : pad.notes)
+        {
+            lowest = juce::jmin (lowest, note.midiNote);
+            highest = juce::jmax (highest, note.midiNote);
+        }
+        const int rows = juce::jmax (4, highest - lowest + 1);
+        lowest -= (rows - (highest - lowest + 1)) / 2;  // Centred when there are few rows
+        const float rowHeight = area.getHeight() / (float) rows;
+        auto xFor = [&] (double beats) { return area.getX() + (float) (beats / pad.length) * area.getWidth(); };
+        for (const auto& note : pad.notes)
+        {
+            const float y = area.getBottom() - (float) (note.midiNote - lowest + 1) * rowHeight;
+            const float h = juce::jmax (1.5f, rowHeight - (rowHeight > 4.0f ? 1.0f : 0.0f));
+            g.setColour (pad.noteColour.withMultipliedAlpha (0.4f + 0.6f * note.chance));
+            if (note.start <= note.end)
+            {
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start), y, juce::jmax (xFor (note.start) + 2.0f, xFor (note.end)), y + h));
+            }
+            else
+            {
+                // The note wraps around the end of the clip
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start), y, area.getRight(), y + h));
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (area.getX(), y, xFor (note.end), y + h));
+            }
+        }
+    }
+    if (pad.playing)
+    {
+        const float x = area.getX() + (float) juce::jlimit (0.0, 1.0, pad.playhead / pad.length) * area.getWidth();
+        g.setColour (ShepherdColours::white);
+        g.fillRect (x - 1.0f, bounds.getY() + 2.0f, 2.0f, bounds.getHeight() - 4.0f);
+    }
+    // The length (beats), small at the bottom right
+    const auto text = juce::String (pad.length, pad.length == std::floor (pad.length) ? 0 : 1);
+    g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    const auto textBounds = bounds.reduced (4.0f, 2.0f).removeFromBottom (13.0f).removeFromRight (30.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.fillRoundedRectangle (textBounds.withLeft (textBounds.getRight() - (float) text.length() * 7.0f - 4.0f), 3.0f);
+    g.setColour (ShepherdColours::white);
+    g.drawText (text, textBounds.withTrimmedRight (2.0f), juce::Justification::centredRight, false);
+}
+
 void ClipGrid::paint (juce::Graphics& g)
 {
     const float pulse = pulseAmount (pulsePhase);
     for (int scene = 0; scene < 8; ++scene)
-    {
         for (int track = 0; track < 8; ++track)
-        {
-            const auto& pad = pads[(size_t) scene][(size_t) track];
-            const auto bounds = padBounds (track, scene);
-            auto colour = pad.colour;
-            if (pad.pulse)
-                colour = colour.withMultipliedBrightness (pulse);
-            g.setColour (colour == ShepherdColours::black ? ShepherdColours::panel : colour);
-            g.fillRoundedRectangle (bounds, 4.0f);
-            g.setColour (ShepherdColours::control);
-            g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
-        }
-    }
+            paintPad (g, pads[(size_t) scene][(size_t) track], padBounds (track, scene), pulse);
     // Pads being pressed
     for (const auto& touch : touches)
     {
@@ -230,7 +148,8 @@ void ClipGrid::checkLongPresses()
 //==============================================================================
 // ShepherdUI
 
-ShepherdUI::ShepherdUI (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
+ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngineToUse)
+    : sequencer (sequencerToUse), audioEngine (audioEngineToUse)
 {
     for (int i = 0; i < 8; ++i)
     {
@@ -239,8 +158,23 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         addAndMakeVisible (knobs[(size_t) i]);
 
         auto& trackButton = trackButtons[(size_t) i];
-        trackButton.setLabel ("Track " + juce::String (i + 1));
-        trackButton.onTap = [this, i] { selectTrack (i); };
+        trackButton.onTap = [this, i]
+        {
+            // Tap: select the track; tap on the selected track: open (or close) its panel
+            if (i == selectedTrack)
+            {
+                if (isTrackPanelOpenFor (i))
+                    closeSheet();
+                else
+                    openTrackPanel (i);
+            }
+            else
+            {
+                selectTrack (i);
+                if (trackPanelTrack >= 0)
+                    openTrackPanel (i);
+            }
+        };
         trackButton.onLongPress = [this, i]
         {
             // Long press: input monitoring on/off
@@ -262,8 +196,9 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     grid.onPadTapped = [this] (int track, int scene) { padTapped (track, scene); };
     grid.onPadLongPressed = [this] (int track, int scene)
     {
+        // Long press: edit the clip
         if (activeModifier() == Modifier::none)
-            notify ("Clip " + juce::String (track + 1) + "-" + juce::String (scene + 1) + ": editing comes later");
+            openClipEditor (track, scene);
     };
     addAndMakeVisible (grid);
 
@@ -328,6 +263,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     {
         label->setJustificationType (juce::Justification::centred);
         label->setColour (juce::Label::textColourId, ShepherdColours::white);
+        label->setInterceptsMouseClicks (false, false);
         addAndMakeVisible (label);
     }
     tempoLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
@@ -343,6 +279,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
 ShepherdUI::~ShepherdUI()
 {
     stopTimer();
+    sheet.reset();
+    closingSheets.clear();
 }
 
 void ShepherdUI::paint (juce::Graphics& g)
@@ -361,16 +299,15 @@ void ShepherdUI::resized()
     auto right = b.removeFromRight (juce::jlimit (70, 110, b.getWidth() / 11));
     b.removeFromRight (gap);
 
-    auto knobRow = b.removeFromTop (juce::jlimit (50, 70, b.getHeight() / 12));
+    auto knobRow = b.removeFromTop (juce::jlimit (46, 64, b.getHeight() / 13));
     b.removeFromTop (gap);
     const int knobWidth = knobRow.getWidth() / 8;
     for (auto& knob : knobs)
         knob.setBounds (knobRow.removeFromLeft (knobWidth));
 
-    const int displayHeight = juce::jmin (b.getWidth() * PushDisplay::height / PushDisplay::width + 12, b.getHeight() / 4);
-    display.setBounds (b.removeFromTop (displayHeight));
+    display.setBounds (b.removeFromTop (juce::jlimit (48, 64, b.getHeight() / 12)));
     b.removeFromTop (gap);
-    auto trackRow = b.removeFromTop (34);
+    auto trackRow = b.removeFromTop (juce::jlimit (34, 46, b.getHeight() / 14));
     b.removeFromTop (gap);
     const int trackWidth = trackRow.getWidth() / 8;
     for (auto& button : trackButtons)
@@ -394,16 +331,119 @@ void ShepherdUI::resized()
         button->setBounds (left.removeFromTop (buttonHeight));
         left.removeFromTop (gap);
     }
+
+    if (sheet != nullptr)
+        sheet->setBounds (sheetBounds());
+}
+
+juce::Rectangle<int> ShepherdUI::sheetBounds() const
+{
+    // Over the grid and the scene buttons, below the first rows of clips
+    const int top = grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
+    return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, top, getWidth() - 4, getHeight());
+}
+
+void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
+{
+    const bool wasOpen = sheet != nullptr;
+    if (wasOpen)
+    {
+        // Replace the open one without animation
+        removeChildComponent (sheet.get());
+        sheet.reset();
+    }
+    sheet = std::move (newSheet);
+    sheet->notify = [this] (const juce::String& text) { notify (text); };
+    sheet->onClose = [this] { closeSheet(); };
+    addAndMakeVisible (*sheet);
+    const auto target = sheetBounds();
+    if (wasOpen)
+    {
+        sheet->setBounds (target);
+    }
+    else
+    {
+        // Slide up from the bottom
+        sheet->setBounds (target.withY (getHeight()));
+        juce::Desktop::getInstance().getAnimator().animateComponent (sheet.get(), target, 1.0f, 200, false, 0.2, 0.0);
+    }
+    sheet->update();
+    update();
+}
+
+void ShepherdUI::closeSheet()
+{
+    if (sheet == nullptr)
+        return;
+    trackPanelTrack = -1;
+    // Slide down, then delete it
+    auto* closing = sheet.get();
+    closingSheets.push_back (std::move (sheet));
+    juce::Desktop::getInstance().getAnimator().animateComponent (closing, closing->getBounds().withY (getHeight()), 1.0f, 180, false, 0.0, 0.2);
+    juce::Timer::callAfterDelay (260, [safe = juce::Component::SafePointer<ShepherdUI> (this), closing]
+    {
+        if (safe == nullptr)
+            return;
+        auto& sheets = safe->closingSheets;
+        sheets.erase (std::remove_if (sheets.begin(), sheets.end(), [closing] (const auto& s) { return s.get() == closing; }), sheets.end());
+    });
+    update();
+}
+
+ClipEditor* ShepherdUI::getClipEditor() const
+{
+    return dynamic_cast<ClipEditor*> (sheet.get());
+}
+
+bool ShepherdUI::isTrackPanelOpenFor (int track) const
+{
+    return sheet != nullptr && trackPanelTrack == track;
+}
+
+void ShepherdUI::openClipEditor (int track, int scene)
+{
+    if (! ShepherdModel::getClip (state(), track, scene).isValid())
+        return;
+    if (auto* editor = getClipEditor())
+    {
+        editor->setClip (track, scene);
+        return;
+    }
+    auto editor = std::make_unique<ClipEditor> (sequencer);
+    editor->setClip (track, scene);
+    trackPanelTrack = -1;
+    showSheet (std::move (editor));
 }
 
 void ShepherdUI::timerCallback()
 {
-    for (auto* button : { &fixedLengthButton })
-        button->checkLongPress();
-    for (auto& button : trackButtons)
-        button.checkLongPress();
     grid.checkLongPresses();
+    if (sheet != nullptr)
+        sheet->update();
     update();
+}
+
+std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getKnobs() const
+{
+    if (page == Page::setup)
+        return getSetupKnobs();
+    if (sheet != nullptr && sheet->usesKnobs())
+        return sheet->getKnobs();
+    // Session: the length of the clip playing (or cued to play) in each track
+    std::array<PushDisplay::KnobInfo, 8> knobInfo {};
+    const auto tracks = ShepherdModel::getTracks (state());
+    for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
+    {
+        const int clipIndex = ShepherdModel::getPlayingOrCuedClipIndex (tracks[(size_t) t]);
+        juce::String value = "-";
+        if (clipIndex >= 0)
+        {
+            const auto clip = ClipInfo::fromState (ShepherdModel::getClips (tracks[(size_t) t])[(size_t) clipIndex]);
+            value = juce::String (clip.length, 1) + " (" + juce::String (t + 1) + "-" + juce::String (clipIndex + 1) + ")";
+        }
+        knobInfo[(size_t) t] = { "LENGTH", value, ShepherdColours::trackColour (t) };
+    }
+    return knobInfo;
 }
 
 void ShepherdUI::update()
@@ -417,13 +457,10 @@ void ShepherdUI::update()
     // Pulses follow the beats while playing (otherwise 2 per second)
     const float pulsePhase = playing ? (float) position : (float) nowSeconds() * 2.0f;
 
-    // Display
-    std::array<PushDisplay::KnobInfo, 8> knobInfo {};
-    if (page == Page::setup)
-        knobInfo = getSetupKnobs();
-    display.update (st, page == Page::setup ? PushDisplay::Page::setup : PushDisplay::Page::session, selectedTrack, knobInfo);
+    display.update (getKnobs());
 
-    // Clip grid (the colours of the Push2 pads in ClipTriggeringMode)
+    // Clip grid (the colours of the Push2 pads in ClipTriggeringMode, and the notes of each clip)
+    const auto* editor = getClipEditor();
     bool anyRecording = false;
     std::array<std::array<ClipGrid::Pad, 8>, 8> pads {};
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
@@ -435,11 +472,16 @@ void ShepherdUI::update()
             const auto clip = ClipInfo::fromState (clips[(size_t) s]);
             auto& pad = pads[(size_t) s][(size_t) t];
             pad.colour = clip.isEmpty() ? ShepherdColours::black : ShepherdColours::darker1 (trackColour);
+            pad.noteColour = trackColour;
             if (clip.playing)
+            {
                 pad.colour = trackColour;
+                pad.noteColour = ShepherdColours::darker1 (trackColour);
+            }
             if (clip.cuedToPlay || clip.cuedToStop)
             {
                 pad.colour = trackColour;
+                pad.noteColour = ShepherdColours::darker1 (trackColour);
                 pad.pulse = true;
             }
             if (clip.cuedToRecord || clip.cuedToStopRecording)
@@ -449,17 +491,30 @@ void ShepherdUI::update()
             }
             if (clip.recording)
                 pad.colour = ShepherdColours::red;
+            if (clip.recording || clip.cuedToRecord || clip.cuedToStopRecording)
+                pad.noteColour = ShepherdColours::white;
+            pad.playing = clip.playing;
+            pad.length = clip.length;
+            pad.playhead = clip.playhead;
+            pad.editing = editor != nullptr && editor->getTrack() == t && editor->getScene() == s;
+            if (! clip.isEmpty())
+                pad.notes = ClipInfo::getNotes (clips[(size_t) s]);
             anyRecording = anyRecording || clip.isRecordingOrCued();
         }
     }
-    grid.setPads (pads, pulsePhase);
+    grid.setPads (std::move (pads), pulsePhase);
 
     // Buttons
     for (int t = 0; t < 8; ++t)
     {
-        const auto colour = ShepherdColours::trackColour (t);
-        trackButtons[(size_t) t].setLed (t == selectedTrack ? colour : ShepherdColours::darker1 (colour));
-        trackButtons[(size_t) t].setLabelColour (t == selectedTrack ? ShepherdColours::black : ShepherdColours::white);
+        juce::String output;
+        bool monitoring = false;
+        if (t < (int) tracks.size())
+        {
+            output = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+            monitoring = tracks[(size_t) t].getProperty (ShepherdIDs::inputMonitoring, false);
+        }
+        trackButtons[(size_t) t].setTrack ("Track " + juce::String (t + 1), output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
     }
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
@@ -506,6 +561,12 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getSetupKnobs() const
 
 void ShepherdUI::knobIncrement (int knob, int increment)
 {
+    if (page == Page::session && sheet != nullptr && sheet->usesKnobs())
+    {
+        sheet->knobIncrement (knob, increment);
+        update();
+        return;
+    }
     if (page == Page::session)
     {
         // The length of the clip playing (or cued to play) in the knob's track, in beats (at least 1)
@@ -561,6 +622,12 @@ void ShepherdUI::knobIncrement (int knob, int increment)
 
 void ShepherdUI::knobTapped (int knob)
 {
+    if (page == Page::session && sheet != nullptr && sheet->usesKnobs())
+    {
+        sheet->knobTapped (knob);
+        update();
+        return;
+    }
     if (page != Page::setup)
         return;
     if (knob == 6)
@@ -703,6 +770,11 @@ void ShepherdUI::globalRecord()
     }
 }
 
+void ShepherdUI::openTrackPanel (int track)
+{
+    notify ("Track " + juce::String (track + 1) + " panel: coming soon");
+}
+
 juce::Image ShepherdUI::createSnapshot (float scale)
 {
     return createComponentSnapshot (getLocalBounds(), true, scale);
@@ -715,8 +787,27 @@ void ShepherdUI::setUpDebugHooks()
     //  SHEPHERD_DEBUG_PAGE=setup       shows the setup page
     //  SHEPHERD_DEBUG_SNAPSHOT=<png>   saves a snapshot of the UI after SHEPHERD_DEBUG_SNAPSHOT_DELAY ms (default 3000)
     //                                  with SHEPHERD_DEBUG_SNAPSHOT_SCALE (default 1) and quits
+    //  SHEPHERD_DEBUG_EDIT_CLIP=<t>,<s>  opens the clip editor (track and scene, from 1)
+    //  SHEPHERD_DEBUG_TRACK_PANEL=<t>    opens the track panel (track, from 1)
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
         page = Page::setup;
+    const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");
+    if (editClip.size() == 2)
+        juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), editClip]
+        {
+            if (safe != nullptr)
+                safe->openClipEditor (editClip[0].getIntValue() - 1, editClip[1].getIntValue() - 1);
+        });
+    const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
+    if (trackPanel > 0)
+        juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), trackPanel]
+        {
+            if (safe != nullptr)
+            {
+                safe->selectTrack (trackPanel - 1);
+                safe->openTrackPanel (trackPanel - 1);
+            }
+        });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEMO", {}) == "1")
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]

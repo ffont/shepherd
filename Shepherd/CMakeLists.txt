@@ -54,7 +54,9 @@ target_sources(Shepherd PRIVATE
     Source/MusicalContext.cpp
     Source/HardwareDevice.cpp
     Source/ui/ShepherdUI.cpp
-    Source/ui/PushDisplay.cpp)
+    Source/ui/PushDisplay.cpp
+    Source/ui/ShepherdWidgets.cpp
+    Source/ui/ClipEditor.cpp)
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui)
 
