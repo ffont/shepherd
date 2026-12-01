@@ -378,7 +378,12 @@ void Sequencer::wsMessageReceived (const juce::String& serializedMessage)
     juce::String serializedParameters = serializedMessage.substring(serializedMessage.indexOf(":") + 1);
     juce::StringArray actionParameters;
     actionParameters.addTokens (serializedParameters, (juce::String)SERIALIZATION_SEPARATOR, "");
-    processMessageFromController(action, actionParameters);
+    // Messages arrive on the WebSocket server thread, but the state must only be modified on the message thread
+    std::weak_ptr<bool> alive = aliveFlag;
+    juce::MessageManager::callAsync ([this, alive, action, actionParameters] {
+        if (alive.lock() != nullptr)
+            processMessageFromController (action, actionParameters);
+    });
 }
 
 void Sequencer::performAction (const juce::String& action, const juce::StringArray& parameters)

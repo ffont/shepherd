@@ -204,6 +204,9 @@ private:
     // Other testing/debugging stuff
     juce::CachedValue<bool> renderWithInternalSynth;
     
+    // Lets callbacks posted to the message thread (WebSocket messages) know whether the sequencer still exists
+    std::shared_ptr<bool> aliveFlag = std::make_shared<bool> (true);
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Sequencer)
 };
 
