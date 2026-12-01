@@ -16,6 +16,15 @@
 
 namespace ShepherdHelpers
 {
+    /** The lock that serialises the engine's work: the audio thread holds it while it renders a slice, and the
+        message thread while it changes the engine objects (actions, timers that update clips and devices).
+        Message thread work under the lock must be short. */
+    inline juce::CriticalSection& getEngineLock()
+    {
+        static juce::CriticalSection lock;
+        return lock;
+    }
+
 
     inline bool sameMidiMessageWithSameTimestamp(juce::MidiMessage& m1, juce::MidiMessage& m2)
     {

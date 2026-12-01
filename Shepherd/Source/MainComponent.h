@@ -108,6 +108,8 @@ public:
         bufferToFill.clearActiveBufferRegion();
         
         int sliceNumSamples = bufferToFill.numSamples;
+        // The message thread holds this lock only briefly (actions, timers); see ShepherdHelpers::getEngineLock
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         sequencer.getNextMIDISlice(sliceNumSamples);
         
         #if SHEPHERD_TEST_SYNTH

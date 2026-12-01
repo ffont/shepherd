@@ -85,6 +85,7 @@ void Clip::updateStateMemberVersions()
 }
 
 void Clip::timerCallback(){
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         
     // Add pending recorded notes to the sequence
     addRecordedNotesToSequence();

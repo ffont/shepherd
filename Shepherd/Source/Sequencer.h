@@ -69,6 +69,8 @@ public:
     ~Sequencer();
     
     void prepareSequencer (int samplesPerBlockExpected, double sampleRate);
+    /** Renders the MIDI of a slice (audio thread). The caller must hold ShepherdHelpers::getEngineLock() while it
+        calls this and reads the device buffers it fills. */
     void getNextMIDISlice (int sliceNumSamples);
     
     // Some public functions used for testing
@@ -178,8 +180,6 @@ private:
     
     // Musical context
     std::unique_ptr<MusicalContext> musicalContext;
-    double nextBpm = 0.0;
-    int nextMeter = 0;
     bool sendMidiClock = true;
     bool sendPushLikeMidiClockBursts = false;
     bool shouldStartSendingPushMidiClockBurst = true;

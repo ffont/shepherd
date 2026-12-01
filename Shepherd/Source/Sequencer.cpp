@@ -904,16 +904,6 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
     
     // 3) -------------------------------------------------------------------------------------------------
     
-    // Check if tempo/meter should be updated
-    if (nextBpm > 0.0){
-        musicalContext->setBpm(nextBpm);
-        shouldStartSendingPushMidiClockBurst = true;
-        nextBpm = 0.0;
-    }
-    if (nextMeter > 0){
-        musicalContext->setMeter(nextMeter);
-        nextMeter = 0;
-    }
     double sliceLengthInBeats = musicalContext->getSliceLengthInBeats();
     
     // Check if count-in finished and global's playhead "is playing" state should be toggled
@@ -1108,6 +1098,7 @@ GlobalSettingsStruct Sequencer::getGlobalSettings()
 //==============================================================================
 void Sequencer::timerCallback()
 {
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
     if (shouldTryInitializeMidiOutputs){
         if (juce::Time::getMillisecondCounter() - lastTimeMidiOutputInitializationAttempted > 2000){
             // If at least one of the MIDI devices is not properly connected and 2 seconds have passed since last
@@ -1159,6 +1150,9 @@ void Sequencer::duplicateScene(int sceneN)
 
 void Sequencer::processMessageFromController (const juce::String action, juce::StringArray parameters)
 {
+    JUCE_ASSERT_MESSAGE_THREAD
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+
     if (action.startsWith(ACTION_ADDRESS_CLIP)) {
         jassert(parameters.size() >= 2);
         juce::String trackUUID = parameters[0];
@@ -1419,14 +1413,17 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
             jassert(parameters.size() == 1);
             float newBpm = parameters[0].getFloatValue();
             if (newBpm > 0.0 && newBpm < 400.0){
-                nextBpm = (double)newBpm;
+                // Applied here (between two slices, as the engine lock is held) so that the state is not modified
+                // on the audio thread
+                musicalContext->setBpm((double)newBpm);
+                shouldStartSendingPushMidiClockBurst = true;
             }
         } else if (action == ACTION_ADDRESS_TRANSPORT_SET_METER){
             jassert(parameters.size() == 1);
             int newMeter = parameters[0].getIntValue();
             if (newMeter > 0 && !musicalContext->playheadIsDoingCountIn()){
                 // Don't allow chaning meter while doing count in, this could lead to severe disaster
-                nextMeter = newMeter;
+                musicalContext->setMeter(newMeter);
             }
         }
         
