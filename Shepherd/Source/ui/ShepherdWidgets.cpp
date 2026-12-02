@@ -120,9 +120,132 @@ void LedButton::paint (juce::Graphics& g)
         colour = colour.brighter (0.3f);
     g.setColour (colour);
     g.fillRoundedRectangle (bounds, 5.0f);
-    g.setColour (enabledLook ? labelColour : labelColour.withAlpha (0.35f));
+    const auto textColour = enabledLook ? labelColour : labelColour.withAlpha (0.35f);
+    if (icon != Icon::none)
+    {
+        const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+        drawIcon (g, icon, juce::Rectangle<float> (size, size).withCentre (bounds.getCentre()), textColour);
+        return;
+    }
+    g.setColour (textColour);
     g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 16.0f, bounds.getHeight() * 0.32f), juce::Font::bold)));
     g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
+}
+
+void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
+{
+    g.setColour (colour);
+    const float s = r.getWidth(), x = r.getX(), y = r.getY();
+    const float stroke = juce::jmax (1.5f, s * 0.09f);
+    auto px = [&] (float fx, float fy) { return juce::Point<float> (x + fx * s, y + fy * s); };
+    switch (icon)
+    {
+        case Icon::play:
+        {
+            juce::Path p;
+            p.addTriangle (px (0.2f, 0.08f), px (0.2f, 0.92f), px (0.92f, 0.5f));
+            g.fillPath (p);
+            break;
+        }
+        case Icon::stop:
+            g.fillRoundedRectangle (r.reduced (s * 0.12f), s * 0.06f);
+            break;
+        case Icon::record:
+            g.fillEllipse (r.reduced (s * 0.08f));
+            break;
+        case Icon::metronome:
+        {
+            // Two beats: the first one accented
+            const float d = s * 0.42f;
+            g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (px (0.25f, 0.5f)));
+            g.drawEllipse (juce::Rectangle<float> (d, d).withCentre (px (0.75f, 0.5f)).reduced (stroke * 0.5f), stroke);
+            break;
+        }
+        case Icon::setup:
+        {
+            // A cog: teeth around a ring
+            juce::Path p;
+            const auto c = r.getCentre();
+            const int teeth = 8;
+            const float outer = s * 0.5f, inner = s * 0.37f;
+            for (int i = 0; i < teeth * 4; ++i)
+            {
+                const float angle = juce::MathConstants<float>::twoPi * ((float) i - 0.5f) / (float) (teeth * 4);
+                const float radius = (i % 4 == 0 || i % 4 == 1) ? outer : inner;
+                const auto point = c.getPointOnCircumference (radius, angle);
+                if (i == 0) p.startNewSubPath (point); else p.lineTo (point);
+            }
+            p.closeSubPath();
+            p.addEllipse (juce::Rectangle<float> (s * 0.34f, s * 0.34f).withCentre (c));
+            p.setUsingNonZeroWinding (false);
+            g.fillPath (p);
+            break;
+        }
+        case Icon::keys:
+        {
+            // A piano keyboard: 4 white keys and 3 black ones
+            auto area = juce::Rectangle<float> (x - s * 0.15f, y + s * 0.12f, s * 1.3f, s * 0.76f);
+            g.drawRect (area, stroke * 0.8f);
+            const float keyWidth = area.getWidth() / 4.0f;
+            for (int i = 1; i < 4; ++i)
+            {
+                const float kx = area.getX() + keyWidth * (float) i;
+                g.drawLine (kx, area.getY(), kx, area.getBottom(), stroke * 0.6f);
+                g.fillRect (juce::Rectangle<float> (kx - keyWidth * 0.3f, area.getY(), keyWidth * 0.6f, area.getHeight() * 0.58f));
+            }
+            break;
+        }
+        case Icon::undo:
+        {
+            // The usual undo arrow: pointing left, then turning back down to the left (a U turn)
+            juce::Path p;
+            p.startNewSubPath (px (0.3f, 0.3f));
+            p.lineTo (px (0.62f, 0.3f));
+            p.addArc (x + s * 0.4f, y + s * 0.3f, s * 0.48f, s * 0.48f, 0.0f, juce::MathConstants<float>::pi, false);
+            p.lineTo (px (0.3f, 0.78f));
+            g.strokePath (p, juce::PathStrokeType (stroke * 1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path head;
+            head.addTriangle (px (0.02f, 0.3f), px (0.34f, 0.08f), px (0.34f, 0.52f));
+            g.fillPath (head);
+            break;
+        }
+        case Icon::doubleClip:
+            g.setFont (juce::Font (juce::FontOptions (s * 0.8f, juce::Font::bold)));
+            g.drawText (juce::CharPointer_UTF8 ("\xc3\x97" "2"), r.expanded (s * 0.3f, 0.0f), juce::Justification::centred, false);
+            break;
+        case Icon::deleteClip:
+        {
+            // A bin: lid, handle and the body with its lines
+            g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.1f, y + s * 0.14f, s * 0.8f, stroke), stroke * 0.4f);
+            g.drawRoundedRectangle (juce::Rectangle<float> (x + s * 0.36f, y + s * 0.02f, s * 0.28f, s * 0.13f), stroke * 0.3f, stroke * 0.7f);
+            juce::Path body;
+            body.startNewSubPath (px (0.2f, 0.3f));
+            body.lineTo (px (0.26f, 0.96f));
+            body.lineTo (px (0.74f, 0.96f));
+            body.lineTo (px (0.8f, 0.3f));
+            g.strokePath (body, juce::PathStrokeType (stroke, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+            for (float fx : { 0.4f, 0.6f })
+                g.drawLine (x + fx * s, y + s * 0.42f, x + fx * s, y + s * 0.82f, stroke * 0.7f);
+            break;
+        }
+        case Icon::quantize:
+        {
+            // Notes snapped to the grid lines
+            for (int i = 0; i < 3; ++i)
+            {
+                const float gx = x + s * (0.05f + 0.38f * (float) i);
+                const float dash = s * 0.08f;
+                for (float gy = y; gy < y + s; gy += dash * 2.0f)
+                    g.drawLine (gx, gy, gx, juce::jmin (y + s, gy + dash), juce::jmax (1.0f, stroke * 0.45f));
+            }
+            g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.05f, y + s * 0.12f, s * 0.3f, s * 0.2f), stroke * 0.3f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.43f, y + s * 0.62f, s * 0.42f, s * 0.2f), stroke * 0.3f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.81f, y + s * 0.37f, s * 0.3f, s * 0.2f), stroke * 0.3f);
+            break;
+        }
+        case Icon::none:
+            break;
+    }
 }
 
 void LedButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }

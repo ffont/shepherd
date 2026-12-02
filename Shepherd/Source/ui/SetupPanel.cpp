@@ -10,7 +10,7 @@
 
 SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callbacksToUse))
 {
-    list.setRowHeight (46);
+    list.setRowHeight (54);
     list.setColour (juce::ListBox::backgroundColourId, ShepherdColours::panel.darker (0.5f));
     list.setColour (juce::ListBox::outlineColourId, ShepherdColours::control);
     list.setOutlineThickness (1);
@@ -33,9 +33,7 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
         refreshSessions();
     };
     saveAsButton.onTap = [this] { saveAs(); };
-    loadButton.onTap = [this] { loadSelected(); };
-    deleteButton.onTap = [this] { deleteSelected(); };
-    for (auto* button : { &closeButton, &audioSettingsButton, &newButton, &saveButton, &saveAsButton, &loadButton, &deleteButton })
+    for (auto* button : { &closeButton, &audioSettingsButton, &newButton, &saveButton, &saveAsButton })
         addAndMakeVisible (button);
 
     for (int i = 0; i < numSettings; ++i)
@@ -91,7 +89,6 @@ void SetupPanel::refreshSessions()
         if (sessions[i].name == toSelect)
             list.selectRow ((int) i);
     list.repaint();
-    updateButtons();
 }
 
 juce::String SetupPanel::selectedSession() const
@@ -100,20 +97,13 @@ juce::String SetupPanel::selectedSession() const
     return juce::isPositiveAndBelow (row, (int) sessions.size()) ? sessions[(size_t) row].name : juce::String();
 }
 
-void SetupPanel::updateButtons()
-{
-    const bool hasSelection = selectedSession().isNotEmpty();
-    loadButton.setEnabledLook (hasSelection);
-    deleteButton.setEnabledLook (hasSelection);
-}
-
 void SetupPanel::update()
 {
     const auto current = callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::String();
     if (current != shownCurrent)
     {
         shownCurrent = current;
-        list.repaint();
+        refreshSessions();
         repaint();
     }
     if (! callbacks.getSettings)
@@ -131,39 +121,127 @@ void SetupPanel::update()
     settings[4].down.setLed (metronomeOn ? ShepherdColours::control : ShepherdColours::grayLight.darker (0.4f));
 }
 
-void SetupPanel::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
+/** A session in the list: its name and date, Load and Delete. Tap: select it, double tap: load it, long press:
+    rename it. */
+class SetupPanel::SessionRow : public juce::Component,
+                               private juce::Timer
 {
+public:
+    explicit SessionRow (SetupPanel& ownerToUse) : owner (ownerToUse)
+    {
+        loadButton.onTap = [this] { owner.loadSession (name); };
+        deleteButton.onTap = [this] { owner.deleteSession (name); };
+        addAndMakeVisible (loadButton);
+        addAndMakeVisible (deleteButton);
+    }
+
+    void set (int newRow, const SessionFile& session, bool isCurrent, bool isSelected)
+    {
+        row = newRow;
+        name = session.name;
+        modified = session.modified;
+        current = isCurrent;
+        selected = isSelected;
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds();
+        if (selected)
+        {
+            g.setColour (ShepherdColours::control.brighter (0.15f));
+            g.fillRect (b);
+        }
+        g.setColour (ShepherdColours::control);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+        b = b.withTrimmedRight (getWidth() - textRight).reduced (12, 0);
+        if (current)
+        {
+            g.setColour (ShepherdColours::orange);
+            g.fillEllipse (b.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat());
+            b.removeFromLeft (8);
+        }
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawText (modified.formatted ("%d %b %Y %H:%M"), b.removeFromRight (130), juce::Justification::centredRight, false);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (17.0f, current ? juce::Font::bold : juce::Font::plain)));
+        g.drawText (name, b, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 6);
+        deleteButton.setBounds (b.removeFromRight (juce::jmin (48, b.getHeight() + 10)));
+        b.removeFromRight (6);
+        loadButton.setBounds (b.removeFromRight (70));
+        textRight = b.getRight();
+    }
+
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        longPressed = false;
+        startTimer (500);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() > 8)
+            stopTimer();  // Scrolling the list
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        if (! longPressed && e.getDistanceFromDragStart() <= 8)
+            owner.list.selectRow (row);
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        stopTimer();
+        owner.loadSession (name);
+    }
+
+private:
+    void timerCallback() override
+    {
+        stopTimer();
+        longPressed = true;
+        owner.list.selectRow (row);
+        owner.renameSession (name);
+    }
+
+    SetupPanel& owner;
+    LedButton loadButton { "Load" }, deleteButton { "Delete", LedButton::Icon::deleteClip };
+    int row = -1, textRight = 0;
+    juce::String name;
+    juce::Time modified;
+    bool current = false, selected = false, longPressed = false;
+};
+
+juce::Component* SetupPanel::refreshComponentForRow (int row, bool selected, juce::Component* existing)
+{
+    auto* sessionRow = dynamic_cast<SessionRow*> (existing);
     if (! juce::isPositiveAndBelow (row, (int) sessions.size()))
-        return;
+    {
+        delete existing;
+        return nullptr;
+    }
+    if (sessionRow == nullptr)
+    {
+        delete existing;
+        sessionRow = new SessionRow (*this);
+    }
     const auto& session = sessions[(size_t) row];
-    auto b = juce::Rectangle<int> (width, height);
-    if (selected)
-    {
-        g.setColour (ShepherdColours::control.brighter (0.15f));
-        g.fillRect (b);
-    }
-    g.setColour (ShepherdColours::control);
-    g.drawHorizontalLine (height - 1, 0.0f, (float) width);
-    b = b.reduced (12, 0);
-    const bool isCurrent = session.name == shownCurrent;
-    if (isCurrent)
-    {
-        g.setColour (ShepherdColours::orange);
-        g.fillEllipse (b.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat());
-        b.removeFromLeft (8);
-    }
-    g.setColour (ShepherdColours::dimText);
-    g.setFont (juce::Font (juce::FontOptions (13.0f)));
-    g.drawText (session.modified.formatted ("%d %b %Y %H:%M"), b.removeFromRight (140), juce::Justification::centredRight, false);
-    g.setColour (ShepherdColours::white);
-    g.setFont (juce::Font (juce::FontOptions (17.0f, isCurrent ? juce::Font::bold : juce::Font::plain)));
-    g.drawText (session.name, b, juce::Justification::centredLeft, true);
+    sessionRow->set (row, session, session.name == shownCurrent, selected);
+    return sessionRow;
 }
 
-void SetupPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
+juce::File SetupPanel::sessionFile (const juce::String& name) const
 {
-    list.selectRow (row);
-    loadSelected();
+    return callbacks.getFolder ? callbacks.getFolder().getChildFile (name + ".xml") : juce::File();
 }
 
 void SetupPanel::saveAs()
@@ -205,18 +283,16 @@ void SetupPanel::saveAs()
     }), true);
 }
 
-void SetupPanel::loadSelected()
+void SetupPanel::loadSession (const juce::String& name)
 {
-    const auto name = selectedSession();
     if (name.isEmpty())
         return;
     callbacks.loadSession (name);
     refreshSessions();
 }
 
-void SetupPanel::deleteSelected()
+void SetupPanel::deleteSession (const juce::String& name)
 {
-    const auto name = selectedSession();
     if (name.isEmpty() || ! callbacks.getFolder)
         return;
     juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Delete session")
@@ -226,7 +302,7 @@ void SetupPanel::deleteSelected()
     {
         if (safe == nullptr || result != 1)
             return;
-        auto file = safe->callbacks.getFolder().getChildFile (name + ".xml");
+        auto file = safe->sessionFile (name);
         if (! file.moveToTrash())
             file.deleteFile();  // No trash (iOS)
         if (safe->notify)
@@ -234,6 +310,46 @@ void SetupPanel::deleteSelected()
         safe->list.deselectAllRows();
         safe->refreshSessions();
     });
+}
+
+void SetupPanel::renameSession (const juce::String& name)
+{
+    auto* window = new juce::AlertWindow ("Rename session", "The new name of \"" + name + "\":", juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("name", name, "Name");
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, name] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto newName = juce::File::createLegalFileName (window->getTextEditorContents ("name").trim());
+        if (newName.isEmpty() || newName == name)
+            return;
+        const auto target = safe->sessionFile (newName);
+        if (target.exists())
+        {
+            if (safe->notify)
+                safe->notify ("There is already a session named " + newName);
+            return;
+        }
+        if (! safe->sessionFile (name).moveFileTo (target))
+        {
+            if (safe->notify)
+                safe->notify ("Could not rename the session");
+            return;
+        }
+        // The current session keeps being the same, with its new name
+        if (safe->callbacks.getCurrentSession && safe->callbacks.getCurrentSession() == name && safe->callbacks.setCurrentSession)
+            safe->callbacks.setCurrentSession (newName);
+        if (safe->notify)
+            safe->notify ("Renamed session " + name + " to " + newName);
+        safe->list.deselectAllRows();
+        safe->refreshSessions();
+        for (size_t i = 0; i < safe->sessions.size(); ++i)
+            if (safe->sessions[i].name == newName)
+                safe->list.selectRow ((int) i);
+        safe->update();
+    }), true);
 }
 
 void SetupPanel::paint (juce::Graphics& g)
@@ -270,8 +386,8 @@ void SetupPanel::resized()
     b.removeFromLeft (16);
     sessionsArea.removeFromTop (24);
     auto buttons = sessionsArea.removeFromTop (44);
-    const int buttonWidth = (buttons.getWidth() - 4 * 6) / 5;
-    for (auto* button : { &newButton, &saveButton, &saveAsButton, &loadButton, &deleteButton })
+    const int buttonWidth = juce::jmin (130, (buttons.getWidth() - 2 * 6) / 3);
+    for (auto* button : { &newButton, &saveButton, &saveAsButton })
     {
         button->setBounds (buttons.removeFromLeft (buttonWidth));
         buttons.removeFromLeft (6);

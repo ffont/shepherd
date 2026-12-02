@@ -378,6 +378,7 @@ void TrackPanel::rebuildCards()
         LedButton* parametersButton = nullptr;
         std::vector<juce::Component*> definitionRow;  // External device: its definition (above its CC knobs)
         juce::Component* sectionBox = nullptr;
+        bool knobsBelow = false;  // Test Synth: its knobs below the rows (the card isn't wider)
         auto* deviceButton = card->add (makeButton ("External device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Instrument plugin", [this] { engine.setSource (track, "plugin"); }));
         auto* synthButton = card->add (makeButton ("Test Synth", [this] { engine.setSource (track, "synth"); }));
@@ -411,7 +412,7 @@ void TrackPanel::rebuildCards()
                 label->setJustificationType (juce::Justification::centred);
                 parameterKnobs.push_back ({ slider, label });
             }
-            card->width = 310 + 84 * 4 + 6;
+            knobsBelow = true;
         }
         else if (! usePlugin)
         {
@@ -682,7 +683,7 @@ void TrackPanel::rebuildCards()
                 };
             }
         }
-        card->layout = [deviceButton, pluginButton, synthButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [deviceButton, pluginButton, synthButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox, knobsBelow] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
                 parametersButton->setBounds (header.removeFromRight (100));
@@ -710,7 +711,7 @@ void TrackPanel::rebuildCards()
                     parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 90)));
                 }
             }
-            else if (! parameterKnobs.empty())
+            else if (! parameterKnobs.empty() && ! knobsBelow)
             {
                 // The parameters on the right, in up to 4 columns and 2 rows
                 const int columns = juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
@@ -735,6 +736,19 @@ void TrackPanel::rebuildCards()
                 const bool isLabel = dynamic_cast<juce::Label*> (row) != nullptr;
                 row->setBounds (body.removeFromTop (isLabel ? 20 : 34).reduced (2, 0));
                 body.removeFromTop (isLabel ? 0 : 6);
+            }
+            if (knobsBelow && ! parameterKnobs.empty())
+            {
+                // A row of knobs below the rows
+                body.removeFromTop (6);
+                auto area = body.removeFromTop (juce::jmin (body.getHeight(), 120));
+                const int cellWidth = area.getWidth() / (int) parameterKnobs.size();
+                for (auto& knob : parameterKnobs)
+                {
+                    auto cell = area.removeFromLeft (cellWidth).reduced (2, 2);
+                    knob.second->setBounds (cell.removeFromTop (16));
+                    knob.first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 100)));
+                }
             }
         };
     }

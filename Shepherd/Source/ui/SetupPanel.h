@@ -8,9 +8,10 @@
 
     - Sessions: the sessions saved in the data location (<name>.xml, the
       Python controller's slots are named with their number), the most
-      recent first. New (an empty session), Save (the current session, over
-      its file), Save as (a new name), Load and Delete (to the trash) the
-      selected one (double tap a session to load it). The title shows the
+      recent first, the current one marked. New (an empty session), Save (the
+      current session, over its file) and Save as (a new name) on top; each
+      session has its Load and Delete (to the trash) buttons; double tap a
+      session to load it, long press it to rename it. The title shows the
       current session.
     - Settings: tempo, meter, fixed length, fixed velocity and metronome, with
       -/+ buttons (the same settings as the setup page's knobs, which keep
@@ -36,6 +37,7 @@ public:
         std::function<juce::String()> getCurrentSession;                // Empty: not saved yet
         std::function<void (const juce::String&)> saveSession, loadSession;
         std::function<void()> newSession;
+        std::function<void (const juce::String&)> setCurrentSession;    // After renaming the current session's file
         std::function<std::array<PushDisplay::KnobInfo, 8>()> getSettings;  // The setup knobs (0..4: the settings)
         std::function<void (int setting, int increment)> changeSetting;
         std::function<void()> showAudioSettings;
@@ -54,24 +56,24 @@ public:
 private:
     struct SessionFile { juce::String name; juce::Time modified; };
 
+    class SessionRow;
     int getNumRows() override { return (int) sessions.size(); }
-    void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected) override;
-    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
-    void selectedRowsChanged (int) override { updateButtons(); }
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override {}
+    juce::Component* refreshComponentForRow (int row, bool selected, juce::Component* existing) override;
 
     juce::String selectedSession() const;
-    void updateButtons();
     void saveAs();
-    void loadSelected();
-    void deleteSelected();
+    void loadSession (const juce::String& name);
+    void deleteSession (const juce::String& name);
+    void renameSession (const juce::String& name);
+    juce::File sessionFile (const juce::String& name) const;
 
     static constexpr int numSettings = 5;
     Callbacks callbacks;
     std::vector<SessionFile> sessions;
     juce::String shownCurrent;
     juce::ListBox list { "Sessions", this };
-    LedButton closeButton { "Close" }, audioSettingsButton { "Audio settings" }, newButton { "New" }, saveButton { "Save" }, saveAsButton { "Save as..." },
-              loadButton { "Load" }, deleteButton { "Delete" };
+    LedButton closeButton { "Close" }, audioSettingsButton { "Audio settings" }, newButton { "New" }, saveButton { "Save" }, saveAsButton { "Save as..." };
     struct SettingRow
     {
         juce::Label title, value;

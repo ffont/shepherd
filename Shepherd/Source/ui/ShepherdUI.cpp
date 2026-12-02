@@ -349,25 +349,24 @@ void ShepherdUI::resized()
     auto right = b.removeFromRight (juce::jlimit (70, 110, b.getWidth() / 11));
     b.removeFromRight (gap);
 
+    // The display on top and the knobs below it (room to drag them up and down, between the display and the tracks)
     const int fullHeight = left.getHeight();
-    auto knobRow = b.removeFromTop (juce::jlimit (46, 64, fullHeight / 13));
+    display.setBounds (b.removeFromTop (juce::jlimit (48, 64, fullHeight / 13)));
+    b.removeFromTop (gap);
+    auto knobRow = b.removeFromTop (juce::jlimit (56, 84, fullHeight / 10));
     b.removeFromTop (gap);
     const int knobWidth = knobRow.getWidth() / 8;
     for (auto& knob : knobs)
         knob.setBounds (knobRow.removeFromLeft (knobWidth));
-
     const int heightBelowKnobs = fullHeight - (b.getY() - left.getY());
-    display.setBounds (b.removeFromTop (juce::jlimit (48, 64, heightBelowKnobs / 12)));
-    b.removeFromTop (gap);
-    const int heightBelowDisplay = fullHeight - (b.getY() - left.getY());
-    auto trackRow = b.removeFromTop (juce::jlimit (34, 46, heightBelowDisplay / 14));
+    auto trackRow = b.removeFromTop (juce::jlimit (34, 46, heightBelowKnobs / 14));
     b.removeFromTop (gap);
     const int trackWidth = trackRow.getWidth() / 8;
     for (auto& button : trackButtons)
         button.setBounds (trackRow.removeFromLeft (trackWidth).reduced (3, 0));
     grid.setBounds (b);
 
-    // Right column: tempo and position next to the knobs and the display, scene buttons next to the grid rows
+    // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
     auto info = right.removeFromTop (b.getY() - right.getY());
     tempoLabel.setBounds (info.removeFromTop (info.getHeight() / 2));
     positionLabel.setBounds (info);
@@ -376,9 +375,9 @@ void ShepherdUI::resized()
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
     // Left column: 12 buttons
-    std::array<LedButton*, 12> leftButtons { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton,
-                                             &clearButton, &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton,
-                                             &mixerButton };
+    std::array<LedButton*, 12> leftButtons { &setupButton, &metronomeButton, &fixedLengthButton, &clearButton, &doubleButton,
+                                             &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton,
+                                             &recordButton, &playButton };
     const int buttonHeight = (left.getHeight() - gap * ((int) leftButtons.size() - 1)) / (int) leftButtons.size();
     for (auto* button : leftButtons)
     {
@@ -598,9 +597,15 @@ void ShepherdUI::update()
         trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
     }
+    // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
+    playButton.setLabel (playing ? "Stop" : "Play");
+    playButton.setIcon (playing ? LedButton::Icon::stop : LedButton::Icon::play);
+    playButton.setLabelColour (playing ? ShepherdColours::white : ShepherdColours::green);
     const bool recordLatched = latchedModifier == Modifier::record && ! recordButton.isPressed();
-    recordButton.setLed (anyRecording || recordButton.isPressed() || recordLatched ? ShepherdColours::red : ShepherdColours::control, recordLatched);
+    const bool recordActive = anyRecording || recordButton.isPressed() || recordLatched;
+    recordButton.setLed (recordActive ? ShepherdColours::red : ShepherdColours::control, recordLatched);
+    recordButton.setLabelColour (recordActive ? ShepherdColours::white : ShepherdColours::red);
     keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     if (keyboardPanel != nullptr)
         keyboardPanel->setPlayingNotes (ShepherdColours::trackColour (selectedTrack), [this] (int note) { return sequencer.isMonitoredNoteOn (note); });
@@ -1353,6 +1358,7 @@ void ShepherdUI::toggleSetup()
     callbacks.getCurrentSession = [this] { return currentSessionName; };
     callbacks.saveSession = [this] (const juce::String& name) { saveSession (name); };
     callbacks.loadSession = [this] (const juce::String& name) { loadSession (name); };
+    callbacks.setCurrentSession = [this] (const juce::String& name) { currentSessionName = name; };
     callbacks.newSession = [this]
     {
         // As many tracks and scenes as the current one

@@ -236,11 +236,12 @@ my local development setup:
 sequencer state directly (on the message thread, through `Sequencer::performAction`, the same actions that the Push2
 controller sends). It does not need the Push2Controller or the WebSocket server. The UI follows the Push2 controller:
 
-- 8 endless knobs at the top (drag up/down or use the mouse wheel; tap to "press" them) and, below them, a slim
-  display with what each knob does (title and value) and notifications. In the session page, knob N changes the
+- A slim display at the top with what each knob does (title and value) and notifications, and below it 8 endless
+  knobs (drag up/down or use the mouse wheel; tap to "press" them). In the session page, knob N changes the
   length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed length, fixed
   velocity, metronome, and save/load a session (turn to pick the slot, tap to save or load). Setup also opens the
-  setup panel: the saved sessions (newest first; New, Save, Save as with a name, Load or double tap, Delete) and the
+  setup panel: the saved sessions (newest first; New, Save and Save as with a name; each session has Load and Delete
+  buttons, double tap it to load it, long press it to rename it) and the
   same settings with -/+ buttons, plus Audio settings (the audio device, its inputs and outputs). Tap the tempo
   (top bar) for a popup to change it (-10, -1, +1, +10) and tap tempo.
 - Track buttons with the track's output device; the selected one is black, the others in the track colour, and a dot
@@ -251,9 +252,10 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   its notes, a playhead and its length. Long press a clip on the screen for a menu (play/stop, edit,
   record, double, quantize, undo, clear); on a Push, long press opens the clip editor. Scene buttons on the
   right (long press on the screen: play, stop, duplicate or clear the scene). Notifications also show as a toast over the grid.
-- Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
-  plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
-  press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys and Mixer.
+- Buttons on the left (most with an icon), from the top: Setup, Metro, Fixed (cycles fixed lengths of 1 to 8 bars;
+  long press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys,
+  Mixer, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
+  plays the input; tap while clips record: stop recording) and Play (Stop while playing).
 - Keys shows an on-screen keyboard over the bottom of the clip grid, as the other panels (one panel at a time; multitouch, velocity from where the key is touched). It is the
   "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it, and clips recording
   record it. Its layout button switches between a piano keyboard (octave buttons), 4x4 drum pads (36 to 51 as the Push
@@ -268,7 +270,7 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   its start and end; drag the empty area to scroll, pinch or scroll to zoom.
 - Track panel (slides up from the bottom), from left to right: the source, either the external device (its MIDI
   output and the audio inputs where its audio comes in; tap a CC knob's name to rename it in the device definition),
-  the Test Synth (a sine oscillator with an ADSR envelope, its four knobs) or an instrument plugin (Audio Units, AUv3 on iPad, with a
+  the Test Synth (a sine oscillator with an ADSR envelope, its four knobs below) or an instrument plugin (Audio Units, AUv3 on iPad, with a
   button to show its UI and knobs for up to 8 of its parameters: the first 8, or the ones ticked in its "Parameters"
   menu); the effects (built-in filter, EQ, delay, reverb, drive and compressor, each with a visualization of what it
   does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a

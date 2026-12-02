@@ -64,7 +64,10 @@ class LedButton : public juce::Component,
                   private juce::Timer
 {
 public:
-    explicit LedButton (const juce::String& text = {}) : label (text) {}
+    /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). */
+    enum class Icon { none, play, stop, record, metronome, setup, keys, undo, doubleClip, deleteClip, quantize };
+
+    explicit LedButton (const juce::String& text = {}, Icon iconToUse = Icon::none) : label (text), icon (iconToUse) {}
 
     std::function<void()> onTap;        // Quick press (released before the long press time)
     std::function<void()> onLongPress;  // Held for longPressSeconds
@@ -75,6 +78,8 @@ public:
     const juce::String& getLabel() const { return label; }
     void setLed (juce::Colour newColour, bool shouldPulse = false);
     void setLabelColour (juce::Colour colour) { if (colour != labelColour) { labelColour = colour; repaint(); } }
+    void setIcon (Icon newIcon) { if (newIcon != icon) { icon = newIcon; repaint(); } }
+    static void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::Colour colour);
     void setEnabledLook (bool enabled) { if (enabled != enabledLook) { enabledLook = enabled; repaint(); } }
     bool isPressed() const { return pressed; }
 
@@ -94,6 +99,7 @@ public:
 private:
     void timerCallback() override;
     juce::String label;
+    Icon icon = Icon::none;
     std::optional<juce::Colour> led;
     juce::Colour labelColour = ShepherdColours::white;
     bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true, pressedByTouch = false;

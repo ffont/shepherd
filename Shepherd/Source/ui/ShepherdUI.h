@@ -5,8 +5,8 @@
 
     Native UI of Shepherd (macOS and iPad), laid out like the Push2 controller:
 
-    - 8 endless knobs at the top and, below them, a slim display with what each
-      knob does (title and value). In the session page, knob N changes the
+    - A slim display at the top with what each knob does (title and value)
+      and, below it, the 8 endless knobs. In the session page, knob N changes the
       length of the clip playing in track N; in the setup page they set the
       tempo, meter, fixed length, fixed velocity, metronome, and
       save and load sessions (turn to choose the slot, tap the knob to
@@ -244,9 +244,11 @@ private:
     std::array<TrackButton, 8> trackButtons;
     ClipGrid grid;
     std::array<LedButton, 8> sceneButtons;
-    LedButton playButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Metro" }, fixedLengthButton { "Fixed" };
-    LedButton setupButton { "Setup" }, clearButton { "Delete" }, doubleButton { "Double" }, quantizeButton { "Quantize" };
-    LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" }, keysButton { "Keys" }, mixerButton { "Mixer" };
+    using Icon = LedButton::Icon;
+    LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, metronomeButton { "Metro", Icon::metronome };
+    LedButton fixedLengthButton { "Fixed" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
+    LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
+    LedButton duplicateButton { "Duplicate" }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer" };
     TappableLabel tempoLabel;  // Tap: the tempo popup
     juce::Label positionLabel;
     Toast toast;
