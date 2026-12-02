@@ -44,6 +44,7 @@ public:
 
     std::function<void()> onClose;
     PluginSlot* getSlot() const { return slot.get(); }
+    const juce::String& getPanelTitle() const { return title; }
 
     /** Sizes the panel to its content (limited to the parent) and places it centred. */
     void fitToContent (bool centre);
@@ -84,7 +85,6 @@ public:
 
     std::function<void (std::shared_ptr<PluginSlot>, const juce::String& title)> showPluginEditor;
     std::function<void (PluginSlot*)> closePluginEditor;
-    std::function<void()> showAudioSettings;
 
     void update() override;
     void paint (juce::Graphics& g) override;
@@ -99,6 +99,7 @@ private:
     void layoutCards();
     void showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target);
     void createDeviceDefinition (const juce::String& deviceName);
+    void renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name);
 
     Sequencer& sequencer;
     TrackAudioEngine& engine;
@@ -107,7 +108,7 @@ private:
     juce::String structureSignature;
     std::map<juce::String, int> eqSelectedBands;  // The band shown by each EQ card (by effect uuid)
 
-    LedButton audioSettingsButton { "Audio settings" }, closeButton { "Close" };
+    LedButton closeButton { "Close" };
     juce::Viewport viewport;
     juce::Component cardsHolder;
     juce::OwnedArray<Card> cards;

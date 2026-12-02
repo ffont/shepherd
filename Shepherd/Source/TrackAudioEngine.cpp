@@ -7,7 +7,6 @@
 */
 
 #include "TrackAudioEngine.h"
-#include "SynthAudioSource.h"
 
 //==============================================================================
 // Built-in effects
@@ -324,15 +323,95 @@ namespace
 
 //==============================================================================
 
-class TrackAudioEngine::SineSynth : public juce::Synthesiser
+/** The test synth: a sine oscillator with an ADSR envelope per voice. */
+class TrackAudioEngine::TestSynth : public juce::Synthesiser
 {
 public:
-    SineSynth()
+    TestSynth()
     {
         for (int i = 0; i < 8; ++i)
-            addVoice (new SineWaveVoice());
-        addSound (new SineWaveSound());
+            addVoice (new Voice (*this));
+        addSound (new Sound());
+        for (size_t i = 0; i < parameters.size(); ++i)
+            parameters[i] = TestSynthSpec::getParameters()[i].defaultValue;
     }
+
+    /** Attack, decay, sustain and release (ms, ms, 0..1, ms), set on the message thread. */
+    std::array<std::atomic<float>, 4> parameters;
+
+    juce::ADSR::Parameters getEnvelope() const
+    {
+        return { parameters[0].load() * 0.001f, parameters[1].load() * 0.001f, parameters[2].load(), parameters[3].load() * 0.001f };
+    }
+
+private:
+    struct Sound : public juce::SynthesiserSound
+    {
+        bool appliesToNote (int) override { return true; }
+        bool appliesToChannel (int) override { return true; }
+    };
+
+    class Voice : public juce::SynthesiserVoice
+    {
+    public:
+        explicit Voice (TestSynth& ownerToUse) : owner (ownerToUse) {}
+
+        bool canPlaySound (juce::SynthesiserSound*) override { return true; }
+        void setCurrentPlaybackSampleRate (double newRate) override
+        {
+            juce::SynthesiserVoice::setCurrentPlaybackSampleRate (newRate);
+            if (newRate > 0.0)
+                envelope.setSampleRate (newRate);
+        }
+        void startNote (int note, float velocity, juce::SynthesiserSound*, int) override
+        {
+            angle = 0.0;
+            delta = juce::MathConstants<double>::twoPi * juce::MidiMessage::getMidiNoteInHertz (note) / getSampleRate();
+            level = 0.2f * velocity;
+            envelope.setParameters (owner.getEnvelope());
+            envelope.noteOn();
+        }
+        void stopNote (float, bool allowTailOff) override
+        {
+            if (allowTailOff)
+            {
+                envelope.noteOff();
+            }
+            else
+            {
+                envelope.reset();
+                clearCurrentNote();
+            }
+        }
+        void pitchWheelMoved (int) override {}
+        void controllerMoved (int, int) override {}
+        void renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, int numSamples) override
+        {
+            if (! isVoiceActive())
+                return;
+            envelope.setParameters (owner.getEnvelope());
+            for (int i = startSample; i < startSample + numSamples; ++i)
+            {
+                if (! envelope.isActive())
+                {
+                    clearCurrentNote();
+                    break;
+                }
+                const float sample = (float) std::sin (angle) * level * envelope.getNextSample();
+                angle += delta;
+                if (angle > juce::MathConstants<double>::twoPi)
+                    angle -= juce::MathConstants<double>::twoPi;
+                for (int c = 0; c < juce::jmin (2, buffer.getNumChannels()); ++c)
+                    buffer.addSample (c, i, sample);
+            }
+        }
+
+    private:
+        TestSynth& owner;
+        juce::ADSR envelope;
+        double angle = 0.0, delta = 0.0;
+        float level = 0.0f;
+    };
 };
 
 struct TrackAudioEngine::TrackRender
@@ -345,11 +424,11 @@ struct TrackAudioEngine::TrackRender
 
     // Set while holding the engine lock
     int trackIndex = 0;
-    bool usePlugin = false, useSynth = false;
+    bool usePlugin = false, useTestSynth = false;
     std::shared_ptr<PluginSlot> instrument;
     std::vector<Effect> effects;
     std::pair<int, int> inputChannels { -1, -1 };
-    std::unique_ptr<SineSynth> synth;
+    std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
 
     std::atomic<float> gain { 1.0f }, pan { 0.0f };
     std::atomic<bool> mute { false }, solo { false };
@@ -433,8 +512,8 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     smoothedMasterGain.reset (sampleRate, 0.05);
     for (auto& track : renderTracks)
     {
-        if (track->synth != nullptr)
-            track->synth->setCurrentPlaybackSampleRate (sampleRate);
+        if (track->testSynth != nullptr)
+            track->testSynth->setCurrentPlaybackSampleRate (sampleRate);
         track->smoothedLeft.reset (sampleRate, 0.05);
         track->smoothedRight.reset (sampleRate, 0.05);
         if (track->instrument != nullptr && track->instrument->instance != nullptr)
@@ -493,6 +572,11 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);
             }
         }
+        else if (track->useTestSynth)
+        {
+            if (track->testSynth != nullptr && midi != nullptr)
+                track->testSynth->renderNextBlock (trackBuffer, *midi, 0, numSamples);
+        }
         else
         {
             const auto [left, right] = track->inputChannels;
@@ -500,8 +584,6 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 trackBuffer.copyFrom (0, 0, inputCopy, left, 0, numSamples);
             if (right >= 0 && right < inputs)
                 trackBuffer.copyFrom (1, 0, inputCopy, right, 0, numSamples);
-            if (track->useSynth && track->synth != nullptr && midi != nullptr)
-                track->synth->renderNextBlock (trackBuffer, *midi, 0, numSamples);
         }
 
         // Effects
@@ -724,7 +806,8 @@ void TrackAudioEngine::rebuild()
     struct Config
     {
         juce::String uuid;
-        bool usePlugin = false, useSynth = false;
+        bool usePlugin = false, useTestSynth = false;
+        std::array<float, 4> testSynthParameters {};
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
         std::pair<int, int> inputChannels { -1, -1 };
@@ -735,8 +818,6 @@ void TrackAudioEngine::rebuild()
     std::vector<Config> configs;
     std::map<juce::String, std::shared_ptr<PluginSlot>> usedSlots;
     std::map<juce::String, std::shared_ptr<AudioEffectModule>> usedEffects;
-    const bool testSynthOn = sequencer.getState().getProperty (ShepherdIDs::renderWithInternalSynth, true);
-
     for (int t = 0;; ++t)
     {
         const auto track = getTrackState (t);
@@ -745,7 +826,16 @@ void TrackAudioEngine::rebuild()
         Config config;
         config.uuid = track.getProperty (ShepherdIDs::uuid).toString();
         const auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
-        config.usePlugin = audio.getProperty (TrackAudioIDs::source, "device").toString() == "plugin";
+        const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
+        config.usePlugin = source == "plugin";
+        config.useTestSynth = source == "synth";
+        if (config.useTestSynth)
+        {
+            config.sendMidiToDevice = false;
+            const auto specs = TestSynthSpec::getParameters();
+            for (size_t i = 0; i < specs.size(); ++i)
+                config.testSynthParameters[i] = audio.getProperty (TestSynthSpec::propertyFor (specs[i].id), specs[i].defaultValue);
+        }
         config.gain = juce::Decibels::decibelsToGain ((float) audio.getProperty (TrackAudioIDs::gain, 0.0f), -80.0f);
         config.pan = audio.getProperty (TrackAudioIDs::pan, 0.0f);
         config.mute = audio.getProperty (TrackAudioIDs::mute, false);
@@ -767,8 +857,6 @@ void TrackAudioEngine::rebuild()
         }
         else
         {
-            const auto device = track.getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
-            config.useSynth = testSynthOn && device.startsWith ("Int");
             config.inputChannels = parseChannels (getEffectiveAudioInput (t));
         }
         for (const auto& effect : audio)
@@ -800,7 +888,7 @@ void TrackAudioEngine::rebuild()
         configs.push_back (std::move (config));
     }
 
-    // The render objects (kept per track across rebuilds) and synths for the tracks that need them
+    // The render objects (kept per track across rebuilds)
     std::vector<std::shared_ptr<TrackRender>> newRenderTracks;
     std::map<juce::String, std::shared_ptr<TrackRender>> newByUuid;
     for (const auto& config : configs)
@@ -810,13 +898,14 @@ void TrackAudioEngine::rebuild()
         newRenderTracks.push_back (render);
         newByUuid[config.uuid] = render;
     }
-    std::vector<std::unique_ptr<SineSynth>> newSynths (configs.size());
+    // Test synths for the tracks that need one (created here, not while holding the lock)
+    std::vector<std::unique_ptr<TestSynth>> newTestSynths (configs.size());
     for (size_t i = 0; i < configs.size(); ++i)
     {
-        if (configs[i].useSynth && newRenderTracks[i]->synth == nullptr)
+        if (configs[i].useTestSynth && newRenderTracks[i]->testSynth == nullptr)
         {
-            newSynths[i] = std::make_unique<SineSynth>();
-            newSynths[i]->setCurrentPlaybackSampleRate (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+            newTestSynths[i] = std::make_unique<TestSynth>();
+            newTestSynths[i]->setCurrentPlaybackSampleRate (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
         }
     }
 
@@ -827,10 +916,15 @@ void TrackAudioEngine::rebuild()
         for (size_t i = 0; i < configs.size(); ++i)
         {
             auto& render = *newRenderTracks[i];
-            const bool isNew = render.instrument == nullptr && render.effects.empty() && ! render.usePlugin && ! render.useSynth && render.inputChannels.first < 0;
+            const bool isNew = render.instrument == nullptr && render.effects.empty() && ! render.usePlugin && render.inputChannels.first < 0;
             render.trackIndex = (int) i;
             render.usePlugin = configs[i].usePlugin;
-            render.useSynth = configs[i].useSynth;
+            render.useTestSynth = configs[i].useTestSynth;
+            if (newTestSynths[i] != nullptr)
+                render.testSynth = std::move (newTestSynths[i]);
+            if (render.testSynth != nullptr)
+                for (size_t p = 0; p < render.testSynth->parameters.size(); ++p)
+                    render.testSynth->parameters[p] = configs[i].testSynthParameters[p];
             render.instrument = configs[i].instrument;
             render.effects = configs[i].effects;
             render.inputChannels = configs[i].inputChannels;
@@ -844,8 +938,6 @@ void TrackAudioEngine::rebuild()
                     smoothed->setCurrentAndTargetValue (configs[i].mute ? 0.0f : configs[i].gain);
                 smoothed->reset (currentSampleRate > 0.0 ? currentSampleRate : 44100.0, 0.05);
             }
-            if (newSynths[i] != nullptr)
-                render.synth = std::move (newSynths[i]);
         }
         std::swap (oldRenderTracks, renderTracks);
         renderTracks = newRenderTracks;
@@ -881,7 +973,7 @@ void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
 
 void TrackAudioEngine::timerCallback()
 {
-    // Also rebuild if the output devices or the test synth changed
+    // Also rebuild if the output devices changed
     juce::StringArray devices;
     for (int t = 0;; ++t)
     {
@@ -890,7 +982,6 @@ void TrackAudioEngine::timerCallback()
             break;
         devices.add (track.getProperty (ShepherdIDs::outputHardwareDeviceName).toString());
     }
-    devices.add (sequencer.getState().getProperty (ShepherdIDs::renderWithInternalSynth, true).toString());
     const auto signature = devices.joinIntoString ("|");
     if (signature != lastDeviceSignature)
     {
@@ -911,6 +1002,31 @@ void TrackAudioEngine::setSource (int trackIndex, const juce::String& source)
         return;
     audio.setProperty (TrackAudioIDs::source, source, nullptr);
     rebuild();
+}
+
+void TrackAudioEngine::setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TestSynthSpec::propertyFor (parameterId), value, nullptr);
+    // Straight to the synth (no rebuild)
+    const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
+    if (it == renderTracksByUuid.end() || it->second->testSynth == nullptr)
+        return;
+    const auto specs = TestSynthSpec::getParameters();
+    for (size_t i = 0; i < specs.size(); ++i)
+        if (specs[i].id == parameterId)
+            it->second->testSynth->parameters[i] = value;
+}
+
+float TrackAudioEngine::getTestSynthParameter (int trackIndex, const juce::String& parameterId)
+{
+    const auto audio = getTrackAudioState (trackIndex, false);
+    for (const auto& spec : TestSynthSpec::getParameters())
+        if (spec.id == parameterId)
+            return audio.isValid() ? (float) audio.getProperty (TestSynthSpec::propertyFor (parameterId), spec.defaultValue) : spec.defaultValue;
+    return 0.0f;
 }
 
 void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescription& description)

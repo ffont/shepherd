@@ -68,6 +68,7 @@ public:
 
     std::function<void()> onTap;        // Quick press (released before the long press time)
     std::function<void()> onLongPress;  // Held for longPressSeconds
+    std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
     std::function<void (bool)> onPressedChanged;
 
     void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
@@ -95,7 +96,7 @@ private:
     juce::String label;
     std::optional<juce::Colour> led;
     juce::Colour labelColour = ShepherdColours::white;
-    bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true;
+    bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true, pressedByTouch = false;
     double pressTime = 0.0;
 };
 
@@ -107,6 +108,7 @@ class TrackButton : public juce::Component,
 {
 public:
     std::function<void()> onTap, onLongPress;
+    std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
 
     void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
 
@@ -124,7 +126,7 @@ private:
     void timerCallback() override;
     juce::String name, output;
     juce::Colour colour = ShepherdColours::orange;
-    bool selected = false, monitoring = false, pressed = false, longPressTriggered = false;
+    bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false;
     double pressTime = 0.0;
 };
 
@@ -172,6 +174,86 @@ public:
 
 protected:
     bool pushConnected = false;
+};
+
+
+/** A label that can be tapped. */
+class TappableLabel : public juce::Label
+{
+public:
+    std::function<void()> onTap;
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (onTap && getLocalBounds().contains (e.getPosition()))
+            onTap();
+    }
+};
+
+
+/** A short message over the UI (e.g. "Saved session 3"), fading out after a few seconds. It doesn't take touches. */
+class Toast : public juce::Component,
+              private juce::Timer
+{
+public:
+    Toast() { setInterceptsMouseClicks (false, false); setVisible (false); }
+
+    void show (const juce::String& newText)
+    {
+        text = newText;
+        shownTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        setAlpha (1.0f);
+        setVisible (true);
+        toFront (false);
+        if (lastArea.isEmpty() && getParentComponent() != nullptr)
+            layOut (getParentComponent()->getLocalBounds());
+        else
+            layOut ({});
+        repaint();
+        startTimerHz (30);
+    }
+
+    /** Hides it now (e.g. when what it said is over). */
+    void hide() { stopTimer(); setVisible (false); }
+
+    /** Places it at the top centre of an area (its width follows the text). */
+    void layOut (juce::Rectangle<int> area)
+    {
+        area = lastArea = area.isEmpty() ? lastArea : area;
+        const auto font = juce::Font (juce::FontOptions (17.0f, juce::Font::bold));
+        const int width = juce::jmin (area.getWidth() - 20, juce::GlyphArrangement::getStringWidthInt (font, text) + 48);
+        setBounds (juce::Rectangle<int> (width, 44).withCentre ({ area.getCentreX(), area.getY() + 34 }));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.fillRoundedRectangle (bounds, 10.0f);
+        g.setColour (ShepherdColours::grayLight.withAlpha (0.6f));
+        g.drawRoundedRectangle (bounds, 10.0f, 1.0f);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
+        g.drawText (text, getLocalBounds().reduced (16, 0), juce::Justification::centred, true);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const double elapsed = juce::Time::getMillisecondCounterHiRes() * 0.001 - shownTime;
+        if (elapsed >= visibleSeconds)
+        {
+            stopTimer();
+            setVisible (false);
+            return;
+        }
+        // Fades out in the last second
+        setAlpha ((float) juce::jlimit (0.0, 1.0, visibleSeconds - elapsed));
+    }
+
+    static constexpr double visibleSeconds = 3.0;
+    juce::String text;
+    double shownTime = 0.0;
+    juce::Rectangle<int> lastArea;
 };
 
 

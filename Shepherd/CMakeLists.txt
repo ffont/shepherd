@@ -76,6 +76,7 @@ target_sources(Shepherd PRIVATE
     Source/ui/ClipEditor.cpp
     Source/ui/KeyboardPanel.cpp
     Source/ui/MixerPanel.cpp
+    Source/ui/SetupPanel.cpp
     Source/ui/DeviceDefinitions.cpp
     Source/push/Push2Device.cpp
     Source/push/Push2DisplayRenderer.cpp
@@ -99,7 +100,6 @@ target_compile_definitions(Shepherd PRIVATE
     JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
     USE_WS_SERVER=0                    # The native UI accesses the state directly (no external controller)
-    CREATE_INTERNAL_HW_OUTPUT_DEVICES=1  # "Internal ch N" output devices, played by the built-in test synth
     JUCE_PLUGINHOST_AU=1               # Hosting Audio Units (AUv3 on iOS) as instruments and effects
     SHEPHERD_NATIVE_UI=1)
 

@@ -239,12 +239,18 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 - 8 endless knobs at the top (drag up/down or use the mouse wheel; tap to "press" them) and, below them, a slim
   display with what each knob does (title and value) and notifications. In the session page, knob N changes the
   length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed length, fixed
-  velocity, metronome, the built-in test synth, and save/load a session (turn to pick the slot, tap to save or load).
+  velocity, metronome, and save/load a session (turn to pick the slot, tap to save or load). Setup also opens the
+  setup panel: the saved sessions (newest first; New, Save, Save as with a name, Load or double tap, Delete) and the
+  same settings with -/+ buttons, plus Audio settings (the audio device, its inputs and outputs). Tap the tempo
+  (top bar) for a popup to change it (-10, -1, +1, +10) and tap tempo.
 - Track buttons with the track's output device; the selected one is black, the others in the track colour, and a dot
   shows input monitoring. Tap: select the track (it also monitors its input); tap the selected track: open its
-  track panel; long press: input monitoring on/off.
+  track panel; long press on the screen: a menu (open the track panel, rename, input monitoring); long press on a
+  Push: input monitoring on/off.
 - The 8x8 clip grid (tracks in columns, scenes in rows, with the pad colours of the Push2 controller): each clip shows
-  its notes, a playhead and its length. Long press a clip to open the clip editor. Scene buttons on the right.
+  its notes, a playhead and its length. Long press a clip on the screen for a menu (play/stop, edit,
+  record, double, quantize, undo, clear); on a Push, long press opens the clip editor. Scene buttons on the
+  right (long press on the screen: play, stop, duplicate or clear the scene). Notifications also show as a toast over the grid.
 - Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
   plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
   press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys and Mixer.
@@ -261,11 +267,12 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   note to select it (tap again to unselect), double tap to delete it, drag it to move it, drag its edges to change
   its start and end; drag the empty area to scroll, pinch or scroll to zoom.
 - Track panel (slides up from the bottom), from left to right: the source, either the external device (its MIDI
-  output and the audio inputs where its audio comes in) or an instrument plugin (Audio Units, AUv3 on iPad, with a
+  output and the audio inputs where its audio comes in; tap a CC knob's name to rename it in the device definition),
+  the Test Synth (a sine oscillator with an ADSR envelope, its four knobs) or an instrument plugin (Audio Units, AUv3 on iPad, with a
   button to show its UI and knobs for up to 8 of its parameters: the first 8, or the ones ticked in its "Parameters"
   menu); the effects (built-in filter, EQ, delay, reverb, drive and compressor, each with a visualization of what it
   does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a
-  level meter. "Audio settings" chooses the audio device and its inputs and outputs. The EQ has 4 bands (low shelf,
+  level meter. The audio device and its inputs and outputs are chosen in Setup > Audio settings. The EQ has 4 bands (low shelf,
   two peaks, high shelf): drag their handles on the curve to set frequency and gain, scroll or pinch for the Q.
   Plugin UIs open in their own window on the Mac (resizable if the plugin allows it); on the iPad they float over the
   app, drag their corner to resize them.
@@ -302,8 +309,8 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 The metronome (Metro button, and the count in) clicks in the app's audio output (higher on the first beat of the bar),
 besides sending its MIDI notes to the `metronomeMidiDevice` of the settings file, if any.
 
-New sessions have 8 tracks and 8 scenes. The app defines internal output devices ("Internal ch N") played by a
-simple sine synth, so it makes sound without hardware; `hardwareDevices.json` (in `~/Documents/Shepherd` on macOS and
+New sessions have 8 tracks and 8 scenes. Without hardware, tracks make sound with instrument plugins;
+`hardwareDevices.json` (in `~/Documents/Shepherd` on macOS and
 in the app's Documents folder on iPad, which is visible in the Files app) adds real MIDI devices. Output devices can
 have an `"audioInputChannels"` property (e.g. `"1-2"` or `"3"`): the audio interface inputs where their audio comes
 in, mixed in the tracks that play them (a track can also choose its own inputs).
@@ -332,10 +339,11 @@ TEAM_ID=<team id> ./build_ios.sh --device --install   # connected iPad
 ```
 
 Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips with notes and starts playing,
-`SHEPHERD_DEBUG_PAGE=setup` opens the setup page, `SHEPHERD_DEBUG_SNAPSHOT=<png>` renders the UI to a PNG and quits
+`SHEPHERD_DEBUG_PAGE=setup` opens the setup page and panel, `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo` opens a
+long-press menu or the tempo popup, `SHEPHERD_DEBUG_SNAPSHOT=<png>` renders the UI to a PNG and quits
 (after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`),
 `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` opens the clip editor, `SHEPHERD_DEBUG_TRACK_PANEL=<track>` opens the track
-panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`),
+panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` or `synth` for the Test Synth and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`),
 `SHEPHERD_DEBUG_MIXER=1` opens the mixer, `SHEPHERD_DEBUG_PUSH_SIMULATOR=1` opens the Push 2 simulator (with
 `SHEPHERD_DEBUG_SNAPSHOT`, the Push 2 display is saved too, as `<name>-push2.png`; `SHEPHERD_DEBUG_PUSH_TEST=1` checks the
 link from the simulator page, pressing some of its buttons, and prints what it shows), `SHEPHERD_DEBUG_PLUGIN_UI=1` (with the track panel) shows the instrument's plugin UI

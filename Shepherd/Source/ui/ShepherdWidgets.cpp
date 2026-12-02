@@ -125,7 +125,7 @@ void LedButton::paint (juce::Graphics& g)
     g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
 }
 
-void LedButton::mouseDown (const juce::MouseEvent&) { press(); }
+void LedButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }
 void LedButton::mouseUp (const juce::MouseEvent&) { release(); }
 
 void LedButton::press()
@@ -133,10 +133,11 @@ void LedButton::press()
     if (pressed)
         return;
     pressed = true;
+    pressedByTouch = false;
     longPressTriggered = false;
     pressTime = nowSeconds();
     repaint();
-    if (onLongPress != nullptr)
+    if (onLongPress != nullptr || onTouchLongPress != nullptr)
         startTimer (50);
     if (onPressedChanged)
         onPressedChanged (true);
@@ -157,11 +158,12 @@ void LedButton::release()
 
 void LedButton::timerCallback()
 {
-    if (pressed && ! longPressTriggered && onLongPress != nullptr && nowSeconds() - pressTime >= longPressSeconds)
+    auto& callback = pressedByTouch && onTouchLongPress != nullptr ? onTouchLongPress : onLongPress;
+    if (pressed && ! longPressTriggered && callback != nullptr && nowSeconds() - pressTime >= longPressSeconds)
     {
         longPressTriggered = true;
         stopTimer();
-        onLongPress();
+        callback();
     }
 }
 
@@ -218,7 +220,7 @@ void TrackButton::paint (juce::Graphics& g)
     }
 }
 
-void TrackButton::mouseDown (const juce::MouseEvent&) { press(); }
+void TrackButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }
 void TrackButton::mouseUp (const juce::MouseEvent& e) { release (getLocalBounds().contains (e.getPosition())); }
 
 void TrackButton::press()
@@ -226,6 +228,7 @@ void TrackButton::press()
     if (pressed)
         return;
     pressed = true;
+    pressedByTouch = false;
     longPressTriggered = false;
     pressTime = nowSeconds();
     startTimer (50);
@@ -249,7 +252,9 @@ void TrackButton::timerCallback()
     {
         longPressTriggered = true;
         stopTimer();
-        if (onLongPress)
+        if (pressedByTouch && onTouchLongPress)
+            onTouchLongPress();
+        else if (onLongPress)
             onLongPress();
     }
 }

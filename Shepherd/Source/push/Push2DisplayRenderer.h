@@ -38,6 +38,7 @@ public:
     void update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
                  const std::array<juce::String, 8>& newUpperRowLabels = {}, const juce::String& newPadModeText = {});
     void showNotification (const juce::String& text);
+    void clearNotification() { notificationText.clear(); }
 
     /** Renders a frame (reusing the same image). */
     const juce::Image& render();

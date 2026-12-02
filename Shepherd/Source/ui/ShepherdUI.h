@@ -8,7 +8,7 @@
     - 8 endless knobs at the top and, below them, a slim display with what each
       knob does (title and value). In the session page, knob N changes the
       length of the clip playing in track N; in the setup page they set the
-      tempo, meter, fixed length, fixed velocity, metronome, test synth, and
+      tempo, meter, fixed length, fixed velocity, metronome, and
       save and load sessions (turn to choose the slot, tap the knob to
       save/load). The clip editor uses them for its clip, note and generator
       settings.
@@ -65,6 +65,7 @@
 #include "TrackPanel.h"
 #include "KeyboardPanel.h"
 #include "MixerPanel.h"
+#include "SetupPanel.h"
 #include "DeviceDefinitions.h"
 #include "PluginWindow.h"
 #include "push/Push2Device.h"
@@ -76,7 +77,7 @@ class ClipGrid : public juce::Component
 {
 public:
     std::function<void (int track, int scene)> onPadTapped;
-    std::function<void (int track, int scene)> onPadLongPressed;
+    std::function<void (int track, int scene, bool onScreen)> onPadLongPressed;  // onScreen: a touch (not a Push 2 pad)
 
     struct Pad
     {
@@ -152,7 +153,8 @@ private:
     void selectTrack (int track);
     void recordTapped();
     void showKeyboard (bool shouldShow);
-    void notify (const juce::String& text) { display.showNotification (text); pushDisplay.showNotification (text); }
+    /** A message for the user: a toast over the grid (and on the Push 2 display). */
+    void notify (const juce::String& text) { toast.show (text); pushDisplay.showNotification (text); }
 
     // Push 2
     void setUpPush();
@@ -177,7 +179,9 @@ private:
 
     // The knobs controlling the selected track's instrument (while the pads play notes)
     bool instrumentControlsActive() const;
-    std::shared_ptr<PluginSlot> getSelectedInstrumentPlugin() const;  // If the selected track plays a plugin
+    std::shared_ptr<PluginSlot> getSelectedInstrumentPlugin() const;
+    juce::String getSelectedTrackSource() const;  // "device", "plugin" or "synth"
+    bool selectedTrackUsesDevice() const;  // If the selected track plays a plugin
     std::array<PushDisplay::KnobInfo, 8> getInstrumentKnobs() const;
     void instrumentKnobIncrement (int knob, int increment);
     juce::String instrumentControlsText() const;
@@ -189,6 +193,11 @@ private:
     void openClipEditor (int track, int scene);
     void openTrackPanel (int track);
     void toggleMixer();
+    /** The setup page (knobs) and the setup panel (sessions and settings). */
+    void toggleSetup();
+    bool isSetupOpen() const { return dynamic_cast<SetupPanel*> (sheet.get()) != nullptr; }
+    void saveSession (const juce::String& name);
+    void loadSession (const juce::String& name);
     bool isMixerOpen() const { return dynamic_cast<MixerPanel*> (sheet.get()) != nullptr; }
     void showSheet (std::unique_ptr<BottomSheet> newSheet);
     void closeSheet();
@@ -203,6 +212,14 @@ private:
 
     /** Performs an action on a clip (with the track and clip UUIDs, and the extra parameters). */
     void clipAction (const juce::String& action, int track, int scene, juce::StringArray extra = {});
+
+    // Menus of the clips, tracks and scenes (long press on the screen)
+    void showClipMenu (int track, int scene);
+    void showTrackMenu (int track);
+    void showSceneMenu (int scene);
+    void renameTrack (int track);
+    void showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target);
+    std::unique_ptr<juce::LookAndFeel> menuLookAndFeel;
     juce::ValueTree state() const { return sequencer.getState(); }
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
@@ -220,6 +237,7 @@ private:
     Page page = Page::session;
     int selectedTrack = 0, selectedScene = 0;
     int saveSlot = 0, loadSlot = 0;
+    juce::String currentSessionName { "0" };  // The file of the session (the sequencer loads "0" when it starts; empty: new)
 
     std::array<EncoderKnob, 8> knobs;
     PushDisplay display;
@@ -229,7 +247,10 @@ private:
     LedButton playButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Metro" }, fixedLengthButton { "Fixed" };
     LedButton setupButton { "Setup" }, clearButton { "Delete" }, doubleButton { "Double" }, quantizeButton { "Quantize" };
     LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" }, keysButton { "Keys" }, mixerButton { "Mixer" };
-    juce::Label tempoLabel, positionLabel;
+    TappableLabel tempoLabel;  // Tap: the tempo popup
+    juce::Label positionLabel;
+    Toast toast;
+    int countInBeatsShown = 0;  // The count in's notification (beats left), 0: none
 
     std::unique_ptr<BottomSheet> sheet;
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
@@ -246,6 +267,9 @@ private:
     std::unique_ptr<juce::DocumentWindow> pushSimulator;
     double lastPushFrameTime = 0.0;
     std::vector<double> tapTempoTimes;
+    /** A tap of the tempo (Push 2 Tap Tempo, the tempo popup): the tempo of the last taps. */
+    void tapTempo();
+    void showTempoPopup();
     PushPadMode pushPadMode = PushPadMode::clips, lastPushNoteMode = PushPadMode::melodic;
     int melodicRootNote = 64;  // As the Python controller
     int sliceStartNote = 0;

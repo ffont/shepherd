@@ -161,7 +161,7 @@ void ClipGrid::checkLongPresses()
         {
             touch.second.longPressed = true;
             if (onPadLongPressed)
-                onPadLongPressed (touch.second.pad.x, touch.second.pad.y);
+                onPadLongPressed (touch.second.pad.x, touch.second.pad.y, touch.first < 10000);
         }
     }
 }
@@ -206,19 +206,25 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             sequencer.performAction (ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING, { tracks[(size_t) i].getProperty (ShepherdIDs::uuid).toString(), monitoring ? "0" : "1" });
             notify ("Track " + juce::String (i + 1) + " input monitoring: " + (monitoring ? "off" : "on"));
         };
+        trackButton.onTouchLongPress = [this, i] { showTrackMenu (i); };
         addAndMakeVisible (trackButton);
 
         auto& sceneButton = sceneButtons[(size_t) i];
         sceneButton.setLabel ("Scene " + juce::String (i + 1));
         sceneButton.onTap = [this, i] { sceneTapped (i); };
+        sceneButton.onTouchLongPress = [this, i] { showSceneMenu (i); };
         addAndMakeVisible (sceneButton);
     }
     addAndMakeVisible (display);
     grid.onPadTapped = [this] (int track, int scene) { padTapped (track, scene); };
-    grid.onPadLongPressed = [this] (int track, int scene)
+    grid.onPadLongPressed = [this] (int track, int scene, bool onScreen)
     {
-        // Long press: edit the clip
-        if (activeModifier() == Modifier::none)
+        // Long press: the clip's menu (on the screen) or edit the clip (a Push 2 pad, as the Push2 controller)
+        if (activeModifier() != Modifier::none)
+            return;
+        if (onScreen)
+            showClipMenu (track, scene);
+        else
             openClipEditor (track, scene);
     };
     addAndMakeVisible (grid);
@@ -244,7 +250,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         sequencer.performAction (ACTION_ADDRESS_SETTINGS_FIXED_LENGTH, { "0" });
         notify ("No fixed length recording");
     };
-    setupButton.onTap = [this] { page = page == Page::setup ? Page::session : Page::setup; update(); };
+    setupButton.onTap = [this] { toggleSetup(); };
     duplicateButton.onTap = [this]
     {
         if (selectedScene < 7)
@@ -282,7 +288,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                           &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton })
         addAndMakeVisible (button);
 
-    for (auto* label : { &tempoLabel, &positionLabel })
+    for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &positionLabel })
     {
         label->setJustificationType (juce::Justification::centred);
         label->setColour (juce::Label::textColourId, ShepherdColours::white);
@@ -290,6 +296,9 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         addAndMakeVisible (label);
     }
     tempoLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
+    tempoLabel.setInterceptsMouseClicks (true, false);
+    tempoLabel.onTap = [this] { showTempoPopup(); };
+    addChildComponent (toast);
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
     if (audioEngine != nullptr)
@@ -380,6 +389,7 @@ void ShepherdUI::resized()
     layOutKeyboard();
     if (sheet != nullptr)
         sheet->setBounds (sheetBounds());
+    toast.layOut (grid.getBounds());
 }
 
 void ShepherdUI::layOutKeyboard()
@@ -401,6 +411,8 @@ juce::Rectangle<int> ShepherdUI::sheetBounds() const
 
 void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
 {
+    if (dynamic_cast<SetupPanel*> (newSheet.get()) == nullptr)
+        page = Page::session;  // The setup page goes with its panel
     showKeyboard (false);  // One panel at a time (the keyboard is one of them)
     const bool wasOpen = sheet != nullptr;
     if (wasOpen)
@@ -433,6 +445,8 @@ void ShepherdUI::closeSheet()
     if (sheet == nullptr)
         return;
     trackPanelTrack = -1;
+    if (isSetupOpen())
+        page = Page::session;
     // Slide down, then delete it
     auto* closing = sheet.get();
     closingSheets.push_back (std::move (sheet));
@@ -578,7 +592,10 @@ void ShepherdUI::update()
             output = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
             monitoring = tracks[(size_t) t].getProperty (ShepherdIDs::inputMonitoring, false);
         }
-        trackButtons[(size_t) t].setTrack ("Track " + juce::String (t + 1), output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
+        auto name = t < (int) tracks.size() ? tracks[(size_t) t].getProperty (ShepherdIDs::name).toString() : juce::String();
+        if (name.isEmpty())
+            name = "Track " + juce::String (t + 1);
+        trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
     }
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
@@ -601,7 +618,24 @@ void ShepherdUI::update()
 
     // Tempo and position (bar.beat), or the count in
     tempoLabel.setText (juce::String ((double) sess.getProperty (ShepherdIDs::bpm, 120.0), 1) + " BPM", juce::dontSendNotification);
-    if ((bool) sess.getProperty (ShepherdIDs::doingCountIn, false))
+    const bool doingCountIn = sess.getProperty (ShepherdIDs::doingCountIn, false);
+    if (doingCountIn)
+    {
+        // The beats left before recording starts, as a notification (as the Push2Controller does); the count in is a bar
+        const int beatsLeft = juce::jmax (1, (int) std::ceil (meter - (double) sess.getProperty (ShepherdIDs::countInPlayheadPositionInBeats, 0.0)));
+        if (beatsLeft != countInBeatsShown)
+        {
+            countInBeatsShown = beatsLeft;
+            notify ("Will start recording in: " + juce::String (beatsLeft));
+        }
+    }
+    else if (countInBeatsShown > 0)
+    {
+        countInBeatsShown = 0;
+        toast.hide();
+        pushDisplay.clearNotification();
+    }
+    if (doingCountIn)
         positionLabel.setText ("Count in", juce::dontSendNotification);
     else
         positionLabel.setText (juce::String ((int) (position / meter) + 1) + "." + juce::String ((int) std::fmod (position, (double) meter) + 1),
@@ -745,7 +779,7 @@ void ShepherdUI::pushButtonPressed (int cc)
             return;
         case Push2::pageLeft:
         case Push2::pageRight:
-            if (instrumentControlsActive() && getSelectedInstrumentPlugin() == nullptr)
+            if (instrumentControlsActive() && selectedTrackUsesDevice())
             {
                 deviceDefinitions->changePage (deviceDefinitions->getTrackDeviceName (selectedTrack), cc == Push2::pageRight ? 1 : -1);
                 notify (instrumentControlsText());
@@ -780,20 +814,7 @@ void ShepherdUI::pushButtonPressed (int cc)
         trackButtons[(size_t) (cc - Push2::lowerRow1)].press();
     else if (cc == Push2::tapTempo)
     {
-        // The tempo of the last taps (as the Python controller)
-        const double now = nowSeconds();
-        tapTempoTimes.push_back (now);
-        if (tapTempoTimes.size() > 4)
-            tapTempoTimes.erase (tapTempoTimes.begin());
-        if (tapTempoTimes.size() >= 3 && now - tapTempoTimes[tapTempoTimes.size() - 2] < 2.0)
-        {
-            const double bpm = 60.0 * (double) (tapTempoTimes.size() - 1) / (tapTempoTimes.back() - tapTempoTimes.front());
-            if (bpm >= 30.0 && bpm <= 300.0)
-            {
-                sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String ((int) bpm) });
-                notify ("Tempo: " + juce::String ((int) bpm) + " bpm");
-            }
-        }
+        tapTempo();
     }
     update();
 }
@@ -1002,7 +1023,7 @@ void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
     if (instrumentControlsActive())
     {
         // The device's sections (as MIDICCMode)
-        if (getSelectedInstrumentPlugin() == nullptr)
+        if (selectedTrackUsesDevice())
         {
             const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
             if (index < deviceDefinitions->forDevice (device).sections.size())
@@ -1035,7 +1056,7 @@ std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
     }
     else if (instrumentControlsActive())
     {
-        if (getSelectedInstrumentPlugin() == nullptr)
+        if (selectedTrackUsesDevice())
         {
             const auto& sections = deviceDefinitions->forDevice (deviceDefinitions->getTrackDeviceName (selectedTrack)).sections;
             for (int i = 0; i < juce::jmin (8, sections.size()); ++i)
@@ -1124,7 +1145,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     push.setButtonColour (Push2::octaveDown, octaves ? ShepherdColours::white : ShepherdColours::black);
     push.setButtonColour (Push2::scale, pushPadMode == PushPadMode::melodic ? ShepherdColours::white : ShepherdColours::black);
     {
-        const bool deviceControls = instrumentControlsActive() && getSelectedInstrumentPlugin() == nullptr;
+        const bool deviceControls = instrumentControlsActive() && selectedTrackUsesDevice();
         const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
         const int pageShown = deviceControls ? deviceDefinitions->getView (device).page : 0;
         const int pages = deviceControls ? deviceDefinitions->getNumPages (device) : 1;
@@ -1208,7 +1229,6 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getSetupKnobs() const
     const int fixedLength = sess.getProperty (ShepherdIDs::fixedLengthRecordingBars, 0);
     const int fixedVelocity = st.getProperty (ShepherdIDs::fixedVelocity, -1);
     const bool metronomeOn = sess.getProperty (ShepherdIDs::metronomeOn, true);
-    const bool testSynthOn = st.getProperty (ShepherdIDs::renderWithInternalSynth, true);
     const double bpm = sess.getProperty (ShepherdIDs::bpm, 120.0);
     const int meter = sess.getProperty (ShepherdIDs::meter, 4);
     return {{
@@ -1217,7 +1237,7 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getSetupKnobs() const
         { "FIXED LENGTH", fixedLength > 0 ? juce::String (fixedLength) + " bars" : juce::String ("Off"), ShepherdColours::white, (float) fixedLength / 16.0f },
         { "FIXED VELOCITY", fixedVelocity > 0 ? juce::String (fixedVelocity) : juce::String ("Off"), ShepherdColours::white, (float) juce::jmax (0, fixedVelocity) / 127.0f },
         { "METRONOME", metronomeOn ? "On" : "Off", metronomeOn ? ShepherdColours::green : ShepherdColours::white, metronomeOn ? 1.0f : 0.0f },
-        { "TEST SYNTH", testSynthOn ? "On" : "Off", testSynthOn ? ShepherdColours::green : ShepherdColours::white, testSynthOn ? 1.0f : 0.0f },
+        {},
         { "SAVE SESSION", juce::String (saveSlot), ShepherdColours::orange, (float) saveSlot / 99.0f },
         { "LOAD SESSION", juce::String (loadSlot), ShepherdColours::orange, (float) loadSlot / 99.0f },
     }};
@@ -1279,10 +1299,6 @@ void ShepherdUI::knobIncrement (int knob, int increment)
         case 4:
             sequencer.performAction (increment > 0 ? ACTION_ADDRESS_METRONOME_ON : ACTION_ADDRESS_METRONOME_OFF, {});
             break;
-        case 5:
-            if ((increment > 0) != (bool) st.getProperty (ShepherdIDs::renderWithInternalSynth, true))
-                sequencer.performAction (ACTION_ADDRESS_SETTINGS_TOGGLE_DEBUG_SYNTH, {});
-            break;
         case 6: saveSlot = juce::jlimit (0, 99, saveSlot + increment); break;
         case 7: loadSlot = juce::jlimit (0, 99, loadSlot + increment); break;
         default: break;
@@ -1301,17 +1317,58 @@ void ShepherdUI::knobTapped (int knob)
     if (page != Page::setup)
         return;
     if (knob == 6)
-    {
-        if (audioEngine != nullptr)
-            audioEngine->storePluginStates();
-        sequencer.performAction (ACTION_ADDRESS_SETTINGS_SAVE_SESSION, { juce::String (saveSlot) });
-        notify ("Saved session " + juce::String (saveSlot));
-    }
+        saveSession (juce::String (saveSlot));
     else if (knob == 7)
+        loadSession (juce::String (loadSlot));
+    if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
+        setup->refreshSessions();
+}
+
+void ShepherdUI::saveSession (const juce::String& name)
+{
+    if (audioEngine != nullptr)
+        audioEngine->storePluginStates();
+    sequencer.performAction (ACTION_ADDRESS_SETTINGS_SAVE_SESSION, { name });
+    currentSessionName = name;
+    notify ("Saved session " + name);
+}
+
+void ShepherdUI::loadSession (const juce::String& name)
+{
+    sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { name });
+    currentSessionName = name;
+    notify ("Loaded session " + name);
+}
+
+void ShepherdUI::toggleSetup()
+{
+    if (isSetupOpen())
     {
-        sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { juce::String (loadSlot) });
-        notify ("Loaded session " + juce::String (loadSlot));
+        closeSheet();
+        update();
+        return;
     }
+    SetupPanel::Callbacks callbacks;
+    callbacks.getFolder = [this] { return sequencer.getDataLocation(); };
+    callbacks.getCurrentSession = [this] { return currentSessionName; };
+    callbacks.saveSession = [this] (const juce::String& name) { saveSession (name); };
+    callbacks.loadSession = [this] (const juce::String& name) { loadSession (name); };
+    callbacks.newSession = [this]
+    {
+        // As many tracks and scenes as the current one
+        const auto tracks = ShepherdModel::getTracks (state());
+        const int numTracks = juce::jmax (1, (int) tracks.size());
+        const int numScenes = tracks.empty() ? 8 : juce::jmax (1, (int) ShepherdModel::getClips (tracks[0]).size());
+        sequencer.performAction (ACTION_ADDRESS_SETTINGS_NEW_SESSION, { juce::String (numTracks), juce::String (numScenes) });
+        currentSessionName = {};
+        notify ("New session");
+    };
+    callbacks.getSettings = [this] { return getSetupKnobs(); };
+    callbacks.showAudioSettings = [this] { showAudioSettings(); };
+    callbacks.changeSetting = [this] (int setting, int increment) { knobIncrement (setting, increment); };
+    showSheet (std::make_unique<SetupPanel> (std::move (callbacks)));
+    page = Page::setup;
+    update();
 }
 
 ShepherdUI::Modifier ShepherdUI::activeModifier() const
@@ -1331,6 +1388,241 @@ void ShepherdUI::modifierUsed()
         modifierUsedWhileHeld = true;
     else
         latchedModifier = Modifier::none;
+}
+
+void ShepherdUI::tapTempo()
+{
+    // The tempo of the last taps (as the Python controller)
+    const double now = nowSeconds();
+    if (! tapTempoTimes.empty() && now - tapTempoTimes.back() >= 2.0)
+        tapTempoTimes.clear();  // A new series of taps
+    tapTempoTimes.push_back (now);
+    if (tapTempoTimes.size() > 4)
+        tapTempoTimes.erase (tapTempoTimes.begin());
+    if (tapTempoTimes.size() >= 3)
+    {
+        const double bpm = 60.0 * (double) (tapTempoTimes.size() - 1) / (tapTempoTimes.back() - tapTempoTimes.front());
+        if (bpm >= 30.0 && bpm <= 300.0)
+        {
+            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String ((int) bpm) });
+            notify ("Tempo: " + juce::String ((int) bpm) + " bpm");
+        }
+    }
+}
+
+namespace
+{
+    /** The tempo popup (tap the tempo): the tempo with -10, -1, +1 and +10, and a big Tap button. */
+    class TempoPopup : public juce::Component,
+                       private juce::Timer
+    {
+    public:
+        TempoPopup (std::function<double()> getBpmToUse, std::function<void (double)> setBpmToUse, std::function<void()> tapToUse)
+            : getBpm (std::move (getBpmToUse)), setBpm (std::move (setBpmToUse)), tap (std::move (tapToUse))
+        {
+            value.setJustificationType (juce::Justification::centred);
+            value.setFont (juce::Font (juce::FontOptions (30.0f, juce::Font::bold)));
+            value.setColour (juce::Label::textColourId, ShepherdColours::white);
+            addAndMakeVisible (value);
+            const std::pair<LedButton*, double> steps[] = { { &minus10, -10.0 }, { &minus1, -1.0 }, { &plus1, 1.0 }, { &plus10, 10.0 } };
+            for (const auto& [button, step] : steps)
+            {
+                button->onTap = [this, step = step] { setBpm (juce::jlimit (10.0, 300.0, std::round (getBpm()) + step)); refresh(); };
+                addAndMakeVisible (button);
+            }
+            // On press (not release), so that the taps are in time
+            tapButton.onPressedChanged = [this] (bool pressed) { if (pressed) { tap(); refresh(); } };
+            tapButton.setLed (ShepherdColours::grayLight.darker (0.5f));
+            addAndMakeVisible (tapButton);
+            setSize (320, 200);
+            refresh();
+            startTimerHz (10);
+        }
+
+        void resized() override
+        {
+            auto b = getLocalBounds().reduced (8);
+            value.setBounds (b.removeFromTop (44));
+            b.removeFromTop (6);
+            auto row = b.removeFromTop (48);
+            const int width = (row.getWidth() - 3 * 6) / 4;
+            for (auto* button : { &minus10, &minus1, &plus1, &plus10 })
+            {
+                button->setBounds (row.removeFromLeft (width));
+                row.removeFromLeft (6);
+            }
+            b.removeFromTop (8);
+            tapButton.setBounds (b);
+        }
+
+    private:
+        void timerCallback() override { refresh(); }
+        void refresh() { value.setText (juce::String (getBpm(), 1) + " BPM", juce::dontSendNotification); }
+
+        std::function<double()> getBpm;
+        std::function<void (double)> setBpm;
+        std::function<void()> tap;
+        juce::Label value;
+        LedButton minus10 { "-10" }, minus1 { "-1" }, plus1 { "+1" }, plus10 { "+10" }, tapButton { "Tap" };
+    };
+}
+
+void ShepherdUI::showTempoPopup()
+{
+    auto popup = std::make_unique<TempoPopup> ([this] { return (double) session().getProperty (ShepherdIDs::bpm, 120.0); },
+                                               [this] (double bpm) { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (bpm) }); },
+                                               [this] { tapTempo(); });
+    juce::CallOutBox::launchAsynchronously (std::move (popup), tempoLabel.getBounds(), this);
+}
+
+namespace
+{
+    /** Menus big enough for fingers, in the UI's colours. */
+    struct MenuLookAndFeel : public juce::LookAndFeel_V4
+    {
+        MenuLookAndFeel() : juce::LookAndFeel_V4 (juce::LookAndFeel_V4::getMidnightColourScheme())
+        {
+            setColour (juce::PopupMenu::backgroundColourId, ShepherdColours::panel);
+            setColour (juce::PopupMenu::textColourId, ShepherdColours::white);
+            setColour (juce::PopupMenu::headerTextColourId, ShepherdColours::dimText);
+            setColour (juce::PopupMenu::highlightedBackgroundColourId, ShepherdColours::control.brighter (0.2f));
+            setColour (juce::PopupMenu::highlightedTextColourId, ShepherdColours::white);
+        }
+        juce::Font getPopupMenuFont() override { return juce::Font (juce::FontOptions (17.0f)); }
+        void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
+        {
+            juce::LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
+            if (! isSeparator)
+                idealHeight = juce::jmax (idealHeight, 40);
+            idealWidth = juce::jmax (idealWidth, 200);
+        }
+    };
+}
+
+void ShepherdUI::showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target)
+{
+    if (menuLookAndFeel == nullptr)
+        menuLookAndFeel = std::make_unique<MenuLookAndFeel>();
+    menu.setLookAndFeel (menuLookAndFeel.get());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (target)).withParentComponent (this));
+}
+
+void ShepherdUI::showClipMenu (int track, int scene)
+{
+    const auto clipState = ShepherdModel::getClip (state(), track, scene);
+    if (! clipState.isValid())
+        return;
+    const auto clip = ClipInfo::fromState (clipState);
+    const auto name = juce::String (track + 1) + "-" + juce::String (scene + 1);
+    const bool hasNotes = ! clip.isEmpty();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Clip " + name);
+    const bool playing = clip.playing || clip.cuedToPlay;
+    menu.addItem (playing ? "Stop" : "Play", [this, track, scene] { clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene); });
+    menu.addItem ("Edit", [this, track, scene] { openClipEditor (track, scene); });
+    menu.addItem (clip.recording || clip.cuedToRecord ? "Stop recording" : "Record", [this, track, scene, name, clip]
+    {
+        clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene);
+        if (track != selectedTrack)
+            selectTrack (track);
+        notify ((clip.recording || clip.cuedToRecord ? "Stop recording clip: " : "Record clip: ") + name);
+    });
+    menu.addSeparator();
+    menu.addItem ("Double", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE, track, scene); notify ("Doubled clip: " + name); });
+    juce::PopupMenu quantize;
+    const std::pair<double, const char*> steps[] = { { 0.0, "No quantization" }, { 0.25, "16th notes" }, { 0.5, "8th notes" }, { 1.0, "4th notes" } };
+    for (const auto& [step, label] : steps)
+    {
+        const juce::String text (label);
+        quantize.addItem (text, true, clip.quantizationStep == step, [this, track, scene, name, step = step, text]
+        {
+            clipAction (ACTION_ADDRESS_CLIP_QUANTIZE, track, scene, { juce::String (step) });
+            notify ("Quantized clip " + name + ": " + text.toLowerCase());
+        });
+    }
+    menu.addSubMenu ("Quantize", quantize, hasNotes);
+    menu.addItem ("Undo", [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene); notify ("Undo clip: " + name); });
+    menu.addSeparator();
+    menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
+    showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
+}
+
+void ShepherdUI::showTrackMenu (int track)
+{
+    const auto tracks = ShepherdModel::getTracks (state());
+    if (! juce::isPositiveAndBelow (track, (int) tracks.size()))
+        return;
+    const bool monitoring = tracks[(size_t) track].getProperty (ShepherdIDs::inputMonitoring, false);
+    juce::PopupMenu menu;
+    const auto name = tracks[(size_t) track].getProperty (ShepherdIDs::name).toString();
+    menu.addSectionHeader (name.isNotEmpty() ? name : "Track " + juce::String (track + 1));
+    menu.addItem ("Open track panel", [this, track] { selectTrack (track); openTrackPanel (track); });
+    menu.addItem ("Rename...", [this, track] { renameTrack (track); });
+    menu.addItem ("Input monitoring", true, monitoring, [this, track] { trackButtons[(size_t) track].onLongPress(); });
+    showMenu (menu, trackButtons[(size_t) track].getBounds());
+}
+
+void ShepherdUI::renameTrack (int track)
+{
+    const auto tracks = ShepherdModel::getTracks (state());
+    if (! juce::isPositiveAndBelow (track, (int) tracks.size()))
+        return;
+    auto trackState = tracks[(size_t) track];
+    auto* window = new juce::AlertWindow ("Rename track", {}, juce::MessageBoxIconType::NoIcon);
+    const auto current = trackState.getProperty (ShepherdIDs::name).toString();
+    window->addTextEditor ("name", current.isNotEmpty() ? current : "Track " + juce::String (track + 1), "Name");
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ShepherdUI> (this), window, trackState] (int result) mutable
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto name = window->getTextEditorContents ("name").trim();
+        if (name.isNotEmpty())
+            trackState.setProperty (ShepherdIDs::name, name, nullptr);  // Saved with the session
+        safe->update();
+    }), true);
+}
+
+void ShepherdUI::showSceneMenu (int scene)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Scene " + juce::String (scene + 1));
+    menu.addItem ("Play", [this, scene] { sceneTapped (scene); });
+    menu.addItem ("Stop its clips", [this, scene]
+    {
+        const auto all = ShepherdModel::getTracks (state());
+        for (int t = 0; t < (int) all.size(); ++t)
+        {
+            const auto clip = ClipInfo::fromState (ShepherdModel::getClip (state(), t, scene));
+            if (clip.playing || clip.cuedToPlay)
+                clipAction (ACTION_ADDRESS_CLIP_STOP, t, scene);
+        }
+    });
+    menu.addItem ("Duplicate", scene < 7, false, [this, scene]
+    {
+        sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) });
+        selectedScene = scene + 1;
+        notify ("Duplicated scene: " + juce::String (scene + 1));
+    });
+    menu.addSeparator();
+    menu.addItem ("Clear its clips", [this, scene]
+    {
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Clear scene")
+                                          .withMessage ("Clear the clips of scene " + juce::String (scene + 1) + "?")
+                                          .withButton ("Clear", 1).withButton ("Cancel", 0),
+                                      [safe = juce::Component::SafePointer<ShepherdUI> (this), scene] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            const auto all = ShepherdModel::getTracks (safe->state());
+            for (int t = 0; t < (int) all.size(); ++t)
+                if (! ClipInfo::fromState (ShepherdModel::getClip (safe->state(), t, scene)).isEmpty())
+                    safe->clipAction (ACTION_ADDRESS_CLIP_CLEAR, t, scene);
+            safe->notify ("Cleared scene " + juce::String (scene + 1));
+        });
+    });
+    showMenu (menu, sceneButtons[(size_t) scene].getBounds());
 }
 
 void ShepherdUI::clipAction (const juce::String& action, int track, int scene, juce::StringArray extra)
@@ -1420,7 +1712,7 @@ void ShepherdUI::selectTrack (int track)
         sequencer.performAction (ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING, { tracks[(size_t) t].getProperty (ShepherdIDs::uuid).toString(), t == track ? "1" : "0" });
     sequencer.performAction (ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK, { tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString() });
     // The pads playing notes take the layout of the track's device definition (as the Python controller)
-    if (pushPadMode != PushPadMode::clips && deviceDefinitions != nullptr && getSelectedInstrumentPlugin() == nullptr)
+    if (pushPadMode != PushPadMode::clips && deviceDefinitions != nullptr && selectedTrackUsesDevice())
     {
         const auto layout = deviceDefinitions->forDevice (deviceDefinitions->getTrackDeviceName (track)).defaultLayout;
         if (layout == "lmelodic") setPushPadMode (PushPadMode::melodic);
@@ -1441,6 +1733,18 @@ bool ShepherdUI::instrumentControlsActive() const
 bool ShepherdUI::showsClipsOnPushDisplay() const
 {
     return page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()) && ! instrumentControlsActive();
+}
+
+bool ShepherdUI::selectedTrackUsesDevice() const
+{
+    return getSelectedTrackSource() == "device";
+}
+
+juce::String ShepherdUI::getSelectedTrackSource() const
+{
+    if (audioEngine == nullptr)
+        return "device";
+    return audioEngine->getTrackAudioState (selectedTrack, false).getProperty (TrackAudioIDs::source, "device").toString();
 }
 
 std::shared_ptr<PluginSlot> ShepherdUI::getSelectedInstrumentPlugin() const
@@ -1474,6 +1778,21 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getInstrumentKnobs() const
         }
         return knobInfo;
     }
+    if (getSelectedTrackSource() == "synth")
+    {
+        // The test synth's envelope
+        const auto specs = TestSynthSpec::getParameters();
+        for (size_t k = 0; k < specs.size(); ++k)
+        {
+            const auto& spec = specs[k];
+            const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
+            const auto text = spec.suffix == " ms" ? juce::String (juce::roundToInt (value)) + " ms" : juce::String (value, 2);
+            knobInfo[k] = { spec.name.toUpperCase(), text, colour, juce::jmap (value, spec.minimum, spec.maximum, 0.0f, 1.0f) };
+        }
+        return knobInfo;
+    }
+    if (! selectedTrackUsesDevice())
+        return knobInfo;
     // The MIDI CCs of the page shown of the device's definition
     const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
     const auto controls = deviceDefinitions->getPageControls (device);
@@ -1509,6 +1828,20 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
         }
         return;
     }
+    if (getSelectedTrackSource() == "synth")
+    {
+        // Times in steps of 10 ms (1 below 10 ms), the sustain in steps of 0.01
+        const auto specs = TestSynthSpec::getParameters();
+        if (! juce::isPositiveAndBelow (knob, (int) specs.size()))
+            return;
+        const auto& spec = specs[(size_t) knob];
+        const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
+        const float step = spec.suffix == " ms" ? (value < 10.0f || (value <= 10.0f && increment < 0) ? 1.0f : 10.0f) : 0.01f;
+        audioEngine->setTestSynthParameter (selectedTrack, spec.id, juce::jlimit (spec.minimum, spec.maximum, value + step * (float) increment));
+        return;
+    }
+    if (! selectedTrackUsesDevice())
+        return;
     const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
     const auto controls = deviceDefinitions->getPageControls (device);
     if (! juce::isPositiveAndBelow (knob, (int) controls.size()))
@@ -1521,6 +1854,10 @@ juce::String ShepherdUI::instrumentControlsText() const
 {
     if (auto slot = getSelectedInstrumentPlugin())
         return slot->description.name;
+    if (getSelectedTrackSource() == "synth")
+        return "Test Synth";
+    if (! selectedTrackUsesDevice())
+        return "No instrument";
     const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
     const auto& definition = deviceDefinitions->forDevice (device);
     const auto view = deviceDefinitions->getView (device);
@@ -1613,7 +1950,6 @@ void ShepherdUI::openTrackPanel (int track)
             if (window->getSlot() == slot)
                 return closePluginWindow (window.get());
     };
-    panel->showAudioSettings = [this] { showAudioSettings(); };
     showSheet (std::move (panel));
     trackPanelTrack = track;
 }
@@ -1714,7 +2050,7 @@ void ShepherdUI::showAudioSettings()
         return;
     for (auto& panel : floatingPanels)
     {
-        if (dynamic_cast<juce::AudioDeviceSelectorComponent*> (panel->getChildComponent (0)) != nullptr)
+        if (panel->getPanelTitle() == "Audio settings")
         {
             panel->toFront (true);
             return;
@@ -1834,8 +2170,22 @@ void ShepherdUI::setUpDebugHooks()
     //                                    display is also saved, next to the snapshot (<name>-push2.png)
     //  SHEPHERD_DEBUG_PLUGIN_UI=1        also shows the plugin UI of the track's instrument (with the track panel),
     //                                    sized SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h> (resized as with its corner)
+    // SHEPHERD_DEBUG_MENU=clip|track|scene|tempo  opens the menu of clip 1-1, track 1 or scene 1 (as a long press), or
+    //                                             the tempo popup
+    const auto debugMenu = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MENU", {});
+    if (debugMenu.isNotEmpty())
+        juce::Timer::callAfterDelay (1200, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugMenu]
+        {
+            if (safe == nullptr)
+                return;
+            juce::Process::makeForegroundProcess();  // Menus close when the app isn't in front
+            if (debugMenu == "clip") safe->showClipMenu (0, 0);
+            else if (debugMenu == "track") safe->showTrackMenu (0);
+            else if (debugMenu == "scene") safe->showSceneMenu (0);
+            else if (debugMenu == "tempo") safe->showTempoPopup();
+        });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
-        page = Page::setup;
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleSetup(); });
     const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");
     if (editClip.size() == 2)
         juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), editClip]
@@ -1850,12 +2200,14 @@ void ShepherdUI::setUpDebugHooks()
             if (safe == nullptr)
                 return;
             // SHEPHERD_DEBUG_TRACK_EFFECTS=<type>,<type>... adds effects (built-in types, or "plugin:<name>")
-            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it
+            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it (synth: the test synth)
             if (auto* engine = safe->audioEngine)
             {
                 const auto instrument = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {});
+                if (instrument == "synth")
+                    engine->setSource (trackPanel - 1, "synth");  // The test synth
                 for (const auto& description : engine->getInstrumentPlugins())
-                    if (instrument.isNotEmpty() && description.name.containsIgnoreCase (instrument))
+                    if (instrument.isNotEmpty() && instrument != "synth" && description.name.containsIgnoreCase (instrument))
                         { engine->setInstrument (trackPanel - 1, description); break; }
                 for (const auto& type : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_EFFECTS", {}), ",", ""))
                 {

@@ -7,7 +7,7 @@
 
     - A source: the track's external device (its MIDI goes to the device and
       its audio comes in through the audio interface inputs set for the
-      device or the track; the internal test devices play a sine synth), or
+      device or the track), or
       a hosted instrument plugin (AUv3 / Audio Unit) that plays the track's
       MIDI.
     - A chain of audio effects: built-in ones (filter, EQ, delay, reverb,
@@ -37,7 +37,7 @@ namespace TrackAudioIDs
     #define DECLARE_TRACK_AUDIO_ID(name) const juce::Identifier name (#name);
     DECLARE_TRACK_AUDIO_ID (TRACK_AUDIO)
     DECLARE_TRACK_AUDIO_ID (AUDIO_EFFECT)
-    DECLARE_TRACK_AUDIO_ID (source)             // "device" or "plugin"
+    DECLARE_TRACK_AUDIO_ID (source)             // "device", "plugin" or "synth" (the test synth)
     DECLARE_TRACK_AUDIO_ID (pluginDescription)  // PluginDescription as XML
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
     DECLARE_TRACK_AUDIO_ID (audioInput)         // "" (the device's), "none", "1", "1-2"...
@@ -63,6 +63,20 @@ struct EffectParameterSpec
 
     /** Whether the control is skewed around the centre (-1 means linear, even if it is in the range). */
     bool isSkewed() const { return centre != -1.0f && centre > minimum && centre < maximum; }
+};
+
+/** The test synth (an instrument source): a sine oscillator with an ADSR envelope, 8 voices. Its parameters are
+    properties of the track's TRACK_AUDIO, named "synth_<id>". */
+struct TestSynthSpec
+{
+    static std::vector<EffectParameterSpec> getParameters()
+    {
+        return { { "attack", "Attack", " ms", 1.0f, 5000.0f, 10.0f, 200.0f },
+                 { "decay", "Decay", " ms", 1.0f, 5000.0f, 300.0f, 400.0f },
+                 { "sustain", "Sustain", "", 0.0f, 1.0f, 0.7f },
+                 { "release", "Release", " ms", 1.0f, 5000.0f, 300.0f, 400.0f } };
+    }
+    static juce::Identifier propertyFor (const juce::String& id) { return juce::Identifier ("synth_" + id); }
 };
 
 /** The built-in effects and their parameters. */
@@ -134,7 +148,10 @@ public:
     /** The settings of a track (created if needed). */
     juce::ValueTree getTrackAudioState (int trackIndex, bool createIfNeeded = true);
 
-    void setSource (int trackIndex, const juce::String& source);          // "device" or "plugin"
+    void setSource (int trackIndex, const juce::String& source);          // "device", "plugin" or "synth"
+    /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
+    void setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value);
+    float getTestSynthParameter (int trackIndex, const juce::String& parameterId);
     void setInstrument (int trackIndex, const juce::PluginDescription& description);
     void setAudioInput (int trackIndex, const juce::String& channels);
     void setGain (int trackIndex, float decibels);
@@ -183,7 +200,7 @@ public:
 
 private:
     struct TrackRender;
-    class SineSynth;
+    class TestSynth;
 
     void rebuild();
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;
@@ -208,7 +225,7 @@ private:
 
     // Rendered by the audio thread (swapped holding the engine lock)
     std::vector<std::shared_ptr<TrackRender>> renderTracks;
-    std::map<juce::String, std::shared_ptr<TrackRender>> renderTracksByUuid;  // Kept across rebuilds (gain smoothing, meters, synths)
+    std::map<juce::String, std::shared_ptr<TrackRender>> renderTracksByUuid;  // Kept across rebuilds (gain smoothing, meters)
     juce::AudioBuffer<float> inputCopy, trackBuffer;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;

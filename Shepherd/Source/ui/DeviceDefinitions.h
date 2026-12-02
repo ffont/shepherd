@@ -27,7 +27,9 @@
     knobs and the Push 2 encoders change them (MIDI CC messages to the device,
     whose last values the sequencer keeps), the Push 2 upper row chooses the
     section and Page left/right the page. The section and page of each device
-    are kept here, shared by the Push 2 and the track panel.
+    are kept here, shared by the Push 2 and the track panel. The names of the
+    controls can be changed in the track panel (tap a knob's name; it changes
+    the file).
 
   ==============================================================================
 */
@@ -87,6 +89,9 @@ public:
     /** Creates a definition file (a copy of the device's current definition, or the generic controls) with a name not
         used yet (based on the one given) and chooses it for the device. Returns its name, or empty if it failed. */
     juce::String createFor (const juce::String& deviceName, const juce::String& requestedName);
+
+    /** Renames a control of the device's definition (in its file; not the generic one). Returns whether it did. */
+    bool renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& oldName, const juce::String& newName);
 
     // The section and page shown of a device's controls
     struct View { int section = 0, page = 0; };

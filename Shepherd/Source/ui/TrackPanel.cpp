@@ -294,9 +294,7 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     lookAndFeel->setColour (juce::ComboBox::arrowColourId, ShepherdColours::white);
     setLookAndFeel (lookAndFeel.get());
 
-    audioSettingsButton.onTap = [this] { if (showAudioSettings) showAudioSettings(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
-    addAndMakeVisible (audioSettingsButton);
     addAndMakeVisible (closeButton);
 
     viewport.setViewedComponent (&cardsHolder, false);
@@ -369,7 +367,8 @@ void TrackPanel::rebuildCards()
     const auto trackState = ShepherdModel::getTracks (sequencer.getState())[(size_t) juce::jmax (0, track)];
     const auto trackUuid = trackState.getProperty (ShepherdIDs::uuid).toString();
     const auto audio = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
-    const bool usePlugin = audio.getProperty (TrackAudioIDs::source, "device").toString() == "plugin";
+    const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
+    const bool usePlugin = source == "plugin", useTestSynth = source == "synth";
     juce::Component::SafePointer<TrackPanel> safe (this);
 
     // Source ------------------------------------------------------------------------------------------------------
@@ -381,10 +380,40 @@ void TrackPanel::rebuildCards()
         juce::Component* sectionBox = nullptr;
         auto* deviceButton = card->add (makeButton ("External device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Instrument plugin", [this] { engine.setSource (track, "plugin"); }));
-        deviceButton->setLed (usePlugin ? ShepherdColours::control : colour.darker (0.2f));
+        auto* synthButton = card->add (makeButton ("Test Synth", [this] { engine.setSource (track, "synth"); }));
+        deviceButton->setLed (! usePlugin && ! useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);
         pluginButton->setLed (usePlugin ? colour.darker (0.2f) : ShepherdColours::control);
+        synthButton->setLed (useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);
         std::vector<juce::Component*> rows;
-        if (! usePlugin)
+        if (useTestSynth)
+        {
+            // A sine oscillator with an ADSR envelope: its parameters
+            rows.push_back (card->add (makeLabel ("A sine oscillator with an envelope (8 voices)", 12.0f)));
+            for (const auto& spec : TestSynthSpec::getParameters())
+            {
+                auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+                slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+                slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
+                slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
+                slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+                slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
+                slider->setRange (spec.minimum, spec.maximum);
+                if (spec.isSkewed())
+                    slider->setSkewFactorFromMidPoint (spec.centre);
+                slider->setNumDecimalPlacesToDisplay (spec.maximum - spec.minimum > 50.0f ? 0 : 2);
+                slider->setTextValueSuffix (spec.suffix);
+                slider->setDoubleClickReturnValue (true, spec.defaultValue);
+                slider->setValue (engine.getTestSynthParameter (track, spec.id), juce::dontSendNotification);
+                const auto id = spec.id;
+                slider->onValueChange = [this, slider, id] { engine.setTestSynthParameter (track, id, (float) slider->getValue()); };
+                auto* label = card->add (makeLabel (spec.name, 11.0f));
+                label->setJustificationType (juce::Justification::centred);
+                parameterKnobs.push_back ({ slider, label });
+            }
+            card->width = 310 + 84 * 4 + 6;
+        }
+        else if (! usePlugin)
         {
             // Output device (MIDI) and its audio inputs
             rows.push_back (card->add (makeLabel ("MIDI output device")));
@@ -448,7 +477,7 @@ void TrackPanel::rebuildCards()
             };
             rows.push_back (inputs);
             if (channelNames.isEmpty())
-                rows.push_back (card->add (makeLabel ("No audio inputs (see Audio settings)", 12.0f)));
+                rows.push_back (card->add (makeLabel ("No audio inputs (see Setup > Audio settings)", 12.0f)));
 
             // The device's definition and the MIDI CCs of the page shown of its sections
             if (deviceDefinitions != nullptr && current.isNotEmpty() && midiChannel > 0)
@@ -531,8 +560,24 @@ void TrackPanel::rebuildCards()
                     slider->setValue (deviceDefinitions->getValue (deviceName, control->cc), juce::dontSendNotification);
                     slider->updateText();
                     slider->onValueChange = [this, slider, deviceName, cc = control->cc] { deviceDefinitions->sendValue (deviceName, cc, juce::roundToInt (slider->getValue())); };
-                    auto* label = card->add (makeLabel (control->name + " (" + juce::String (control->cc) + ")", 11.0f));
+                    // Tap the name to rename the control (in the definition's file)
+                    auto* label = card->add (std::make_unique<TappableLabel>());
+                    label->setText (control->name + " (" + juce::String (control->cc) + ")", juce::dontSendNotification);
+                    label->setFont (juce::Font (juce::FontOptions (11.0f)));
+                    label->setColour (juce::Label::textColourId, ShepherdColours::dimText);
+                    label->setMinimumHorizontalScale (0.7f);
                     label->setJustificationType (juce::Justification::centred);
+                    label->setTooltip ("Tap to rename");
+                    label->onTap = [this, deviceName, section = control->section, cc = control->cc, name = control->name, generic = definition.isGeneric()]
+                    {
+                        if (generic)
+                        {
+                            if (notify)
+                                notify ("Create a device definition (New) to name its controls");
+                            return;
+                        }
+                        renameControl (deviceName, section, cc, name);
+                    };
                     parameterKnobs.push_back ({ slider, label });
                 }
                 card->width = 310 + 4 * 84 + 6;
@@ -637,7 +682,7 @@ void TrackPanel::rebuildCards()
                 };
             }
         }
-        card->layout = [deviceButton, pluginButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [deviceButton, pluginButton, synthButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
                 parametersButton->setBounds (header.removeFromRight (100));
@@ -680,8 +725,10 @@ void TrackPanel::rebuildCards()
                 }
             }
             auto toggles = body.removeFromTop (38);
-            deviceButton->setBounds (toggles.removeFromLeft (toggles.getWidth() / 2).reduced (2, 0));
-            pluginButton->setBounds (toggles.reduced (2, 0));
+            const int toggleWidth = toggles.getWidth() / 3;
+            deviceButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
+            pluginButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
+            synthButton->setBounds (toggles.reduced (2, 0));
             body.removeFromTop (8);
             for (auto* row : rows)
             {
@@ -1050,6 +1097,24 @@ void TrackPanel::createDeviceDefinition (const juce::String& deviceName)
     }), true);
 }
 
+void TrackPanel::renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name)
+{
+    auto* window = new juce::AlertWindow ("Rename control", "CC " + juce::String (cc) + " of the device definition", juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("name", name, "Name");
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([this, safe = juce::Component::SafePointer<TrackPanel> (this), window, deviceName, section, cc, name] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto newName = window->getTextEditorContents ("name").trim();
+        if (deviceDefinitions->renameControl (deviceName, section, cc, name, newName))
+            rebuildCards();
+        else if (newName != name && notify)
+            notify ("Could not rename the control");
+    }), true);
+}
+
 void TrackPanel::layoutCards()
 {
     const int height = viewport.getHeight() - (viewport.getHorizontalScrollBar().isVisible() ? 8 : 0);
@@ -1111,8 +1176,6 @@ void TrackPanel::resized()
     auto header = b.removeFromTop (38);
     b.removeFromTop (6);
     closeButton.setBounds (header.removeFromRight (80));
-    header.removeFromRight (8);
-    audioSettingsButton.setBounds (header.removeFromRight (130));
 
     // Output (gain and meter), always visible on the right
     auto output = b.removeFromRight (140).reduced (10, 8);

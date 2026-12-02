@@ -208,6 +208,50 @@ juce::String DeviceDefinitions::createFor (const juce::String& deviceName, const
     return file.getFileNameWithoutExtension();
 }
 
+bool DeviceDefinitions::renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& oldName, const juce::String& newName)
+{
+    const auto& current = forDevice (deviceName);
+    if (current.isGeneric() || newName.isEmpty() || newName == oldName)
+        return false;
+    const auto file = current.file;
+    auto json = juce::JSON::parse (file);
+    bool renamed = false;
+    if (auto* sections = json.getProperty ("midi_cc", {}).getArray())
+    {
+        for (auto& sectionVar : *sections)
+        {
+            if (sectionVar.getProperty ("section", "").toString() != section)
+                continue;
+            if (auto* controls = sectionVar.getProperty ("controls", {}).getArray())
+            {
+                for (auto& control : *controls)
+                {
+                    auto* pair = control.getArray();
+                    if (pair == nullptr || pair->size() < 2 || (int) (*pair)[1] != cc || (*pair)[0].toString() != oldName)
+                        continue;
+                    pair->set (0, newName);
+                    renamed = true;
+                }
+            }
+            // Its value labels go with it
+            if (auto* labelMaps = sectionVar.getProperty ("control_value_label_maps", {}).getDynamicObject())
+            {
+                if (labelMaps->hasProperty (oldName))
+                {
+                    labelMaps->setProperty (newName, labelMaps->getProperty (oldName));
+                    labelMaps->removeProperty (oldName);
+                }
+            }
+        }
+    }
+    if (! renamed || ! file.replaceWithText (juce::JSON::toString (json)))
+        return false;
+    const auto view = getView (deviceName);
+    reload();
+    views[canonicalName (deviceName)] = view;
+    return true;
+}
+
 DeviceDefinitions::View DeviceDefinitions::getView (const juce::String& deviceName)
 {
     auto& view = views[canonicalName (deviceName)];
