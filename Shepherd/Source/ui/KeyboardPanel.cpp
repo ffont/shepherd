@@ -45,7 +45,7 @@ public:
 };
 
 //==============================================================================
-/** A grid of pads (4x4 or 16x8) playing notes: several at once (each touch plays the pad where it started), the velocity
+/** A grid of pads (4x4, or 8 rows of melodic pads) playing notes: several at once (each touch plays the pad where it started), the velocity
     from where the pad is touched (stronger towards the bottom). */
 class KeyboardPanel::Pads : public juce::Component
 {
@@ -69,12 +69,12 @@ public:
         repaint();
     }
 
-    /** The pads' size: as tall as the rows fit, square unless the columns don't fit (then narrower). */
+    /** The pads' size: square, as big as they fit. */
     juce::Point<float> padSize() const
     {
         const auto bounds = getLocalBounds().toFloat();
-        const float height = bounds.getHeight() / (float) rows;
-        return { juce::jmin (height, bounds.getWidth() / (float) columns), height };
+        const float size = juce::jmin (bounds.getHeight() / (float) rows, bounds.getWidth() / (float) columns);
+        return { size, size };
     }
 
     juce::Rectangle<float> gridArea() const
@@ -384,4 +384,11 @@ void KeyboardPanel::resized()
     keyboard->setBounds (b);
     keyboard->setKeyWidth (juce::jlimit (30.0f, 64.0f, (float) b.getWidth() / 17.0f));
     pads->setBounds (b);
+    if (melodic)
+    {
+        // Square pads as tall as the rows: as many columns as fit (8 to 16)
+        pads->columns = juce::jlimit (8, 16, b.getHeight() > 0 ? b.getWidth() * pads->rows / b.getHeight() : 16);
+        layoutButton.setLabel (juce::String (pads->columns) + "x8");
+        pads->repaint();
+    }
 }

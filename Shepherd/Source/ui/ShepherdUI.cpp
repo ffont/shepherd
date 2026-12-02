@@ -384,28 +384,24 @@ void ShepherdUI::resized()
 
 void ShepherdUI::layOutKeyboard()
 {
-    // Over the bottom of the grid and the scene buttons (as the sheets), as tall as its layout needs: at most all the
-    // grid, or a part of it if a sheet is open too (above it)
+    // Over the bottom of the grid and the scene buttons (as the sheets, which are never open at the same time), as tall
+    // as its layout needs (at most all the grid)
     if (keyboardPanel == nullptr)
         return;
-    const int gridAreaHeight = getHeight() - grid.getY();
-    const int maximumHeight = sheet != nullptr ? gridAreaHeight * 55 / 100 : gridAreaHeight;
-    const int height = keyboardPanel->getPreferredHeight (getHeight(), maximumHeight);
+    const int height = keyboardPanel->getPreferredHeight (getHeight(), getHeight() - grid.getY());
     keyboardPanel->setBounds (juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, getHeight() - height, getWidth() - 4, getHeight()));
 }
 
 juce::Rectangle<int> ShepherdUI::sheetBounds() const
 {
-    // Over the grid and the scene buttons, below the first rows of clips (over all of them when the keyboard is shown,
-    // above it, so that the sheet has room)
-    if (keyboardPanel != nullptr)
-        return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, grid.getY(), getWidth() - 4, keyboardPanel->getY() - 4);
+    // Over the grid and the scene buttons, below the first rows of clips
     const int top = grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
     return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, top, getWidth() - 4, getHeight());
 }
 
 void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
 {
+    showKeyboard (false);  // One panel at a time (the keyboard is one of them)
     const bool wasOpen = sheet != nullptr;
     if (wasOpen)
     {
@@ -417,7 +413,6 @@ void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
     sheet->notify = [this] (const juce::String& text) { notify (text); };
     sheet->onClose = [this] { closeSheet(); };
     addAndMakeVisible (*sheet);
-    layOutKeyboard();  // Smaller if it's too tall to leave room for the sheet
     const auto target = sheetBounds();
     if (wasOpen)
     {
@@ -441,7 +436,6 @@ void ShepherdUI::closeSheet()
     // Slide down, then delete it
     auto* closing = sheet.get();
     closingSheets.push_back (std::move (sheet));
-    layOutKeyboard();  // As tall as it needs again
     juce::Desktop::getInstance().getAnimator().animateComponent (closing, closing->getBounds().withY (getHeight()), 1.0f, 180, false, 0.0, 0.2);
     juce::Timer::callAfterDelay (260, [safe = juce::Component::SafePointer<ShepherdUI> (this), closing]
     {
@@ -1578,6 +1572,7 @@ void ShepherdUI::showKeyboard (bool shouldShow)
         return;
     if (shouldShow)
     {
+        closeSheet();  // One panel at a time (the keyboard is one of them)
         keyboardPanel = std::make_unique<KeyboardPanel> (keyboardLayout);
         keyboardPanel->onLayoutChanged = [this]
         {

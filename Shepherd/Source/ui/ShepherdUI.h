@@ -26,7 +26,8 @@
     - Panels that slide up from the bottom: the clip editor, the track
       panel (output, instrument plugin, effects, gain and level) and the
       mixer (volume, pan, mute, solo and level of each track, and the master
-      volume and level).
+      volume and level). The on-screen keyboard (Keys) goes there too: one
+      of them at a time.
 
     The UI reads the sequencer's state on the message thread and changes it
     with Sequencer::performAction (the same actions as the Push2 controller).

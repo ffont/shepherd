@@ -15,7 +15,7 @@
       (stronger towards the bottom). Octave -/+ move it by octaves.
     - 4x4 pads: drum pads (as the Push 2 rhythmic mode: 36..51 from the bottom
       left); Octave -/+ move them by banks of 16.
-    - 16x8 pads: melodic (as the Push 2 melodic mode: rows a fourth apart from
+    - Melodic pads: 8 rows of square pads, as many columns as fit (8 to 16) (as the Push 2 melodic mode: rows a fourth apart from
       the root note at the bottom left; the root notes in the track colour, the
       other notes of the scale light and the ones out of it dark). Octave -/+
       move the root by octaves, Root by semitones (long press: down), Scale
