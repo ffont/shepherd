@@ -81,9 +81,10 @@ void HardwareDevice::sendMidi(juce::MidiMessage msg)
     auto midiOutputDeviceData = getMidiOutputDeviceData(getMidiOutputDeviceName());
     if (midiOutputDeviceData != nullptr){
         addMidiMessageToRenderInBufferFifo(msg);
-        if (msg.isController()){
-            setMidiCCParameterValue(msg.getControllerNumber(), msg.getControllerValue());
-        }
+    }
+    if (msg.isController()){
+        // Kept also if the device's MIDI output is not available now (the controls show the values set)
+        setMidiCCParameterValue(msg.getControllerNumber(), msg.getControllerValue());
     }
 }
 

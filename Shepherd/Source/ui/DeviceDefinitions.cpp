@@ -1,0 +1,275 @@
+/*
+  ==============================================================================
+
+    DeviceDefinitions.cpp
+
+  ==============================================================================
+*/
+
+#include "DeviceDefinitions.h"
+#include "ShepherdModel.h"
+
+//==============================================================================
+// DeviceDefinition
+
+std::vector<const DeviceDefinition::Control*> DeviceDefinition::controlsInSection (const juce::String& section) const
+{
+    std::vector<const Control*> found;
+    for (const auto& control : controls)
+        if (control.section == section)
+            found.push_back (&control);
+    return found;
+}
+
+DeviceDefinition DeviceDefinition::generic()
+{
+    // CC 0..127 in sections of 16 (as the Python controller's default MIDI CC mappings)
+    DeviceDefinition definition;
+    for (int cc = 0; cc < 128; ++cc)
+    {
+        const int start = (cc / 16) * 16;
+        const auto section = juce::String (start) + " to " + juce::String (start + 15);
+        definition.sections.addIfNotAlreadyThere (section);
+        definition.controls.push_back ({ "CC " + juce::String (cc), section, cc, {} });
+    }
+    return definition;
+}
+
+std::optional<DeviceDefinition> DeviceDefinition::fromFile (const juce::File& file)
+{
+    const auto json = juce::JSON::parse (file);
+    if (! json.isObject())
+        return std::nullopt;
+    DeviceDefinition definition;
+    definition.name = file.getFileNameWithoutExtension();
+    definition.file = file;
+    definition.json = json;
+    definition.defaultLayout = json.getProperty ("default_layout", "").toString();
+    if (const auto* sections = json.getProperty ("midi_cc", {}).getArray())
+    {
+        for (const auto& section : *sections)
+        {
+            const auto sectionName = section.getProperty ("section", "").toString();
+            const auto labelMaps = section.getProperty ("control_value_label_maps", {});
+            if (const auto* controls = section.getProperty ("controls", {}).getArray())
+            {
+                for (const auto& control : *controls)
+                {
+                    if (! control.isArray() || control.size() < 2)
+                        continue;
+                    Control c { control[0].toString(), sectionName, juce::jlimit (0, 127, (int) control[1]), {} };
+                    if (auto* labels = labelMaps.getProperty (c.name, {}).getDynamicObject())
+                        for (const auto& property : labels->getProperties())
+                            c.valueLabels[property.name.toString().getIntValue()] = property.value.toString();
+                    definition.sections.addIfNotAlreadyThere (sectionName);
+                    definition.controls.push_back (std::move (c));
+                }
+            }
+        }
+    }
+    return definition;
+}
+
+//==============================================================================
+// DeviceDefinitions
+
+DeviceDefinitions::DeviceDefinitions (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
+{
+    reload();
+}
+
+juce::File DeviceDefinitions::getFolder() const
+{
+    return sequencer.getDataLocation().getChildFile ("device_definitions");
+}
+
+juce::File DeviceDefinitions::getAssignmentsFile() const
+{
+    // Next to the folder (the Python controller loads all the .json files in it)
+    return sequencer.getDataLocation().getChildFile ("deviceDefinitionAssignments.json");
+}
+
+void DeviceDefinitions::reload()
+{
+    definitions.clear();
+    auto files = getFolder().findChildFiles (juce::File::findFiles, false, "*.json");
+    files.sort();
+    for (const auto& file : files)
+        if (auto definition = DeviceDefinition::fromFile (file))
+            definitions.push_back (std::move (*definition));
+    loadAssignments();
+}
+
+void DeviceDefinitions::loadAssignments()
+{
+    assignments.clear();
+    const auto json = juce::JSON::parse (getAssignmentsFile());
+    if (auto* object = json.getDynamicObject())
+        for (const auto& property : object->getProperties())
+            assignments[property.name.toString()] = property.value.toString();
+}
+
+void DeviceDefinitions::saveAssignments()
+{
+    auto* object = new juce::DynamicObject();
+    for (const auto& [device, definition] : assignments)
+        object->setProperty (device, definition);
+    getAssignmentsFile().replaceWithText (juce::JSON::toString (juce::var (object)));
+}
+
+juce::ValueTree DeviceDefinitions::getDeviceState (const juce::String& deviceName) const
+{
+    for (const auto& device : sequencer.getState().getChildWithName (ShepherdIDs::HARDWARE_DEVICES))
+        if ((int) device.getProperty (ShepherdIDs::type, -1) == HardwareDeviceType::output
+            && (device.getProperty (ShepherdIDs::shortName).toString() == deviceName || device.getProperty (ShepherdIDs::name).toString() == deviceName))
+            return device;
+    return {};
+}
+
+juce::String DeviceDefinitions::canonicalName (const juce::String& deviceName) const
+{
+    const auto device = getDeviceState (deviceName);
+    return device.isValid() ? device.getProperty (ShepherdIDs::name).toString() : deviceName;
+}
+
+juce::String DeviceDefinitions::getAssignedName (const juce::String& deviceName) const
+{
+    const auto it = assignments.find (canonicalName (deviceName));
+    return it != assignments.end() ? it->second : juce::String();
+}
+
+const DeviceDefinition& DeviceDefinitions::forDevice (const juce::String& deviceName)
+{
+    const auto name = canonicalName (deviceName);
+    juce::String definitionName;
+    if (const auto it = assignments.find (name); it != assignments.end())
+    {
+        definitionName = it->second;
+        if (definitionName.isEmpty() || definitionName == "-")
+            return genericDefinition;  // Chosen: the generic controls
+    }
+    else
+    {
+        definitionName = getDeviceState (deviceName).getProperty (ShepherdIDs::shortName).toString();  // As the Python controller
+    }
+    for (const auto& definition : definitions)
+        if (definition.name == definitionName)
+            return definition;
+    return genericDefinition;
+}
+
+void DeviceDefinitions::assign (const juce::String& deviceName, const juce::String& definitionName)
+{
+    const auto name = canonicalName (deviceName);
+    assignments[name] = definitionName.isEmpty() ? juce::String ("-") : definitionName;
+    views[name] = {};
+    saveAssignments();
+}
+
+juce::String DeviceDefinitions::createFor (const juce::String& deviceName, const juce::String& requestedName)
+{
+    auto base = juce::File::createLegalFileName (requestedName.trim());
+    if (base.isEmpty())
+        base = "Device";
+    auto file = getFolder().getChildFile (base + ".json");
+    for (int i = 2; file.exists(); ++i)
+        file = getFolder().getChildFile (base + " " + juce::String (i) + ".json");
+
+    // A copy of the device's definition, or the generic controls (to rename in the file)
+    const auto& current = forDevice (deviceName);
+    juce::var json;
+    if (! current.isGeneric())
+    {
+        json = juce::JSON::parse (juce::JSON::toString (current.json));  // Deep copy
+    }
+    else
+    {
+        auto* object = new juce::DynamicObject();
+        object->setProperty ("default_layout", "lmelodic");
+        juce::Array<juce::var> sections;
+        for (const auto& section : current.sections)
+        {
+            auto* sectionObject = new juce::DynamicObject();
+            sectionObject->setProperty ("section", section);
+            juce::Array<juce::var> controls;
+            for (const auto* control : current.controlsInSection (section))
+                controls.add (juce::Array<juce::var> { control->name, control->cc });
+            sectionObject->setProperty ("controls", controls);
+            sections.add (juce::var (sectionObject));
+        }
+        object->setProperty ("midi_cc", sections);
+        json = juce::var (object);
+    }
+    getFolder().createDirectory();
+    if (! file.replaceWithText (juce::JSON::toString (json)))
+        return {};
+    reload();
+    assign (deviceName, file.getFileNameWithoutExtension());
+    return file.getFileNameWithoutExtension();
+}
+
+DeviceDefinitions::View DeviceDefinitions::getView (const juce::String& deviceName)
+{
+    auto& view = views[canonicalName (deviceName)];
+    const auto& definition = forDevice (deviceName);
+    view.section = juce::jlimit (0, juce::jmax (0, definition.sections.size() - 1), view.section);
+    const int pages = juce::jmax (1, ((int) definition.controlsInSection (definition.sections[view.section]).size() + 7) / 8);
+    view.page = juce::jlimit (0, pages - 1, view.page);
+    return view;
+}
+
+void DeviceDefinitions::setSection (const juce::String& deviceName, int section)
+{
+    views[canonicalName (deviceName)] = { section, 0 };
+}
+
+void DeviceDefinitions::changePage (const juce::String& deviceName, int delta)
+{
+    const auto view = getView (deviceName);
+    views[canonicalName (deviceName)] = { view.section, juce::jlimit (0, getNumPages (deviceName) - 1, view.page + delta) };
+}
+
+int DeviceDefinitions::getNumPages (const juce::String& deviceName)
+{
+    const auto& definition = forDevice (deviceName);
+    const auto view = getView (deviceName);
+    return juce::jmax (1, ((int) definition.controlsInSection (definition.sections[view.section]).size() + 7) / 8);
+}
+
+std::vector<const DeviceDefinition::Control*> DeviceDefinitions::getPageControls (const juce::String& deviceName)
+{
+    const auto& definition = forDevice (deviceName);
+    if (definition.sections.isEmpty())
+        return {};
+    const auto view = getView (deviceName);
+    const auto all = definition.controlsInSection (definition.sections[view.section]);
+    std::vector<const DeviceDefinition::Control*> page;
+    for (int i = view.page * 8; i < juce::jmin ((int) all.size(), view.page * 8 + 8); ++i)
+        page.push_back (all[(size_t) i]);
+    return page;
+}
+
+juce::String DeviceDefinitions::getTrackDeviceName (int trackIndex) const
+{
+    const auto tracks = ShepherdModel::getTracks (sequencer.getState());
+    if (! juce::isPositiveAndBelow (trackIndex, (int) tracks.size()))
+        return {};
+    return tracks[(size_t) trackIndex].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+}
+
+int DeviceDefinitions::getValue (const juce::String& deviceName, int cc) const
+{
+    // The values the sequencer keeps (128 values separated by commas)
+    const auto values = juce::StringArray::fromTokens (getDeviceState (deviceName).getProperty (ShepherdIDs::midiCCParameterValuesList).toString(), ",", "");
+    return juce::isPositiveAndBelow (cc, values.size()) ? values[cc].getIntValue() : 64;
+}
+
+void DeviceDefinitions::sendValue (const juce::String& deviceName, int cc, int value)
+{
+    const auto device = getDeviceState (deviceName);
+    if (! device.isValid())
+        return;
+    const int channel = juce::jlimit (1, 16, (int) device.getProperty (ShepherdIDs::midiChannel, 1));
+    sequencer.performAction (ACTION_ADDRESS_DEVICE_SEND_MIDI, { device.getProperty (ShepherdIDs::name).toString(),
+                                                                juce::String (0xB0 + channel - 1), juce::String (cc), juce::String (juce::jlimit (0, 127, value)) });
+}

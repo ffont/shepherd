@@ -272,8 +272,8 @@ namespace
 //==============================================================================
 // TrackPanel
 
-TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse, int trackIndex)
-    : sequencer (sequencerToUse), engine (engineToUse), track (trackIndex)
+TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse, int trackIndex, DeviceDefinitions* deviceDefinitionsToUse)
+    : sequencer (sequencerToUse), engine (engineToUse), deviceDefinitions (deviceDefinitionsToUse), track (trackIndex)
 {
     const auto colour = ShepherdColours::trackColour (track);
     lookAndFeel = std::make_unique<juce::LookAndFeel_V4> (juce::LookAndFeel_V4::getMidnightColourScheme());
@@ -341,6 +341,12 @@ juce::String TrackPanel::getStructureSignature() const
                            + engine.getInputChannelNames().joinIntoString (",") + "|";
     if (auto slot = engine.getInstrumentSlot (track))
         signature << (slot->instance != nullptr ? "ok" : slot->loading ? "loading" : "error");
+    if (deviceDefinitions != nullptr)
+    {
+        const auto device = trackState.getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+        const auto view = deviceDefinitions->getView (device);
+        signature << "|" << deviceDefinitions->forDevice (device).name << "/" << view.section << "/" << view.page << "/" << (int) deviceDefinitions->getAll().size();
+    }
     for (const auto& effect : audio)
     {
         const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
@@ -369,8 +375,10 @@ void TrackPanel::rebuildCards()
     // Source ------------------------------------------------------------------------------------------------------
     {
         auto* card = cards.add (new Card ("SOURCE", colour, 310));
-        std::vector<std::pair<juce::Slider*, juce::Label*>> parameterKnobs;  // Instrument plugin parameters
+        std::vector<std::pair<juce::Slider*, juce::Label*>> parameterKnobs;  // Instrument plugin parameters or device CCs
         LedButton* parametersButton = nullptr;
+        std::vector<juce::Component*> definitionRow;  // External device: its definition (above its CC knobs)
+        juce::Component* sectionBox = nullptr;
         auto* deviceButton = card->add (makeButton ("External device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Instrument plugin", [this] { engine.setSource (track, "plugin"); }));
         deviceButton->setLed (usePlugin ? ShepherdColours::control : colour.darker (0.2f));
@@ -441,6 +449,105 @@ void TrackPanel::rebuildCards()
             rows.push_back (inputs);
             if (channelNames.isEmpty())
                 rows.push_back (card->add (makeLabel ("No audio inputs (see Audio settings)", 12.0f)));
+
+            // The device's definition and the MIDI CCs of the page shown of its sections
+            if (deviceDefinitions != nullptr && current.isNotEmpty() && midiChannel > 0)
+            {
+                const auto deviceName = current;
+                const auto& definition = deviceDefinitions->forDevice (deviceName);
+                auto* definitionBox = card->add (std::make_unique<juce::ComboBox>());
+                definitionBox->addItem ("Generic (CC 0-127)", 1);
+                juce::StringArray names;
+                for (const auto& d : deviceDefinitions->getAll())
+                {
+                    names.add (d.name);
+                    definitionBox->addItem (d.name + (d.controls.empty() ? " (no CCs)" : ""), names.size() + 1);
+                }
+                definitionBox->setSelectedId (definition.isGeneric() ? 1 : names.indexOf (definition.name) + 2, juce::dontSendNotification);
+                definitionBox->setTooltip ("Device definition (" + deviceDefinitions->getFolder().getFullPathName() + ")");
+                definitionBox->onChange = [this, definitionBox, names, deviceName]
+                {
+                    const int id = definitionBox->getSelectedId();
+                    juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), id, names, deviceName]
+                    {
+                        if (safe == nullptr)
+                            return;
+                        deviceDefinitions->assign (deviceName, id <= 1 ? juce::String() : names[id - 2]);
+                        rebuildCards();
+                    });
+                };
+                definitionRow.push_back (definitionBox);
+                definitionRow.push_back (card->add (makeButton ("New", [this, deviceName] { createDeviceDefinition (deviceName); })));
+               #if JUCE_MAC
+                if (! definition.isGeneric())
+                    definitionRow.push_back (card->add (makeButton ("Show", [file = definition.file] { file.revealToUser(); })));
+               #endif
+
+                // Sections and pages (8 controls each)
+                if (! definition.sections.isEmpty())
+                {
+                    auto* sections = card->add (std::make_unique<juce::ComboBox>());
+                    const auto view = deviceDefinitions->getView (deviceName);
+                    for (int s = 0; s < definition.sections.size(); ++s)
+                    {
+                        const int pages = juce::jmax (1, ((int) definition.controlsInSection (definition.sections[s]).size() + 7) / 8);
+                        for (int p = 0; p < pages; ++p)
+                        {
+                            sections->addItem (definition.sections[s] + (pages > 1 ? " (" + juce::String (p + 1) + "/" + juce::String (pages) + ")" : juce::String()), s * 100 + p + 1);
+                            if (s == view.section && p == view.page)
+                                sections->setSelectedId (s * 100 + p + 1, juce::dontSendNotification);
+                        }
+                    }
+                    sections->onChange = [this, sections, deviceName]
+                    {
+                        const int id = sections->getSelectedId() - 1;
+                        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), id, deviceName]
+                        {
+                            if (safe == nullptr)
+                                return;
+                            deviceDefinitions->setSection (deviceName, id / 100);
+                            deviceDefinitions->changePage (deviceName, id % 100);
+                            rebuildCards();
+                        });
+                    };
+                    sectionBox = sections;
+                }
+                for (const auto* control : deviceDefinitions->getPageControls (deviceName))
+                {
+                    auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+                    slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                    slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+                    slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
+                    slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
+                    slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+                    slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
+                    slider->setRange (0.0, 127.0, 1.0);
+                    slider->getProperties().set ("cc", control->cc);
+                    slider->textFromValueFunction = [labels = control->valueLabels] (double value)
+                    {
+                        const auto it = labels.find (juce::roundToInt (value));
+                        return it != labels.end() ? it->second : juce::String (juce::roundToInt (value));
+                    };
+                    slider->setValue (deviceDefinitions->getValue (deviceName, control->cc), juce::dontSendNotification);
+                    slider->updateText();
+                    slider->onValueChange = [this, slider, deviceName, cc = control->cc] { deviceDefinitions->sendValue (deviceName, cc, juce::roundToInt (slider->getValue())); };
+                    auto* label = card->add (makeLabel (control->name + " (" + juce::String (control->cc) + ")", 11.0f));
+                    label->setJustificationType (juce::Justification::centred);
+                    parameterKnobs.push_back ({ slider, label });
+                }
+                card->width = 310 + 4 * 84 + 6;
+                card->refresh = [this, parameterKnobs, deviceName]
+                {
+                    // Values sent elsewhere (the Push 2 encoders)
+                    for (const auto& [slider, label] : parameterKnobs)
+                    {
+                        juce::ignoreUnused (label);
+                        const int value = deviceDefinitions->getValue (deviceName, (int) slider->getProperties()["cc"]);
+                        if (! slider->isMouseButtonDown() && juce::roundToInt (slider->getValue()) != value)
+                            slider->setValue (value, juce::dontSendNotification);
+                    }
+                };
+            }
         }
         else
         {
@@ -530,11 +637,35 @@ void TrackPanel::rebuildCards()
                 };
             }
         }
-        card->layout = [deviceButton, pluginButton, rows, parameterKnobs, parametersButton] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [deviceButton, pluginButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
                 parametersButton->setBounds (header.removeFromRight (100));
-            if (! parameterKnobs.empty())
+            if (! definitionRow.empty())
+            {
+                // External device: its definition and the section shown above its CC knobs (on the right)
+                auto area = body.removeFromRight (84 * 4);
+                body.removeFromRight (6);
+                auto row = area.removeFromTop (34);
+                for (int i = (int) definitionRow.size() - 1; i > 0; --i)
+                {
+                    definitionRow[(size_t) i]->setBounds (row.removeFromRight (56).reduced (2, 0));
+                    row.removeFromRight (2);
+                }
+                definitionRow.front()->setBounds (row.reduced (2, 0));
+                area.removeFromTop (6);
+                if (sectionBox != nullptr)
+                    sectionBox->setBounds (area.removeFromTop (30).reduced (2, 0));
+                area.removeFromTop (6);
+                const int rowHeight = juce::jmin (120, area.getHeight() / 2);
+                for (int i = 0; i < (int) parameterKnobs.size(); ++i)
+                {
+                    auto cell = juce::Rectangle<int> (area.getX() + 84 * (i % 4), area.getY() + rowHeight * (i / 4), 84, rowHeight).reduced (2, 2);
+                    parameterKnobs[(size_t) i].second->setBounds (cell.removeFromTop (16));
+                    parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 90)));
+                }
+            }
+            else if (! parameterKnobs.empty())
             {
                 // The parameters on the right, in up to 4 columns and 2 rows
                 const int columns = juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
@@ -894,6 +1025,29 @@ void TrackPanel::showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Com
                             if (safe != nullptr)
                                 safe->rebuildCards();
                         });
+}
+
+void TrackPanel::createDeviceDefinition (const juce::String& deviceName)
+{
+    if (deviceDefinitions == nullptr)
+        return;
+    // Its name (a copy of the device's definition, or the generic CCs, to edit in the file)
+    const auto device = deviceDefinitions->getDeviceState (deviceName);
+    auto* window = new juce::AlertWindow ("New device definition",
+                                          "A copy of the device's definition (or of the generic CCs) in " + deviceDefinitions->getFolder().getFullPathName()
+                                          + ". Edit the file to name its controls.", juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("name", device.getProperty (ShepherdIDs::shortName, deviceName).toString(), "Name");
+    window->addButton ("Create", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([this, safe = juce::Component::SafePointer<TrackPanel> (this), window, deviceName] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto name = deviceDefinitions->createFor (deviceName, window->getTextEditorContents ("name"));
+        if (notify)
+            notify (name.isNotEmpty() ? "Created device definition: " + name : juce::String ("Could not create the device definition"));
+        rebuildCards();
+    }), true);
 }
 
 void TrackPanel::layoutCards()

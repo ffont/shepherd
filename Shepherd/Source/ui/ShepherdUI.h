@@ -41,7 +41,11 @@
     presses the buttons of the open sheet (BottomSheet::getUpperRowButtons),
     the setup page's save/load, or plays the clips of the selected scene.
     Note turns the pads into notes (melodic, rhythmic and slices modes of the
-    Python controller), Session back to the clips. Its pads and buttons show the same colours, and its
+    Python controller), Session back to the clips. While the pads play notes,
+    the knobs control the selected track's instrument (as MIDICCMode): the
+    MIDI CCs of its external device (DeviceDefinitions: the Push 2 upper row
+    chooses the section, Page left/right the page) or the parameters of its
+    instrument plugin shown in the track panel. Its pads and buttons show the same colours, and its
     display shows the full Push 2 display of the Python controller
     (Push2DisplayRenderer: clips and track names), which has more than the
     slim display of the window.
@@ -60,6 +64,7 @@
 #include "TrackPanel.h"
 #include "KeyboardPanel.h"
 #include "MixerPanel.h"
+#include "DeviceDefinitions.h"
 #include "push/Push2Device.h"
 #include "push/Push2DisplayRenderer.h"
 
@@ -167,6 +172,14 @@ private:
     void setPushPadMode (PushPadMode newMode);
     /** The open sheet that uses the pads (the clip editor's step editor), if the pads are not playing notes. */
     BottomSheet* getPadsSheet() const;
+
+    // The knobs controlling the selected track's instrument (while the pads play notes)
+    bool instrumentControlsActive() const;
+    std::shared_ptr<PluginSlot> getSelectedInstrumentPlugin() const;  // If the selected track plays a plugin
+    std::array<PushDisplay::KnobInfo, 8> getInstrumentKnobs() const;
+    void instrumentKnobIncrement (int knob, int increment);
+    juce::String instrumentControlsText() const;
+    bool showsClipsOnPushDisplay() const;
     void checkPushPadLongPresses();
     LedButton* sheetButtonForPushButton (int cc) const;
 
@@ -221,6 +234,7 @@ private:
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
     std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
 
+    std::unique_ptr<DeviceDefinitions> deviceDefinitions;
     Push2Device push;
     Push2DisplayRenderer pushDisplay;
     std::unique_ptr<juce::DocumentWindow> pushSimulator;

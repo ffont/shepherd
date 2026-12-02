@@ -7,7 +7,9 @@
     (tap on its button). From left to right:
 
     - The source: the external device the track plays (its MIDI output and
-      the audio inputs where its audio comes in), or an instrument plugin
+      the audio inputs where its audio comes in, its device definition, which
+      can be a new one, and knobs for the MIDI CCs of a page of its
+      definition's sections; see DeviceDefinitions), or an instrument plugin
       (AUv3 / Audio Unit), with a button to show its UI and knobs for up to 8
       of its parameters (the first 8, or the ones ticked in the "Parameters"
       menu).
@@ -28,6 +30,7 @@
 #include "Sequencer.h"
 #include "ShepherdWidgets.h"
 #include "TrackAudioEngine.h"
+#include "DeviceDefinitions.h"
 
 
 /** A panel that floats over the UI (plugin UIs, audio settings): a title bar to drag it, a close button and a corner
@@ -74,7 +77,7 @@ class TrackPanel : public BottomSheet,
                    private juce::Slider::Listener
 {
 public:
-    TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse, int trackIndex);
+    TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse, int trackIndex, DeviceDefinitions* deviceDefinitionsToUse = nullptr);
     ~TrackPanel() override;
 
     int getTrack() const { return track; }
@@ -95,9 +98,11 @@ private:
     void sliderValueChanged (juce::Slider* slider) override;
     void layoutCards();
     void showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target);
+    void createDeviceDefinition (const juce::String& deviceName);
 
     Sequencer& sequencer;
     TrackAudioEngine& engine;
+    DeviceDefinitions* deviceDefinitions = nullptr;
     int track = 0;
     juce::String structureSignature;
     std::map<juce::String, int> eqSelectedBands;  // The band shown by each EQ card (by effect uuid)

@@ -265,6 +265,12 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   level meter. "Audio settings" chooses the audio device and its inputs and outputs. The EQ has 4 bands (low shelf,
   two peaks, high shelf): drag their handles on the curve to set frequency and gain, scroll or pinch for the Q.
   Plugin UIs float over the app; drag their corner to resize them.
+- Device definitions: "presets" of the external devices, the Python controller's files
+  (`<data location>/device_definitions/<name>.json`: `midi_cc` sections with the names and CC numbers of the device's
+  controls and value labels, `default_layout` for the pads). Each device uses the one chosen in its track panel (saved
+  in `deviceDefinitionAssignments.json`) or, by default, the one named as its short name; without one, CC 0 to 127 in
+  sections of 16. The track panel shows the device's definition (New creates a copy, or one with the generic CCs, to
+  edit; Show reveals the file on macOS), its sections and pages, and knobs for its CCs.
 - Mixer (slides up from the bottom): a strip per track (pan, mute, solo, volume fader and level meter; tap its name to
   open the track panel) and the master volume and output level. While it is open the knobs set the track volumes.
 - Push 2 (for now, the Push 2 simulator: View > Push 2 Simulator, macOS only): the app is also controlled from a Push 2,
@@ -281,7 +287,9 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   editor is open, the pads are a step editor of the clip (as the Python controller's clip edit mode): 8 notes by 8 grid
   steps (shown on the piano roll); tap an empty pad to add a note, tap a note to remove it, long press it to edit it
   with the knobs; Up/Down and Left/Right move the pads over the clip; Double, Quantize, Delete, Record act on the clip
-  and Clip opens the generator. Its pads
+  and Clip opens the generator. While the pads play notes, the knobs control the selected track's instrument (as the
+  Python controller's MIDI CC mode): the MIDI CCs of its external device, by sections (upper row) and pages of 8 (Page
+  left/right), or the parameters of its instrument plugin. Its pads
   and buttons show the same colours, and its display shows the full Push 2 display of the Python controller (the clips
   playing with their notes and position, the knobs' values in the other pages, and the track names), which has more
   than the slim display of the window. The simulator (adapted from push2-python's) runs in a window of the app and speaks

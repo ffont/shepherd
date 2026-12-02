@@ -319,6 +319,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 
     if (audioEngine != nullptr)
         audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
+    deviceDefinitions = std::make_unique<DeviceDefinitions> (sequencer);
     setUpPush();
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (this);
@@ -508,6 +509,8 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getKnobs() const
         return getSetupKnobs();
     if (sheet != nullptr && sheet->usesKnobs())
         return sheet->getKnobs();
+    if (instrumentControlsActive())
+        return getInstrumentKnobs();
     // Session: the length of the clip playing (or cued to play) in each track
     std::array<PushDisplay::KnobInfo, 8> knobInfo {};
     const auto tracks = ShepherdModel::getTracks (state());
@@ -760,6 +763,15 @@ void ShepherdUI::pushButtonPressed (int cc)
                 update();
             }
             return;
+        case Push2::pageLeft:
+        case Push2::pageRight:
+            if (instrumentControlsActive() && getSelectedInstrumentPlugin() == nullptr)
+            {
+                deviceDefinitions->changePage (deviceDefinitions->getTrackDeviceName (selectedTrack), cc == Push2::pageRight ? 1 : -1);
+                notify (instrumentControlsText());
+                update();
+            }
+            return;
         case Push2::accent:
         {
             // Fixed velocity (127) on/off
@@ -1007,6 +1019,20 @@ void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
         knobTapped (index);
         return;
     }
+    if (instrumentControlsActive())
+    {
+        // The device's sections (as MIDICCMode)
+        if (getSelectedInstrumentPlugin() == nullptr)
+        {
+            const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
+            if (index < deviceDefinitions->forDevice (device).sections.size())
+            {
+                deviceDefinitions->setSection (device, index);
+                notify (instrumentControlsText());
+            }
+        }
+        return;
+    }
     const auto clip = ShepherdModel::getClip (state(), index, selectedScene);
     if (clip.isValid() && ! ClipInfo::fromState (clip).isEmpty())
         clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, index, selectedScene);
@@ -1026,6 +1052,15 @@ std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
             for (auto& label : labels)
                 if (label.isNotEmpty())
                     label = "Mute";
+    }
+    else if (instrumentControlsActive())
+    {
+        if (getSelectedInstrumentPlugin() == nullptr)
+        {
+            const auto& sections = deviceDefinitions->forDevice (deviceDefinitions->getTrackDeviceName (selectedTrack)).sections;
+            for (int i = 0; i < juce::jmin (8, sections.size()); ++i)
+                labels[(size_t) i] = sections[i];
+        }
     }
     else if (page == Page::setup)
     {
@@ -1083,6 +1118,11 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         {
             upper = upperRowLabels[(size_t) t].isNotEmpty() ? ShepherdColours::white : ShepherdColours::black;
         }
+        else if (instrumentControlsActive())
+        {
+            const bool selected = t == deviceDefinitions->getView (deviceDefinitions->getTrackDeviceName (selectedTrack)).section;
+            upper = upperRowLabels[(size_t) t].isEmpty() ? ShepherdColours::black : selected ? ShepherdColours::trackColour (selectedTrack) : ShepherdColours::grayDark;
+        }
         else if (t < numTracks)
         {
             const auto clipState = ShepherdModel::getClip (state(), t, selectedScene);
@@ -1103,6 +1143,14 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     push.setButtonColour (Push2::octaveUp, octaves ? ShepherdColours::white : ShepherdColours::black);
     push.setButtonColour (Push2::octaveDown, octaves ? ShepherdColours::white : ShepherdColours::black);
     push.setButtonColour (Push2::scale, pushPadMode == PushPadMode::melodic ? ShepherdColours::white : ShepherdColours::black);
+    {
+        const bool deviceControls = instrumentControlsActive() && getSelectedInstrumentPlugin() == nullptr;
+        const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
+        const int pageShown = deviceControls ? deviceDefinitions->getView (device).page : 0;
+        const int pages = deviceControls ? deviceDefinitions->getNumPages (device) : 1;
+        push.setButtonColour (Push2::pageLeft, pageShown > 0 ? ShepherdColours::white : ShepherdColours::black);
+        push.setButtonColour (Push2::pageRight, pageShown < pages - 1 ? ShepherdColours::white : ShepherdColours::black);
+    }
     push.setButtonColour (Push2::accent, (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0 ? ShepherdColours::white : ShepherdColours::grayDark);
     for (int cc : { (int) Push2::shift, (int) Push2::tapTempo })
         push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
@@ -1117,8 +1165,8 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         if (now - lastPushFrameTime >= 0.05)
         {
             lastPushFrameTime = now;
-            pushDisplay.update (state(), page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()), selectedTrack, knobInfo,
-                                upperRowLabels, noteMode ? pushPadModeText() : juce::String());
+            pushDisplay.update (state(), showsClipsOnPushDisplay(), selectedTrack, knobInfo, upperRowLabels,
+                                noteMode ? pushPadModeText() + (instrumentControlsActive() ? "  |  " + instrumentControlsText() : juce::String()) : juce::String());
             push.sendDisplayFrame (pushDisplay.render());
         }
     }
@@ -1200,6 +1248,12 @@ void ShepherdUI::knobIncrement (int knob, int increment)
     if (page == Page::session && sheet != nullptr && sheet->usesKnobs())
     {
         sheet->knobIncrement (knob, increment);
+        update();
+        return;
+    }
+    if (instrumentControlsActive())
+    {
+        instrumentKnobIncrement (knob, increment);
         update();
         return;
     }
@@ -1385,7 +1439,114 @@ void ShepherdUI::selectTrack (int track)
     for (int t = 0; t < (int) tracks.size(); ++t)
         sequencer.performAction (ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING, { tracks[(size_t) t].getProperty (ShepherdIDs::uuid).toString(), t == track ? "1" : "0" });
     sequencer.performAction (ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK, { tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString() });
+    // The pads playing notes take the layout of the track's device definition (as the Python controller)
+    if (pushPadMode != PushPadMode::clips && deviceDefinitions != nullptr && getSelectedInstrumentPlugin() == nullptr)
+    {
+        const auto layout = deviceDefinitions->forDevice (deviceDefinitions->getTrackDeviceName (track)).defaultLayout;
+        if (layout == "lmelodic") setPushPadMode (PushPadMode::melodic);
+        else if (layout == "lrhythmic") setPushPadMode (PushPadMode::rhythmic);
+        else if (layout == "lslices") setPushPadMode (PushPadMode::slices);
+    }
     update();
+}
+
+//==============================================================================
+// The selected track's instrument on the knobs
+
+bool ShepherdUI::instrumentControlsActive() const
+{
+    return page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()) && pushPadMode != PushPadMode::clips;
+}
+
+bool ShepherdUI::showsClipsOnPushDisplay() const
+{
+    return page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()) && ! instrumentControlsActive();
+}
+
+std::shared_ptr<PluginSlot> ShepherdUI::getSelectedInstrumentPlugin() const
+{
+    if (audioEngine == nullptr)
+        return nullptr;
+    const auto audio = audioEngine->getTrackAudioState (selectedTrack, false);
+    if (audio.getProperty (TrackAudioIDs::source, "device").toString() != "plugin")
+        return nullptr;
+    auto slot = audioEngine->getInstrumentSlot (selectedTrack);
+    return slot != nullptr && slot->instance != nullptr ? slot : nullptr;
+}
+
+std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getInstrumentKnobs() const
+{
+    std::array<PushDisplay::KnobInfo, 8> knobInfo {};
+    const auto colour = ShepherdColours::trackColour (selectedTrack);
+    if (auto slot = getSelectedInstrumentPlugin())
+    {
+        // The plugin parameters shown in the track panel
+        const auto& parameters = slot->instance->getParameters();
+        int k = 0;
+        for (auto index : audioEngine->getShownInstrumentParameters (selectedTrack))
+        {
+            if (k >= 8 || ! juce::isPositiveAndBelow (index, parameters.size()))
+                continue;
+            auto* parameter = parameters[index];
+            const auto label = parameter->getLabel();
+            knobInfo[(size_t) k++] = { parameter->getName (14).toUpperCase(), parameter->getCurrentValueAsText() + (label.isNotEmpty() ? " " + label : juce::String()),
+                                       colour, parameter->getValue() };
+        }
+        return knobInfo;
+    }
+    // The MIDI CCs of the page shown of the device's definition
+    const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
+    const auto controls = deviceDefinitions->getPageControls (device);
+    for (size_t k = 0; k < juce::jmin ((size_t) 8, controls.size()); ++k)
+    {
+        const int value = deviceDefinitions->getValue (device, controls[k]->cc);
+        knobInfo[k] = { controls[k]->name.toUpperCase(), controls[k]->labelFor (value), colour, (float) value / 127.0f };
+    }
+    return knobInfo;
+}
+
+void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
+{
+    if (auto slot = getSelectedInstrumentPlugin())
+    {
+        const auto& parameters = slot->instance->getParameters();
+        const auto shown = audioEngine->getShownInstrumentParameters (selectedTrack);
+        int k = 0;
+        for (auto index : shown)
+        {
+            if (! juce::isPositiveAndBelow (index, parameters.size()))
+                continue;
+            if (k++ == knob)
+            {
+                auto* parameter = parameters[index];
+                const int steps = parameter->getNumSteps();
+                const float step = steps > 1 && steps < 128 ? 1.0f / (float) (steps - 1) : 0.01f;
+                parameter->beginChangeGesture();
+                parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, parameter->getValue() + step * (float) increment));
+                parameter->endChangeGesture();
+                return;
+            }
+        }
+        return;
+    }
+    const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
+    const auto controls = deviceDefinitions->getPageControls (device);
+    if (! juce::isPositiveAndBelow (knob, (int) controls.size()))
+        return;
+    const int cc = controls[(size_t) knob]->cc;
+    deviceDefinitions->sendValue (device, cc, deviceDefinitions->getValue (device, cc) + increment);
+}
+
+juce::String ShepherdUI::instrumentControlsText() const
+{
+    if (auto slot = getSelectedInstrumentPlugin())
+        return slot->description.name;
+    const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
+    const auto& definition = deviceDefinitions->forDevice (device);
+    const auto view = deviceDefinitions->getView (device);
+    const int pages = deviceDefinitions->getNumPages (device);
+    return (definition.isGeneric() ? juce::String ("Generic CCs") : definition.name) + ": " + definition.sections[view.section]
+           + (pages > 1 ? " (" + juce::String (view.page + 1) + "/" + juce::String (pages) + ")" : juce::String());
 }
 
 void ShepherdUI::recordTapped()
@@ -1452,7 +1613,7 @@ void ShepherdUI::openTrackPanel (int track)
     if (audioEngine == nullptr || ! juce::isPositiveAndBelow (track, (int) ShepherdModel::getTracks (state()).size()))
         return;
     audioEngine->scanPlugins();  // Plugins installed since the last scan (the scan doesn't instantiate them)
-    auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track);
+    auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track, deviceDefinitions.get());
     panel->showPluginEditor = [this] (std::shared_ptr<PluginSlot> slot, const juce::String& title) { showPluginEditor (slot, title); };
     panel->closePluginEditor = [this] (PluginSlot* slot)
     {
@@ -1693,6 +1854,35 @@ void ShepherdUI::setUpDebugHooks()
    #if JUCE_MAC && JUCE_WEB_BROWSER
     // SHEPHERD_DEBUG_PUSH_TEST=1 (with SHEPHERD_DEBUG_PUSH_SIMULATOR=1): checks the link with the simulator from its page,
     // printing what it shows (colours of some pads and buttons, the display) and pressing some of its buttons
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_TEST", {}) == "cc")
+    {
+        // The selected track's device controls on the knobs (pads playing notes)
+        auto step = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (int delay, juce::String script, juce::String label)
+        {
+            juce::Timer::callAfterDelay (delay, [safe, script, label]
+            {
+                if (safe == nullptr)
+                    return;
+                auto log = [safe, label] (const juce::String& result)
+                {
+                    if (safe == nullptr)
+                        return;
+                    juce::String knobs;
+                    for (const auto& knob : safe->getKnobs())
+                        knobs << knob.title << "=" << knob.value << "  ";
+                    std::cerr << "PUSHTEST " << label << ": " << result << " | " << safe->instrumentControlsText() << " | " << knobs << std::endl;
+                };
+                if (auto* window = dynamic_cast<Push2SimulatorWindow*> (safe->pushSimulator.get()))
+                    window->runScript (script, log);
+            });
+        };
+        auto pressButton = [] (const char* trigger) { return juce::String ("(() => { const e = document.getElementById('") + trigger + "'); press(buttonsCurrentlyPressed, '" + trigger + "', e); release(buttonsCurrentlyPressed, '" + trigger + "', e); return 'pressed " + trigger + "'; })()"; };
+        step (4000, pressButton ("cc50"), "Note");
+        step (4600, "(() => { sendMidi([0xB0, 71, 5]); return 'encoder 1 +5'; })()", "Encoder 1");
+        step (5200, pressButton ("cc103"), "Upper row 2");
+        step (5800, pressButton ("cc63"), "Page right");
+        step (6400, "(() => [...Array(8).keys()].map(i => document.getElementById('cc' + (102 + i)).style.backgroundColor).join(' '))()", "Upper row LEDs");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_TEST", {}) == "editor")
     {
         // With SHEPHERD_DEBUG_EDIT_CLIP: the clip editor's step editor on the pads
@@ -1875,9 +2065,8 @@ void ShepherdUI::setUpDebugHooks()
             juce::PNGImageFormat().writeImageToStream (image, stream);
             stream.flush();
             // The Push 2 display
-            safe->pushDisplay.update (safe->state(), safe->page == Page::session && ! (safe->sheet != nullptr && safe->sheet->usesKnobs()),
-                                      safe->selectedTrack, safe->getKnobs(), safe->getPushUpperRowLabels(),
-                                      safe->pushPadMode != PushPadMode::clips ? safe->pushPadModeText() : juce::String());
+            safe->pushDisplay.update (safe->state(), safe->showsClipsOnPushDisplay(), safe->selectedTrack, safe->getKnobs(), safe->getPushUpperRowLabels(),
+                                      safe->pushPadMode != PushPadMode::clips ? safe->pushPadModeText() + (safe->instrumentControlsActive() ? "  |  " + safe->instrumentControlsText() : juce::String()) : juce::String());
             juce::File pushFile (file.getSiblingFile (file.getFileNameWithoutExtension() + "-push2.png"));
             pushFile.deleteFile();
             juce::FileOutputStream pushStream (pushFile);
