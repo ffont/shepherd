@@ -403,8 +403,9 @@ void ShepherdUI::layOutKeyboard()
 
 juce::Rectangle<int> ShepherdUI::sheetBounds() const
 {
-    // Over the grid and the scene buttons, below the first rows of clips
-    const int top = grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
+    // Over the grid and the scene buttons, below the first rows of clips (expanded: all the grid, as the keyboard's Grid)
+    const bool expanded = sheet != nullptr && sheet->isExpanded();
+    const int top = expanded ? grid.getY() : grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
     return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, top, getWidth() - 4, getHeight());
 }
 
@@ -423,6 +424,11 @@ void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
     sheet = std::move (newSheet);
     sheet->notify = [this] (const juce::String& text) { notify (text); };
     sheet->onClose = [this] { closeSheet(); };
+    sheet->onLayoutChanged = [this]
+    {
+        if (sheet != nullptr)
+            juce::Desktop::getInstance().getAnimator().animateComponent (sheet.get(), sheetBounds(), 1.0f, 180, false, 0.2, 0.2);
+    };
     addAndMakeVisible (*sheet);
     const auto target = sheetBounds();
     if (wasOpen)

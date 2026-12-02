@@ -248,7 +248,7 @@ private:
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, metronomeButton { "Metro", Icon::metronome };
     LedButton fixedLengthButton { "Fixed" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
     LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
-    LedButton duplicateButton { "Duplicate" }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer" };
+    LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer" };
     TappableLabel tempoLabel;  // Tap: the tempo popup
     juce::Label positionLabel;
     Toast toast;

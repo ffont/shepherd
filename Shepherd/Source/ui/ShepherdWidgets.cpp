@@ -123,6 +123,30 @@ void LedButton::paint (juce::Graphics& g)
     const auto textColour = enabledLook ? labelColour : labelColour.withAlpha (0.35f);
     if (icon != Icon::none)
     {
+        const auto subLabel = label.fromFirstOccurrenceOf ("\n", false, false);
+        if (subLabel.isNotEmpty())
+        {
+            // The icon, and the second line of the label beside it (wide buttons) or below it
+            auto area = bounds.reduced (4.0f, 4.0f);
+            g.setFont (juce::Font (juce::FontOptions (juce::jlimit (9.0f, 12.0f, bounds.getHeight() * 0.3f), juce::Font::bold)));
+            if (area.getWidth() > area.getHeight() * 1.6f)
+            {
+                const float size = area.getHeight() * 0.7f;
+                const float textWidth = juce::jmin (area.getWidth() - size - 4.0f, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), subLabel) + 2.0f);
+                const float left = area.getCentreX() - (size + 4.0f + textWidth) * 0.5f;
+                drawIcon (g, icon, juce::Rectangle<float> (left, area.getCentreY() - size * 0.5f, size, size), textColour);
+                g.setColour (textColour);
+                g.drawFittedText (subLabel, juce::Rectangle<float> (left + size + 4.0f, area.getY(), textWidth, area.getHeight()).toNearestInt(),
+                                  juce::Justification::centredLeft, 1, 0.8f);
+                return;
+            }
+            auto textArea = area.removeFromBottom (g.getCurrentFont().getHeight() + 1.0f);
+            const float size = juce::jmin (area.getWidth(), area.getHeight()) * 0.75f;
+            drawIcon (g, icon, juce::Rectangle<float> (size, size).withCentre (area.getCentre()), textColour);
+            g.setColour (textColour);
+            g.drawFittedText (subLabel, textArea.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+            return;
+        }
         const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
         drawIcon (g, icon, juce::Rectangle<float> (size, size).withCentre (bounds.getCentre()), textColour);
         return;
@@ -241,6 +265,28 @@ void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r
             g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.05f, y + s * 0.12f, s * 0.3f, s * 0.2f), stroke * 0.3f);
             g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.43f, y + s * 0.62f, s * 0.42f, s * 0.2f), stroke * 0.3f);
             g.fillRoundedRectangle (juce::Rectangle<float> (x + s * 0.81f, y + s * 0.37f, s * 0.3f, s * 0.2f), stroke * 0.3f);
+            break;
+        }
+        case Icon::duplicate:
+        {
+            // Two overlapping clips: the copy in front
+            const float side = s * 0.62f;
+            g.drawRoundedRectangle (juce::Rectangle<float> (x + s * 0.06f, y + s * 0.06f, side, side), stroke * 0.8f, stroke);
+            const auto front = juce::Rectangle<float> (x + s * 0.32f, y + s * 0.32f, side, side);
+            g.fillRoundedRectangle (front, stroke * 0.8f);
+            break;
+        }
+        case Icon::expand:
+        case Icon::collapse:
+        {
+            // A chevron up (expand) or down (collapse), under (or over) a line
+            const bool up = icon == Icon::expand;
+            juce::Path p;
+            p.startNewSubPath (px (0.15f, up ? 0.72f : 0.4f));
+            p.lineTo (px (0.5f, up ? 0.4f : 0.72f));
+            p.lineTo (px (0.85f, up ? 0.72f : 0.4f));
+            g.strokePath (p, juce::PathStrokeType (stroke * 1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawLine (x + s * 0.1f, y + s * (up ? 0.16f : 0.96f), x + s * 0.9f, y + s * (up ? 0.16f : 0.96f), stroke);
             break;
         }
         case Icon::none:

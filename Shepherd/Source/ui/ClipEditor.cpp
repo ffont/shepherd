@@ -63,8 +63,15 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     closeButton.onTap = [this] { if (onClose) onClose(); };
     expressionButton.onTap = [this] { showExpressionMenu(); };
     lanesButton.onTap = [this] { showLanesMenu(); };
+    expandButton.onTap = [this]
+    {
+        expanded = ! expanded;
+        update();
+        if (onLayoutChanged)
+            onLayoutChanged();
+    };
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &closeButton })
+                          &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
         addAndMakeVisible (button);
     addAndMakeVisible (roll);
 }
@@ -497,9 +504,15 @@ void ClipEditor::update()
 
     const auto colour = ShepherdColours::trackColour (track);
     playButton.setLabel (info.playing || info.cuedToStop ? "Stop" : "Play");
+    playButton.setIcon (info.playing || info.cuedToStop ? Icon::stop : Icon::play);
+    expandButton.setIcon (expanded ? Icon::collapse : Icon::expand);
+    expandButton.setLabel (expanded ? "Collapse" : "Expand");
     playButton.setLed (info.playing ? ShepherdColours::green : ShepherdColours::control, info.cuedToPlay || info.cuedToStop);
     recordButton.setLed (info.recording ? ShepherdColours::red : ShepherdColours::control, info.cuedToRecord || info.cuedToStopRecording);
-    quantizeButton.setLabel ("Quantize\n" + quantizationLabel (info.quantizationStep));
+    // As in the main buttons: their colour in the icon, or in the whole button when active
+    playButton.setLabelColour (info.playing ? ShepherdColours::white : ShepherdColours::green);
+    recordButton.setLabelColour (info.recording ? ShepherdColours::white : ShepherdColours::red);
+    quantizeButton.setLabel ("Quantize\n" + (info.quantizationStep > 0.0 ? quantizationLabel (info.quantizationStep) : juce::String ("Off")));
     gridButton.setLabel ("Grid\n" + snapLabel (snapStep()));
     expressionButton.setLabel ("Expression\n" + ClipExpression::name (expressionDimension));
     const auto lane = getShownLane();
@@ -667,6 +680,8 @@ void ClipEditor::resized()
     b.removeFromTop (6);
     header.removeFromLeft (126);
     closeButton.setBounds (header.removeFromRight (80));
+    header.removeFromRight (4);
+    expandButton.setBounds (header.removeFromRight (48));
     header.removeFromRight (10);
     const std::array<LedButton*, 11> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
                                                &undoButton, &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton };

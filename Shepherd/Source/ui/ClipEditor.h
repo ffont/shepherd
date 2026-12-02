@@ -7,6 +7,9 @@
     press on a clip). It has the options of the Push2 controller's clip edit
     mode, on its header and on the knobs:
 
+    The button next to Close expands the editor up to right below the track
+    buttons (as the keyboard's Grid), and collapses it back.
+
     - Clip (knobs): clip of the track, length, quantization, BPM multiplier,
       view scale, grid, note offset. Header: play/stop, record, double, clear,
       undo, quantize, generate.
@@ -205,9 +208,16 @@ private:
     double generatorLength = 8.0, generatorMaxDuration = 0.5;
     int generatorDensity = 5;
 
-    LedButton playButton { "Play" }, recordButton { "Rec" }, quantizeButton { "Quantize" }, doubleButton { "Double" };
-    LedButton clearButton { "Clear" }, undoButton { "Undo" }, deleteNoteButton { "Delete note" }, generateButton { "Generate" };
+    using Icon = LedButton::Icon;
+    LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, quantizeButton { "Quantize", Icon::quantize };
+    LedButton doubleButton { "Double", Icon::doubleClip }, clearButton { "Clear", Icon::deleteClip }, undoButton { "Undo", Icon::undo };
+    LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
+    LedButton expandButton { "Expand", Icon::expand };
+    static inline bool expanded = false;  // Kept while the app runs (for the next clip editor)
+
+public:
+    bool isExpanded() const override { return expanded; }
     PianoRoll roll { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClipEditor)

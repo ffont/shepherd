@@ -265,7 +265,8 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 - Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,
   quantization, BPM multiplier, view scale, grid, view; selected note: note, start, duration, micro time, chance,
   velocity; generator: algorithm and its parameters, tap the first knob to generate) and buttons (play, record,
-  quantize, double, clear, undo, delete note, generate, grid). Piano roll: tap an empty cell to add a note, tap a
+  quantize, double, clear, undo, delete note, generate, grid; the button next to Close expands the editor up to right
+  below the track buttons, and collapses it). Piano roll: tap an empty cell to add a note, tap a
   note to select it (tap again to unselect), double tap to delete it, drag it to move it, drag its edges to change
   its start and end; drag the empty area to scroll, pinch or scroll to zoom. Notes show their recorded expression
   (glide as a line following the pitch, pressure and slide as lines inside the note). Expression (button, or the 7th

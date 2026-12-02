@@ -64,8 +64,9 @@ class LedButton : public juce::Component,
                   private juce::Timer
 {
 public:
-    /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). */
-    enum class Icon { none, play, stop, record, metronome, setup, keys, undo, doubleClip, deleteClip, quantize };
+    /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). If the label has a
+        second line (e.g. "Quantize\n16th note"), it is drawn small below the icon. */
+    enum class Icon { none, play, stop, record, metronome, setup, keys, undo, doubleClip, deleteClip, quantize, duplicate, expand, collapse };
 
     explicit LedButton (const juce::String& text = {}, Icon iconToUse = Icon::none) : label (text), icon (iconToUse) {}
 
@@ -166,6 +167,11 @@ public:
     virtual bool arrowPressed (int /*dx*/, int /*dy*/, bool /*shift*/) { return false; }
     /** A sheet's button for one of a Push 2's buttons ("double", "quantize", "delete", "record", "clip"), if any. */
     virtual LedButton* getPushActionButton (const juce::String& /*name*/) { return nullptr; }
+
+    /** Expanded: the sheet goes up to right below the track buttons (as tall as the keyboard's Grid). Call
+        onLayoutChanged when it changes. */
+    virtual bool isExpanded() const { return false; }
+    std::function<void()> onLayoutChanged;
 
     /** Whether a Push 2 is connected (e.g. to show what its pads show). */
     void setPushConnected (bool connected) { if (connected != pushConnected) { pushConnected = connected; repaint(); } }
