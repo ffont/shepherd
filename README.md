@@ -248,10 +248,10 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 - Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
   plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
   press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys and Mixer.
-- Keys shows an on-screen keyboard at the bottom (multitouch, velocity from where the key is touched). It is the
+- Keys shows an on-screen keyboard over the bottom of the clip grid (multitouch, velocity from where the key is touched). It is the
   "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it, and clips recording
   record it. Its layout button switches between a piano keyboard (octave buttons), 4x4 drum pads (36 to 51 as the Push
-  2 rhythmic mode, octave buttons move banks of 16) and 8x8 melodic pads (rows a fourth apart as the Push 2 melodic
+  2 rhythmic mode, octave buttons move banks of 16) and 16x8 melodic pads (rows a fourth apart as the Push 2 melodic
   mode, with root note and scale), and the panel is as tall as the layout needs. The notes the selected track is
   playing (its clips and its input) light up on the keys and pads, and on the Push 2 pads in its note modes.
 - Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,
@@ -267,7 +267,8 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a
   level meter. "Audio settings" chooses the audio device and its inputs and outputs. The EQ has 4 bands (low shelf,
   two peaks, high shelf): drag their handles on the curve to set frequency and gain, scroll or pinch for the Q.
-  Plugin UIs float over the app; drag their corner to resize them.
+  Plugin UIs open in their own window on the Mac (resizable if the plugin allows it); on the iPad they float over the
+  app, drag their corner to resize them.
 - Device definitions: "presets" of the external devices, the Python controller's files
   (`<data location>/device_definitions/<name>.json`: `midi_cc` sections with the names and CC numbers of the device's
   controls and value labels, `default_layout` for the pads). Each device uses the one chosen in its track panel (saved

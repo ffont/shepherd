@@ -45,14 +45,14 @@ public:
 };
 
 //==============================================================================
-/** A grid of pads (4x4 or 8x8) playing notes: several at once (each touch plays the pad where it started), the velocity
+/** A grid of pads (4x4 or 16x8) playing notes: several at once (each touch plays the pad where it started), the velocity
     from where the pad is touched (stronger towards the bottom). */
 class KeyboardPanel::Pads : public juce::Component
 {
 public:
     explicit Pads (KeyboardPanel& ownerToUse) : owner (ownerToUse) {}
 
-    int size = 8;
+    int columns = 16, rows = 8;
     std::bitset<128> playing;
     juce::Colour trackColour = ShepherdColours::orange;
 
@@ -69,28 +69,36 @@ public:
         repaint();
     }
 
+    /** The pads' size: as tall as the rows fit, square unless the columns don't fit (then narrower). */
+    juce::Point<float> padSize() const
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        const float height = bounds.getHeight() / (float) rows;
+        return { juce::jmin (height, bounds.getWidth() / (float) columns), height };
+    }
+
     juce::Rectangle<float> gridArea() const
     {
-        // Square pads, as big as they fit, centred
-        const auto bounds = getLocalBounds().toFloat();
-        const float padSize = juce::jmin (bounds.getWidth() / (float) size, bounds.getHeight() / (float) size);
-        return juce::Rectangle<float> (padSize * (float) size, padSize * (float) size).withCentre (bounds.getCentre());
+        // Centred
+        const auto pad = padSize();
+        return juce::Rectangle<float> (pad.x * (float) columns, pad.y * (float) rows).withCentre (getLocalBounds().toFloat().getCentre());
     }
 
     void paint (juce::Graphics& g) override
     {
         const auto area = gridArea();
-        const float padSize = area.getWidth() / (float) size;
+        const auto size = padSize();
+        const bool drums = columns == 4;
         std::set<int> pressed;
         for (const auto& touch : touches)
             pressed.insert (touch.second);
-        for (int row = 0; row < size; ++row)
+        for (int row = 0; row < rows; ++row)
         {
-            for (int column = 0; column < size; ++column)
+            for (int column = 0; column < columns; ++column)
             {
-                const int rowFromBottom = size - 1 - row;
+                const int rowFromBottom = rows - 1 - row;
                 const int note = owner.padNote (column, rowFromBottom);
-                const auto pad = juce::Rectangle<float> (area.getX() + padSize * (float) column, area.getY() + padSize * (float) row, padSize, padSize).reduced (3.0f);
+                const auto pad = juce::Rectangle<float> (area.getX() + size.x * (float) column, area.getY() + size.y * (float) row, size.x, size.y).reduced (3.0f);
                 if (! juce::isPositiveAndBelow (note, 128))
                 {
                     g.setColour (ShepherdColours::black);
@@ -98,7 +106,7 @@ public:
                     continue;
                 }
                 juce::Colour colour;
-                if (size == 4)
+                if (drums)
                 {
                     colour = ShepherdColours::darker1 (trackColour);
                 }
@@ -114,12 +122,12 @@ public:
                 g.setColour (pressed.count (note) > 0 ? ShepherdColours::white : ShepherdColours::control);
                 g.drawRoundedRectangle (pad, 4.0f, pressed.count (note) > 0 ? 2.0f : 1.0f);
                 // Note names: on all the drum pads, on the root notes of the melodic pads
-                const bool showName = size == 4 || PadLayouts::melodicKind (note, owner.melodicRoot, owner.scaleIndex) == PadLayouts::Kind::root;
-                if (showName && padSize >= 34.0f)
+                const bool showName = drums || PadLayouts::melodicKind (note, owner.melodicRoot, owner.scaleIndex) == PadLayouts::Kind::root;
+                if (showName && size.x >= 34.0f)
                 {
                     g.setColour (colour.getPerceivedBrightness() > 0.6f ? ShepherdColours::black : ShepherdColours::white);
-                    g.setFont (juce::Font (juce::FontOptions (juce::jlimit (9.0f, 13.0f, padSize * 0.2f))));
-                    g.drawText (size == 4 ? juce::String (note) + " " + MidiNoteNames::name (note) : MidiNoteNames::name (note),
+                    g.setFont (juce::Font (juce::FontOptions (juce::jlimit (9.0f, 15.0f, size.x * 0.2f))));
+                    g.drawText (drums ? juce::String (note) + " " + MidiNoteNames::name (note) : MidiNoteNames::name (note),
                                 pad.reduced (4.0f, 3.0f), juce::Justification::bottomLeft, false);
                 }
             }
@@ -131,14 +139,14 @@ public:
         const auto area = gridArea();
         if (! area.contains (e.position))
             return;
-        const float padSize = area.getWidth() / (float) size;
-        const int column = juce::jlimit (0, size - 1, (int) ((e.position.x - area.getX()) / padSize));
-        const int row = juce::jlimit (0, size - 1, (int) ((e.position.y - area.getY()) / padSize));
-        const int note = owner.padNote (column, size - 1 - row);
+        const auto size = padSize();
+        const int column = juce::jlimit (0, columns - 1, (int) ((e.position.x - area.getX()) / size.x));
+        const int row = juce::jlimit (0, rows - 1, (int) ((e.position.y - area.getY()) / size.y));
+        const int note = owner.padNote (column, rows - 1 - row);
         if (! juce::isPositiveAndBelow (note, 128))
             return;
         // Velocity from where the pad is touched (0.3 at the top to 1 at the bottom)
-        const float withinPad = (e.position.y - (area.getY() + padSize * (float) row)) / padSize;
+        const float withinPad = (e.position.y - (area.getY() + size.y * (float) row)) / size.y;
         touches[e.source.getIndex()] = note;
         if (onNoteOn)
             onNoteOn (note, juce::jlimit (0.3f, 1.0f, 0.3f + 0.7f * withinPad));
@@ -188,7 +196,7 @@ KeyboardPanel::KeyboardPanel (Layout initialLayout)
 
     layoutButton.onTap = [this]
     {
-        setLayout (layout == Layout::keys ? Layout::pads4x4 : layout == Layout::pads4x4 ? Layout::pads8x8 : Layout::keys);
+        setLayout (layout == Layout::keys ? Layout::pads4x4 : layout == Layout::pads4x4 ? Layout::pads16x8 : Layout::keys);
     };
     octaveDownButton.onTap = [this] { octave (-1); };
     octaveUpButton.onTap = [this] { octave (1); };
@@ -230,10 +238,11 @@ void KeyboardPanel::setLayout (Layout newLayout)
     layout = newLayout;
     keyboard->setVisible (layout == Layout::keys);
     pads->setVisible (layout != Layout::keys);
-    pads->size = layout == Layout::pads4x4 ? 4 : 8;
-    rootButton.setVisible (layout == Layout::pads8x8);
-    scaleButton.setVisible (layout == Layout::pads8x8);
-    layoutButton.setLabel (layout == Layout::keys ? "Keys" : layout == Layout::pads4x4 ? "4x4" : "8x8");
+    pads->columns = layout == Layout::pads4x4 ? 4 : 16;
+    pads->rows = layout == Layout::pads4x4 ? 4 : 8;
+    rootButton.setVisible (layout == Layout::pads16x8);
+    scaleButton.setVisible (layout == Layout::pads16x8);
+    layoutButton.setLabel (layout == Layout::keys ? "Keys" : layout == Layout::pads4x4 ? "4x4" : "16x8");
     layoutButton.setLed (ShepherdColours::grayLight.darker (0.4f));
     updateLabels();
     resized();
@@ -241,15 +250,17 @@ void KeyboardPanel::setLayout (Layout newLayout)
         onLayoutChanged();
 }
 
-int KeyboardPanel::getPreferredHeight (int windowHeight) const
+int KeyboardPanel::getPreferredHeight (int windowHeight, int maximumHeight) const
 {
+    // Pads big enough for fingers (about 1.5 times the size they had when the panel shared the window with the grid)
+    int height = 200;
     switch (layout)
     {
-        case Layout::keys:    return juce::jlimit (140, 220, windowHeight * 22 / 100);
-        case Layout::pads4x4: return juce::jlimit (200, 300, windowHeight * 32 / 100);
-        case Layout::pads8x8: return juce::jlimit (320, 520, windowHeight * 50 / 100);
+        case Layout::keys:     height = juce::jlimit (140, 220, windowHeight * 22 / 100); break;
+        case Layout::pads4x4:  height = 4 * juce::jlimit (80, 110, windowHeight * 115 / 1000) + 16; break;
+        case Layout::pads16x8: height = 8 * juce::jlimit (60, 90, windowHeight * 9 / 100) + 16; break;
     }
-    return 200;
+    return juce::jmin (height, maximumHeight);
 }
 
 void KeyboardPanel::setPlayingNotes (juce::Colour trackColour, std::function<bool (int)> isNotePlaying)
@@ -289,7 +300,7 @@ void KeyboardPanel::octave (int direction)
             keyboard->setAvailableRange (keysOctave * 12, 127);
             break;
         case Layout::pads4x4: drumBankStart = juce::jlimit (0, 112, drumBankStart + 16 * direction); break;
-        case Layout::pads8x8: melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot + 12 * direction); break;
+        case Layout::pads16x8: melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot + 12 * direction); break;
     }
     updateLabels();
 }
@@ -310,7 +321,7 @@ void KeyboardPanel::updateLabels()
             canGoDown = drumBankStart > 0;
             canGoUp = drumBankStart < 112;
             break;
-        case Layout::pads8x8:
+        case Layout::pads16x8:
             text = MidiNoteNames::pitchClass (melodicRoot) + " " + PadScales::all()[(size_t) scaleIndex].name + "\n" + MidiNoteNames::name (melodicRoot);
             canGoDown = melodicRoot >= 12;
             canGoUp = melodicRoot + 12 <= 127 - 39;
@@ -350,7 +361,7 @@ void KeyboardPanel::resized()
     // Controls on the left: layout, octave up, the range, octave down (and root and scale in the melodic pads)
     auto controls = b.removeFromLeft (juce::jlimit (64, 90, b.getWidth() / 12));
     b.removeFromLeft (8);
-    const bool melodic = layout == Layout::pads8x8;
+    const bool melodic = layout == Layout::pads16x8;
     const int numButtons = melodic ? 5 : 3;
     const int labelHeight = melodic ? 36 : 24;
     const int buttonHeight = juce::jmin (60, (controls.getHeight() - labelHeight - 4 * numButtons) / numButtons);

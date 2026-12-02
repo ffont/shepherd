@@ -107,6 +107,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(Shepherd PRIVATE "-framework CoreAudioKit")  # AUv3 views (also when PLUGINHOST_AU is off, see above)
 endif()
 
+if(APPLE)
+    target_sources(Shepherd PRIVATE Source/ui/AudioUnitInfo.mm)
+endif()
+
 target_link_libraries(Shepherd PRIVATE
     juce::juce_audio_basics
     juce::juce_audio_devices

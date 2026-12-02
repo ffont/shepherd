@@ -318,6 +318,7 @@ ShepherdUI::~ShepherdUI()
     if (audioEngine != nullptr)
         audioEngine->onMessage = nullptr;
     floatingPanels.clear();
+    pluginWindows.clear();
     keyboardPanel.reset();
     sheet.reset();
     closingSheets.clear();
@@ -336,16 +337,9 @@ void ShepherdUI::resized()
     const int gap = 6;
     auto left = b.removeFromLeft (juce::jlimit (80, 120, b.getWidth() / 10));
     b.removeFromLeft (gap);
-    if (keyboardPanel != nullptr)
-    {
-        // The keyboard at the bottom, below the grid and the scene buttons
-        keyboardPanel->setBounds (b.removeFromBottom (keyboardPanel->getPreferredHeight (getHeight())).expanded (4, 0).withBottom (getHeight()));
-        b.removeFromBottom (gap);
-    }
     auto right = b.removeFromRight (juce::jlimit (70, 110, b.getWidth() / 11));
     b.removeFromRight (gap);
 
-    // The top rows keep their size when the keyboard is shown
     const int fullHeight = left.getHeight();
     auto knobRow = b.removeFromTop (juce::jlimit (46, 64, fullHeight / 13));
     b.removeFromTop (gap);
@@ -383,16 +377,29 @@ void ShepherdUI::resized()
         left.removeFromTop (gap);
     }
 
+    layOutKeyboard();
     if (sheet != nullptr)
         sheet->setBounds (sheetBounds());
 }
 
+void ShepherdUI::layOutKeyboard()
+{
+    // Over the bottom of the grid and the scene buttons (as the sheets), as tall as its layout needs: at most all the
+    // grid, or a part of it if a sheet is open too (above it)
+    if (keyboardPanel == nullptr)
+        return;
+    const int gridAreaHeight = getHeight() - grid.getY();
+    const int maximumHeight = sheet != nullptr ? gridAreaHeight * 55 / 100 : gridAreaHeight;
+    const int height = keyboardPanel->getPreferredHeight (getHeight(), maximumHeight);
+    keyboardPanel->setBounds (juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, getHeight() - height, getWidth() - 4, getHeight()));
+}
+
 juce::Rectangle<int> ShepherdUI::sheetBounds() const
 {
-    // Over the grid and the scene buttons, below the first rows of clips (the first one only when the keyboard is
-    // shown, above it, so that the sheet has room)
+    // Over the grid and the scene buttons, below the first rows of clips (over all of them when the keyboard is shown,
+    // above it, so that the sheet has room)
     if (keyboardPanel != nullptr)
-        return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, grid.getY() + grid.getHeight() / 8, getWidth() - 4, keyboardPanel->getY() - 4);
+        return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, grid.getY(), getWidth() - 4, keyboardPanel->getY() - 4);
     const int top = grid.getY() + (int) std::round (grid.getHeight() * 3.0f / 8.0f);
     return juce::Rectangle<int>::leftTopRightBottom (grid.getX() - 4, top, getWidth() - 4, getHeight());
 }
@@ -410,6 +417,7 @@ void ShepherdUI::showSheet (std::unique_ptr<BottomSheet> newSheet)
     sheet->notify = [this] (const juce::String& text) { notify (text); };
     sheet->onClose = [this] { closeSheet(); };
     addAndMakeVisible (*sheet);
+    layOutKeyboard();  // Smaller if it's too tall to leave room for the sheet
     const auto target = sheetBounds();
     if (wasOpen)
     {
@@ -433,6 +441,7 @@ void ShepherdUI::closeSheet()
     // Slide down, then delete it
     auto* closing = sheet.get();
     closingSheets.push_back (std::move (sheet));
+    layOutKeyboard();  // As tall as it needs again
     juce::Desktop::getInstance().getAnimator().animateComponent (closing, closing->getBounds().withY (getHeight()), 1.0f, 180, false, 0.0, 0.2);
     juce::Timer::callAfterDelay (260, [safe = juce::Component::SafePointer<ShepherdUI> (this), closing]
     {
@@ -1605,6 +1614,9 @@ void ShepherdUI::openTrackPanel (int track)
         for (auto& floating : floatingPanels)
             if (floating->getSlot() == slot)
                 return closeFloatingPanel (floating.get());
+        for (auto& window : pluginWindows)
+            if (window->getSlot() == slot)
+                return closePluginWindow (window.get());
     };
     panel->showAudioSettings = [this] { showAudioSettings(); };
     showSheet (std::move (panel));
@@ -1664,12 +1676,41 @@ void ShepherdUI::showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce:
             return;
         }
     }
+    for (auto& window : pluginWindows)
+    {
+        if (window->getSlot() == slot.get())
+        {
+            window->setMinimised (false);
+            window->toFront (true);
+            return;
+        }
+    }
     std::unique_ptr<juce::Component> editor (slot->instance->hasEditor() ? slot->instance->createEditorIfNeeded() : nullptr);
     if (editor == nullptr)
         editor = std::make_unique<juce::GenericAudioProcessorEditor> (*slot->instance);
     if (editor->getWidth() <= 0 || editor->getHeight() <= 0)
         editor->setSize (480, 320);
+   #if JUCE_MAC
+    // In a window of its own (native views can't be clipped or overlapped inside the main window)
+    auto window = std::make_unique<PluginWindow> (title, std::move (editor), slot);
+    auto* raw = window.get();
+    window->onClose = [this, raw] { closePluginWindow (raw); };
+    pluginWindows.push_back (std::move (window));
+   #else
     showFloatingPanel (title, std::move (editor), slot);
+   #endif
+}
+
+void ShepherdUI::closePluginWindow (PluginWindow* window)
+{
+    // Deleted asynchronously (this is called from its close button)
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this), window]
+    {
+        if (safe == nullptr)
+            return;
+        auto& windows = safe->pluginWindows;
+        windows.erase (std::remove_if (windows.begin(), windows.end(), [window] (const auto& w) { return w.get() == window; }), windows.end());
+    });
 }
 
 void ShepherdUI::showAudioSettings()
@@ -1972,10 +2013,10 @@ void ShepherdUI::setUpDebugHooks()
         run (13800, notesProbe, "after upper row 1");
     }
    #endif
-    // SHEPHERD_DEBUG_KEYBOARD=keys|4x4|8x8: shows the on-screen keyboard with that layout
+    // SHEPHERD_DEBUG_KEYBOARD=keys|4x4|16x8: shows the on-screen keyboard with that layout
     if (const auto keys = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_KEYBOARD", {}); keys.isNotEmpty())
     {
-        keyboardLayout = keys == "4x4" ? KeyboardPanel::Layout::pads4x4 : keys == "8x8" ? KeyboardPanel::Layout::pads8x8 : KeyboardPanel::Layout::keys;
+        keyboardLayout = keys == "4x4" ? KeyboardPanel::Layout::pads4x4 : keys == "16x8" ? KeyboardPanel::Layout::pads16x8 : KeyboardPanel::Layout::keys;
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->showKeyboard (true); });
     }
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MIXER", {}) == "1")
@@ -1989,6 +2030,8 @@ void ShepherdUI::setUpDebugHooks()
             const auto size = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PLUGIN_UI_SIZE", {}), "x", "");
             if (size.size() == 2 && ! safe->floatingPanels.empty())
                 safe->floatingPanels.back()->resizeByUser (size[0].getIntValue(), size[1].getIntValue());
+            if (size.size() == 2 && ! safe->pluginWindows.empty())
+                safe->pluginWindows.back()->setSize (size[0].getIntValue(), size[1].getIntValue());
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEMO", {}) == "1")
     {

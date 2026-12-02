@@ -65,6 +65,7 @@
 #include "KeyboardPanel.h"
 #include "MixerPanel.h"
 #include "DeviceDefinitions.h"
+#include "PluginWindow.h"
 #include "push/Push2Device.h"
 #include "push/Push2DisplayRenderer.h"
 
@@ -191,6 +192,7 @@ private:
     void showSheet (std::unique_ptr<BottomSheet> newSheet);
     void closeSheet();
     juce::Rectangle<int> sheetBounds() const;
+    void layOutKeyboard();
     ClipEditor* getClipEditor() const;
     void showFloatingPanel (const juce::String& title, std::unique_ptr<juce::Component> content, std::shared_ptr<PluginSlot> slot = {});
     void closeFloatingPanel (FloatingPanel* panel);
@@ -232,6 +234,8 @@ private:
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
+    std::vector<std::unique_ptr<PluginWindow>> pluginWindows;  // Plugin UIs on macOS (own windows)
+    void closePluginWindow (PluginWindow* window);
     std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
     KeyboardPanel::Layout keyboardLayout = KeyboardPanel::Layout::keys;  // Its layout (kept while hidden)
 

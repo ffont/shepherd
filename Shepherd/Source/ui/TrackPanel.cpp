@@ -103,7 +103,7 @@ void FloatingPanel::resized()
     auto top = b.removeFromTop (titleHeight - 6);
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 1));
     b.removeFromTop (6);
-    viewport.setBounds (b);
+    viewport.setBounds (b.withTrimmedBottom (16));  // Not under the corner (native plugin views would cover it)
     resizeCorner->setBounds (getLocalBounds().removeFromBottom (22).removeFromRight (22));
     resizeCorner->toFront (false);
 }
