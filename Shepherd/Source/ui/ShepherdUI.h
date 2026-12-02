@@ -233,6 +233,7 @@ private:
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
     std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
+    KeyboardPanel::Layout keyboardLayout = KeyboardPanel::Layout::keys;  // Its layout (kept while hidden)
 
     std::unique_ptr<DeviceDefinitions> deviceDefinitions;
     Push2Device push;

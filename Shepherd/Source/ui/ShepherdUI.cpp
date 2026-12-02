@@ -8,35 +8,10 @@
 
 #include "ShepherdUI.h"
 #include "push/Push2SimulatorWindow.h"
+#include "PadLayouts.h"
 
 using namespace ShepherdUIHelpers;
 
-namespace MidiNoteNames
-{
-    /** Note 60 is C3 (as the Python controller and the clip editor). */
-    inline juce::String name (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 3); }
-    inline juce::String pitchClass (int note) { return juce::MidiMessage::getMidiNoteName (note, true, false, 3); }
-}
-
-/** The scales of the Push 2 melodic mode (the notes in the scale are white, the others off). The Python controller had
-    the major scale only; Scale cycles them. */
-struct PushScales
-{
-    juce::String name;
-    std::vector<int> intervals;
-    bool contains (int relativeNote) const { return std::find (intervals.begin(), intervals.end(), relativeNote) != intervals.end(); }
-
-    static const std::vector<PushScales>& all()
-    {
-        static const std::vector<PushScales> scales {
-            { "Major", { 0, 2, 4, 5, 7, 9, 11 } }, { "Minor", { 0, 2, 3, 5, 7, 8, 10 } },
-            { "Dorian", { 0, 2, 3, 5, 7, 9, 10 } }, { "Mixolydian", { 0, 2, 4, 5, 7, 9, 10 } },
-            { "Harmonic minor", { 0, 2, 3, 5, 7, 8, 11 } }, { "Major pentatonic", { 0, 2, 4, 7, 9 } },
-            { "Minor pentatonic", { 0, 3, 5, 7, 10 } }, { "Blues", { 0, 3, 5, 6, 7, 10 } },
-            { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } } };
-        return scales;
-    }
-};
 
 //==============================================================================
 // ClipGrid
@@ -364,7 +339,7 @@ void ShepherdUI::resized()
     if (keyboardPanel != nullptr)
     {
         // The keyboard at the bottom, below the grid and the scene buttons
-        keyboardPanel->setBounds (b.removeFromBottom (juce::jlimit (140, 220, getHeight() * 22 / 100)).expanded (4, 0).withBottom (getHeight()));
+        keyboardPanel->setBounds (b.removeFromBottom (keyboardPanel->getPreferredHeight (getHeight())).expanded (4, 0).withBottom (getHeight()));
         b.removeFromBottom (gap);
     }
     auto right = b.removeFromRight (juce::jlimit (70, 110, b.getWidth() / 11));
@@ -607,6 +582,8 @@ void ShepherdUI::update()
     const bool recordLatched = latchedModifier == Modifier::record && ! recordButton.isPressed();
     recordButton.setLed (anyRecording || recordButton.isPressed() || recordLatched ? ShepherdColours::red : ShepherdColours::control, recordLatched);
     keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
+    if (keyboardPanel != nullptr)
+        keyboardPanel->setPlayingNotes (ShepherdColours::trackColour (selectedTrack), [this] (int note) { return sequencer.isMonitoredNoteOn (note); });
     mixerButton.setLed (isMixerOpen() ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     metronomeButton.setLed ((bool) sess.getProperty (ShepherdIDs::metronomeOn, true) ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     const int fixedLength = sess.getProperty (ShepherdIDs::fixedLengthRecordingBars, 0);
@@ -784,8 +761,8 @@ void ShepherdUI::pushButtonPressed (int cc)
         case Push2::scale:
             if (pushPadMode == PushPadMode::melodic)
             {
-                scaleIndex = (scaleIndex + (shift ? (int) PushScales::all().size() - 1 : 1)) % (int) PushScales::all().size();
-                notify ("Scale: " + MidiNoteNames::pitchClass (melodicRootNote) + " " + PushScales::all()[(size_t) scaleIndex].name);
+                scaleIndex = (scaleIndex + (shift ? (int) PadScales::all().size() - 1 : 1)) % (int) PadScales::all().size();
+                notify ("Scale: " + MidiNoteNames::pitchClass (melodicRootNote) + " " + PadScales::all()[(size_t) scaleIndex].name);
                 update();
             }
             return;
@@ -944,7 +921,7 @@ int ShepherdUI::pushPadNote (int track, int scene) const
     const int i = scene, j = track;
     switch (pushPadMode)
     {
-        case PushPadMode::melodic: return melodicRootNote + (7 - i) * 5 + j;  // Rows a fourth apart
+        case PushPadMode::melodic: return PadLayouts::melodicNote (melodicRootNote, j, 7 - i);  // Rows a fourth apart
         case PushPadMode::rhythmic:
         {
             // The 4x4 grid at the bottom left (36..51, as drum racks), then 3 more banks of 16
@@ -967,16 +944,16 @@ juce::Colour ShepherdUI::pushNotePadColour (int track, int scene) const
     for (const auto& playing : pushPadNotesPlaying)
         if (playing.second == note)
             return ShepherdColours::green;  // NOTE_ON_COLOR
+    if (sequencer.isMonitoredNoteOn (note))
+        return ShepherdColours::green;  // Played by the selected track (its clips or its input), as the Python controller
     const auto trackColour = ShepherdColours::trackColour (selectedTrack);
     switch (pushPadMode)
     {
         case PushPadMode::melodic:
         {
             // The root notes in the track colour, the other notes of the scale white, the ones out of it off
-            const int relative = ((note - melodicRootNote) % 12 + 12) % 12;
-            if (relative == 0)
-                return trackColour;
-            return PushScales::all()[(size_t) scaleIndex].contains (relative) ? ShepherdColours::white : ShepherdColours::black;
+            const auto kind = PadLayouts::melodicKind (note, melodicRootNote, scaleIndex);
+            return kind == PadLayouts::Kind::root ? trackColour : kind == PadLayouts::Kind::inScale ? ShepherdColours::white : ShepherdColours::black;
         }
         case PushPadMode::rhythmic:
             return scene >= 4 && track < 4 ? trackColour : ShepherdColours::grayLight;
@@ -994,7 +971,7 @@ juce::String ShepherdUI::pushPadModeText() const
         case PushPadMode::melodic:
             return "Melodic: " + MidiNoteNames::name (pushPadNote (0, 7)) + " to " + MidiNoteNames::name (pushPadNote (7, 0)) + ", "
                    + MidiNoteNames::pitchClass (melodicRootNote)
-                   + " " + PushScales::all()[(size_t) scaleIndex].name;
+                   + " " + PadScales::all()[(size_t) scaleIndex].name;
         case PushPadMode::rhythmic: return "Rhythmic: notes 36 to 99";
         case PushPadMode::slices: return "Slices: notes " + juce::String (sliceStartNote) + " to " + juce::String (sliceStartNote + 63);
         case PushPadMode::clips: break;
@@ -1592,7 +1569,15 @@ void ShepherdUI::showKeyboard (bool shouldShow)
         return;
     if (shouldShow)
     {
-        keyboardPanel = std::make_unique<KeyboardPanel>();
+        keyboardPanel = std::make_unique<KeyboardPanel> (keyboardLayout);
+        keyboardPanel->onLayoutChanged = [this]
+        {
+            // Its height changes
+            keyboardLayout = keyboardPanel->getLayout();
+            resized();
+            for (auto& panel : floatingPanels)
+                panel->toFront (false);
+        };
         keyboardPanel->onMidiMessage = [this] (const juce::MidiMessage& message) { sequencer.addOnScreenKeyboardMessage (message); };
         addAndMakeVisible (*keyboardPanel);
         notify ("Keyboard: plays track " + juce::String (selectedTrack + 1));
@@ -1987,6 +1972,12 @@ void ShepherdUI::setUpDebugHooks()
         run (13800, notesProbe, "after upper row 1");
     }
    #endif
+    // SHEPHERD_DEBUG_KEYBOARD=keys|4x4|8x8: shows the on-screen keyboard with that layout
+    if (const auto keys = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_KEYBOARD", {}); keys.isNotEmpty())
+    {
+        keyboardLayout = keys == "4x4" ? KeyboardPanel::Layout::pads4x4 : keys == "8x8" ? KeyboardPanel::Layout::pads8x8 : KeyboardPanel::Layout::keys;
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->showKeyboard (true); });
+    }
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MIXER", {}) == "1")
         juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleMixer(); });
     if (trackPanel > 0 && juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PLUGIN_UI", {}) == "1")

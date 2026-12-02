@@ -248,9 +248,12 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 - Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
   plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
   press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys and Mixer.
-- Keys shows an on-screen keyboard at the bottom (multitouch, velocity from where the key is touched, octave
-  buttons). It is the "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it,
-  and clips recording record it.
+- Keys shows an on-screen keyboard at the bottom (multitouch, velocity from where the key is touched). It is the
+  "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it, and clips recording
+  record it. Its layout button switches between a piano keyboard (octave buttons), 4x4 drum pads (36 to 51 as the Push
+  2 rhythmic mode, octave buttons move banks of 16) and 8x8 melodic pads (rows a fourth apart as the Push 2 melodic
+  mode, with root note and scale), and the panel is as tall as the layout needs. The notes the selected track is
+  playing (its clips and its input) light up on the keys and pads, and on the Push 2 pads in its note modes.
 - Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,
   quantization, BPM multiplier, view scale, grid, view; selected note: note, start, duration, micro time, chance,
   velocity; generator: algorithm and its parameters, tap the first knob to generate) and buttons (play, record,

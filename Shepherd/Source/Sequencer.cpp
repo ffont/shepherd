@@ -1122,6 +1122,26 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
     sendMidiDeviceOutputBuffers();
     
     // 11) -------------------------------------------------------------------------------------------------
+    // The notes of the monitored track, for the UI (also without the monitoring MIDI output, e.g. on iOS)
+    if (activeUiNotesMonitoringTrack != lastMonitoredTrack){
+        lastMonitoredTrack = activeUiNotesMonitoringTrack;
+        for (auto& bits: monitoredNotes) bits.store(0, std::memory_order_relaxed);
+    }
+    if (activeUiNotesMonitoringTrack != ""){
+        auto track = getTrackWithUUID(activeUiNotesMonitoringTrack);
+        auto buffer = track != nullptr ? track->getLastSliceMidiBuffer() : nullptr;
+        if (buffer != nullptr){
+            for (auto event: *buffer){
+                auto msg = event.getMessage();
+                if (msg.isNoteOnOrOff() && msg.getChannel() == track->getMidiOutputChannel()){
+                    const int note = msg.getNoteNumber();
+                    const juce::uint32 bit = 1u << (note % 32);
+                    if (msg.isNoteOn()) monitoredNotes[(size_t) (note / 32)].fetch_or(bit, std::memory_order_relaxed);
+                    else monitoredNotes[(size_t) (note / 32)].fetch_and(~bit, std::memory_order_relaxed);
+                }
+            }
+        }
+    }
     if ((notesMonitoringMidiOutput != nullptr) && (activeUiNotesMonitoringTrack != "")){
         auto track = getTrackWithUUID(activeUiNotesMonitoringTrack);
         if (track != nullptr){

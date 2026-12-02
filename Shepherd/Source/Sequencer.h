@@ -99,6 +99,13 @@ public:
         keyboard" input device: the tracks monitoring their input play it, and clips recording record it. */
     void addOnScreenKeyboardMessage (const juce::MidiMessage& message);
 
+    /** The notes the track monitored by the UI (the selected one) is playing now (its clips and its input), as the
+        notes monitoring MIDI output. Any thread. */
+    bool isMonitoredNoteOn (int note) const
+    {
+        return juce::isPositiveAndBelow (note, 128) && (monitoredNotes[(size_t) (note / 32)].load (std::memory_order_relaxed) & (1u << (note % 32))) != 0;
+    }
+
     // Other useful public functions
     juce::File getDataLocation();
     bool shouldRenderWithInternalSynth() { return renderWithInternalSynth;}
@@ -204,6 +211,8 @@ private:
     // Tracks
     std::unique_ptr<TrackList> tracks;
     juce::String activeUiNotesMonitoringTrack = "";
+    std::array<std::atomic<juce::uint32>, 4> monitoredNotes {};  // 128 bits: the notes on (see isMonitoredNoteOn)
+    juce::String lastMonitoredTrack;
     Track* getTrackWithUUID(juce::String trackUUID);
     
     // Scenes

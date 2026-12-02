@@ -7,33 +7,207 @@
 */
 
 #include "KeyboardPanel.h"
+#include "PadLayouts.h"
 
-KeyboardPanel::KeyboardPanel()
+namespace
 {
-    keyboardState.addListener (this);
-    keyboard.setMidiChannel (midiChannel);
-    keyboard.setVelocity (0.8f, true);  // From where the key is touched
-    keyboard.setScrollButtonsVisible (false);
-    keyboard.setWantsKeyboardFocus (false);
-    keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe8e8e8));
-    keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, ShepherdColours::panel);
-    keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, ShepherdColours::grayDark);
-    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, juce::Colours::transparentBlack);
-    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, ShepherdColours::orange.withAlpha (0.85f));
-    keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
-    keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, ShepherdColours::control);
-    addAndMakeVisible (keyboard);
+    const juce::Colour playingColour = ShepherdColours::green;  // As the Push 2 pads (NOTE_ON_COLOR)
+}
 
-    octaveDownButton.onTap = [this] { setOctave (octave - 1); };
-    octaveUpButton.onTap = [this] { setOctave (octave + 1); };
-    addAndMakeVisible (octaveDownButton);
-    addAndMakeVisible (octaveUpButton);
-    octaveLabel.setJustificationType (juce::Justification::centred);
-    octaveLabel.setColour (juce::Label::textColourId, ShepherdColours::white);
-    octaveLabel.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-    octaveLabel.setInterceptsMouseClicks (false, false);
-    addAndMakeVisible (octaveLabel);
-    setOctave (octave);
+//==============================================================================
+/** The piano keyboard, with the notes being played (by the track) shown. */
+class KeyboardPanel::Keyboard : public juce::MidiKeyboardComponent
+{
+public:
+    explicit Keyboard (juce::MidiKeyboardState& state) : juce::MidiKeyboardComponent (state, horizontalKeyboard) {}
+
+    std::bitset<128> playing;
+
+    void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour) override
+    {
+        juce::MidiKeyboardComponent::drawWhiteNote (note, g, area, isDown, isOver, lineColour, textColour);
+        if (playing[(size_t) note] && ! isDown)
+        {
+            g.setColour (playingColour.withAlpha (0.7f));
+            g.fillRect (area.reduced (1.0f, 0.0f).withTrimmedTop (area.getHeight() * 0.55f));
+        }
+    }
+
+    void drawBlackNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour fill) override
+    {
+        juce::MidiKeyboardComponent::drawBlackNote (note, g, area, isDown, isOver, fill);
+        if (playing[(size_t) note] && ! isDown)
+        {
+            g.setColour (playingColour.withAlpha (0.85f));
+            g.fillRect (area.reduced (area.getWidth() * 0.15f, 0.0f).withTrimmedTop (area.getHeight() * 0.45f).withTrimmedBottom (area.getHeight() * 0.08f));
+        }
+    }
+};
+
+//==============================================================================
+/** A grid of pads (4x4 or 8x8) playing notes: several at once (each touch plays the pad where it started), the velocity
+    from where the pad is touched (stronger towards the bottom). */
+class KeyboardPanel::Pads : public juce::Component
+{
+public:
+    explicit Pads (KeyboardPanel& ownerToUse) : owner (ownerToUse) {}
+
+    int size = 8;
+    std::bitset<128> playing;
+    juce::Colour trackColour = ShepherdColours::orange;
+
+    std::function<void (int note, float velocity)> onNoteOn;
+    std::function<void (int note)> onNoteOff;
+
+    /** Releases the pads being pressed. */
+    void releaseAll()
+    {
+        for (const auto& touch : touches)
+            if (onNoteOff)
+                onNoteOff (touch.second);
+        touches.clear();
+        repaint();
+    }
+
+    juce::Rectangle<float> gridArea() const
+    {
+        // Square pads, as big as they fit, centred
+        const auto bounds = getLocalBounds().toFloat();
+        const float padSize = juce::jmin (bounds.getWidth() / (float) size, bounds.getHeight() / (float) size);
+        return juce::Rectangle<float> (padSize * (float) size, padSize * (float) size).withCentre (bounds.getCentre());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = gridArea();
+        const float padSize = area.getWidth() / (float) size;
+        std::set<int> pressed;
+        for (const auto& touch : touches)
+            pressed.insert (touch.second);
+        for (int row = 0; row < size; ++row)
+        {
+            for (int column = 0; column < size; ++column)
+            {
+                const int rowFromBottom = size - 1 - row;
+                const int note = owner.padNote (column, rowFromBottom);
+                const auto pad = juce::Rectangle<float> (area.getX() + padSize * (float) column, area.getY() + padSize * (float) row, padSize, padSize).reduced (3.0f);
+                if (! juce::isPositiveAndBelow (note, 128))
+                {
+                    g.setColour (ShepherdColours::black);
+                    g.fillRoundedRectangle (pad, 4.0f);
+                    continue;
+                }
+                juce::Colour colour;
+                if (size == 4)
+                {
+                    colour = ShepherdColours::darker1 (trackColour);
+                }
+                else
+                {
+                    const auto kind = PadLayouts::melodicKind (note, owner.melodicRoot, owner.scaleIndex);
+                    colour = kind == PadLayouts::Kind::root ? trackColour : kind == PadLayouts::Kind::inScale ? juce::Colour (0xffd0d0d0) : ShepherdColours::panel;
+                }
+                if (playing[(size_t) note] || pressed.count (note) > 0)
+                    colour = playingColour;
+                g.setColour (colour);
+                g.fillRoundedRectangle (pad, 4.0f);
+                g.setColour (pressed.count (note) > 0 ? ShepherdColours::white : ShepherdColours::control);
+                g.drawRoundedRectangle (pad, 4.0f, pressed.count (note) > 0 ? 2.0f : 1.0f);
+                // Note names: on all the drum pads, on the root notes of the melodic pads
+                const bool showName = size == 4 || PadLayouts::melodicKind (note, owner.melodicRoot, owner.scaleIndex) == PadLayouts::Kind::root;
+                if (showName && padSize >= 34.0f)
+                {
+                    g.setColour (colour.getPerceivedBrightness() > 0.6f ? ShepherdColours::black : ShepherdColours::white);
+                    g.setFont (juce::Font (juce::FontOptions (juce::jlimit (9.0f, 13.0f, padSize * 0.2f))));
+                    g.drawText (size == 4 ? juce::String (note) + " " + MidiNoteNames::name (note) : MidiNoteNames::name (note),
+                                pad.reduced (4.0f, 3.0f), juce::Justification::bottomLeft, false);
+                }
+            }
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto area = gridArea();
+        if (! area.contains (e.position))
+            return;
+        const float padSize = area.getWidth() / (float) size;
+        const int column = juce::jlimit (0, size - 1, (int) ((e.position.x - area.getX()) / padSize));
+        const int row = juce::jlimit (0, size - 1, (int) ((e.position.y - area.getY()) / padSize));
+        const int note = owner.padNote (column, size - 1 - row);
+        if (! juce::isPositiveAndBelow (note, 128))
+            return;
+        // Velocity from where the pad is touched (0.3 at the top to 1 at the bottom)
+        const float withinPad = (e.position.y - (area.getY() + padSize * (float) row)) / padSize;
+        touches[e.source.getIndex()] = note;
+        if (onNoteOn)
+            onNoteOn (note, juce::jlimit (0.3f, 1.0f, 0.3f + 0.7f * withinPad));
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const auto it = touches.find (e.source.getIndex());
+        if (it == touches.end())
+            return;
+        const int note = it->second;
+        touches.erase (it);
+        if (onNoteOff)
+            onNoteOff (note);
+        repaint();
+    }
+
+private:
+    KeyboardPanel& owner;
+    std::map<int, int> touches;  // Mouse source -> note
+};
+
+//==============================================================================
+
+KeyboardPanel::KeyboardPanel (Layout initialLayout)
+{
+    keyboard = std::make_unique<Keyboard> (keyboardState);
+    keyboardState.addListener (this);
+    keyboard->setMidiChannel (midiChannel);
+    keyboard->setVelocity (0.8f, true);  // From where the key is touched
+    keyboard->setScrollButtonsVisible (false);
+    keyboard->setWantsKeyboardFocus (false);
+    keyboard->setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe8e8e8));
+    keyboard->setColour (juce::MidiKeyboardComponent::blackNoteColourId, ShepherdColours::panel);
+    keyboard->setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, ShepherdColours::grayDark);
+    keyboard->setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, juce::Colours::transparentBlack);
+    keyboard->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, ShepherdColours::orange.withAlpha (0.85f));
+    keyboard->setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
+    keyboard->setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, ShepherdColours::control);
+    addChildComponent (*keyboard);
+
+    pads = std::make_unique<Pads> (*this);
+    pads->onNoteOn = [this] (int note, float velocity) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOn (midiChannel, note, velocity)); };
+    pads->onNoteOff = [this] (int note) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOff (midiChannel, note)); };
+    addChildComponent (*pads);
+
+    layoutButton.onTap = [this]
+    {
+        setLayout (layout == Layout::keys ? Layout::pads4x4 : layout == Layout::pads4x4 ? Layout::pads8x8 : Layout::keys);
+    };
+    octaveDownButton.onTap = [this] { octave (-1); };
+    octaveUpButton.onTap = [this] { octave (1); };
+    rootButton.onTap = [this] { allNotesOff(); melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot + 1); updateLabels(); };
+    rootButton.onLongPress = [this] { allNotesOff(); melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot - 1); updateLabels(); };
+    scaleButton.onTap = [this] { scaleIndex = (scaleIndex + 1) % (int) PadScales::all().size(); updateLabels(); };
+    for (auto* button : { &layoutButton, &octaveDownButton, &octaveUpButton, &rootButton, &scaleButton })
+        addAndMakeVisible (button);
+    rangeLabel.setJustificationType (juce::Justification::centred);
+    rangeLabel.setColour (juce::Label::textColourId, ShepherdColours::white);
+    rangeLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+    rangeLabel.setMinimumHorizontalScale (0.6f);
+    rangeLabel.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (rangeLabel);
+
+    layout = initialLayout;
+    setLayout (initialLayout);
+    keyboard->setAvailableRange (keysOctave * 12, 127);
+    updateLabels();
 }
 
 KeyboardPanel::~KeyboardPanel()
@@ -45,6 +219,109 @@ KeyboardPanel::~KeyboardPanel()
 void KeyboardPanel::allNotesOff()
 {
     keyboardState.allNotesOff (midiChannel);
+    if (pads != nullptr)
+        pads->releaseAll();
+}
+
+void KeyboardPanel::setLayout (Layout newLayout)
+{
+    const bool changed = newLayout != layout;
+    allNotesOff();
+    layout = newLayout;
+    keyboard->setVisible (layout == Layout::keys);
+    pads->setVisible (layout != Layout::keys);
+    pads->size = layout == Layout::pads4x4 ? 4 : 8;
+    rootButton.setVisible (layout == Layout::pads8x8);
+    scaleButton.setVisible (layout == Layout::pads8x8);
+    layoutButton.setLabel (layout == Layout::keys ? "Keys" : layout == Layout::pads4x4 ? "4x4" : "8x8");
+    layoutButton.setLed (ShepherdColours::grayLight.darker (0.4f));
+    updateLabels();
+    resized();
+    if (changed && onLayoutChanged)
+        onLayoutChanged();
+}
+
+int KeyboardPanel::getPreferredHeight (int windowHeight) const
+{
+    switch (layout)
+    {
+        case Layout::keys:    return juce::jlimit (140, 220, windowHeight * 22 / 100);
+        case Layout::pads4x4: return juce::jlimit (200, 300, windowHeight * 32 / 100);
+        case Layout::pads8x8: return juce::jlimit (320, 520, windowHeight * 50 / 100);
+    }
+    return 200;
+}
+
+void KeyboardPanel::setPlayingNotes (juce::Colour trackColour, std::function<bool (int)> isNotePlaying)
+{
+    std::bitset<128> playing;
+    for (int note = 0; note < 128; ++note)
+        playing[(size_t) note] = isNotePlaying (note);
+    if (playing != keyboard->playing)
+    {
+        keyboard->playing = playing;
+        keyboard->repaint();
+    }
+    if (playing != pads->playing || trackColour != pads->trackColour)
+    {
+        pads->playing = playing;
+        pads->trackColour = trackColour;
+        pads->repaint();
+    }
+}
+
+int KeyboardPanel::padNote (int column, int rowFromBottom) const
+{
+    if (layout == Layout::pads4x4)
+        return PadLayouts::drumNote (drumBankStart, column, rowFromBottom);
+    return PadLayouts::melodicNote (melodicRoot, column, rowFromBottom);
+}
+
+void KeyboardPanel::octave (int direction)
+{
+    // The notes change: release the ones being played so that no note stays on
+    allNotesOff();
+    switch (layout)
+    {
+        case Layout::keys:
+            keysOctave = juce::jlimit (0, 9, keysOctave + direction);
+            // The keys start at the octave's C (without scroll buttons the keyboard starts at the start of its range)
+            keyboard->setAvailableRange (keysOctave * 12, 127);
+            break;
+        case Layout::pads4x4: drumBankStart = juce::jlimit (0, 112, drumBankStart + 16 * direction); break;
+        case Layout::pads8x8: melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot + 12 * direction); break;
+    }
+    updateLabels();
+}
+
+void KeyboardPanel::updateLabels()
+{
+    juce::String text;
+    bool canGoDown = true, canGoUp = true;
+    switch (layout)
+    {
+        case Layout::keys:
+            text = MidiNoteNames::name (keysOctave * 12);  // Note 60 is C3, as in the clip editor
+            canGoDown = keysOctave > 0;
+            canGoUp = keysOctave < 9;
+            break;
+        case Layout::pads4x4:
+            text = juce::String (drumBankStart) + "-" + juce::String (drumBankStart + 15);
+            canGoDown = drumBankStart > 0;
+            canGoUp = drumBankStart < 112;
+            break;
+        case Layout::pads8x8:
+            text = MidiNoteNames::pitchClass (melodicRoot) + " " + PadScales::all()[(size_t) scaleIndex].name + "\n" + MidiNoteNames::name (melodicRoot);
+            canGoDown = melodicRoot >= 12;
+            canGoUp = melodicRoot + 12 <= 127 - 39;
+            break;
+    }
+    rangeLabel.setText (text, juce::dontSendNotification);
+    octaveDownButton.setEnabledLook (canGoDown);
+    octaveUpButton.setEnabledLook (canGoUp);
+    scaleButton.setLabel ("Scale");
+    if (pads != nullptr)
+        pads->repaint();
 }
 
 void KeyboardPanel::handleNoteOn (juce::MidiKeyboardState*, int channel, int note, float velocity)
@@ -59,18 +336,6 @@ void KeyboardPanel::handleNoteOff (juce::MidiKeyboardState*, int channel, int no
         onMidiMessage (juce::MidiMessage::noteOff (channel, note, velocity));
 }
 
-void KeyboardPanel::setOctave (int newOctave)
-{
-    // The visible keys change: release the ones being played so that no note stays on
-    octave = juce::jlimit (0, 9, newOctave);
-    allNotesOff();
-    // The keys start at the octave's C (without scroll buttons the keyboard starts at the start of its range)
-    keyboard.setAvailableRange (octave * 12, 127);
-    octaveLabel.setText (juce::MidiMessage::getMidiNoteName (octave * 12, true, true, 3), juce::dontSendNotification);  // Note 60 is C3, as in the clip editor
-    octaveDownButton.setEnabledLook (octave > 0);
-    octaveUpButton.setEnabledLook (octave < 9);
-}
-
 void KeyboardPanel::paint (juce::Graphics& g)
 {
     g.setColour (ShepherdColours::panel.darker (0.3f));
@@ -82,16 +347,30 @@ void KeyboardPanel::paint (juce::Graphics& g)
 void KeyboardPanel::resized()
 {
     auto b = getLocalBounds().reduced (8);
+    // Controls on the left: layout, octave up, the range, octave down (and root and scale in the melodic pads)
     auto controls = b.removeFromLeft (juce::jlimit (64, 90, b.getWidth() / 12));
     b.removeFromLeft (8);
-    const int buttonHeight = (controls.getHeight() - 8) / 3;
+    const bool melodic = layout == Layout::pads8x8;
+    const int numButtons = melodic ? 5 : 3;
+    const int labelHeight = melodic ? 36 : 24;
+    const int buttonHeight = juce::jmin (60, (controls.getHeight() - labelHeight - 4 * numButtons) / numButtons);
+    layoutButton.setBounds (controls.removeFromTop (buttonHeight));
+    controls.removeFromTop (4);
     octaveUpButton.setBounds (controls.removeFromTop (buttonHeight));
     controls.removeFromTop (4);
-    octaveDownButton.setBounds (controls.removeFromBottom (buttonHeight));
-    controls.removeFromBottom (4);
-    octaveLabel.setBounds (controls);
+    rangeLabel.setBounds (controls.removeFromTop (labelHeight));
+    controls.removeFromTop (4);
+    octaveDownButton.setBounds (controls.removeFromTop (buttonHeight));
+    controls.removeFromTop (4);
+    if (melodic)
+    {
+        rootButton.setBounds (controls.removeFromTop (buttonHeight));
+        controls.removeFromTop (4);
+        scaleButton.setBounds (controls.removeFromTop (buttonHeight));
+    }
 
     // About two and a half octaves on an iPad, from the lowest C
-    keyboard.setBounds (b);
-    keyboard.setKeyWidth (juce::jlimit (30.0f, 64.0f, (float) b.getWidth() / 17.0f));
+    keyboard->setBounds (b);
+    keyboard->setKeyWidth (juce::jlimit (30.0f, 64.0f, (float) b.getWidth() / 17.0f));
+    pads->setBounds (b);
 }
