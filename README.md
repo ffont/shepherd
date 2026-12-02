@@ -251,7 +251,7 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
 - Keys shows an on-screen keyboard over the bottom of the clip grid, as the other panels (one panel at a time; multitouch, velocity from where the key is touched). It is the
   "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it, and clips recording
   record it. Its layout button switches between a piano keyboard (octave buttons), 4x4 drum pads (36 to 51 as the Push
-  2 rhythmic mode, octave buttons move banks of 16) and melodic pads (8 rows of square pads, as many columns as fit up to 16; rows a fourth apart as the Push 2 melodic
+  2 rhythmic mode, octave buttons move banks of 16) and Grid melodic pads (8 rows of square pads, as many columns as fit up to 16; rows a fourth apart as the Push 2 melodic
   mode, with root note and scale), and the panel is as tall as the layout needs. The notes the selected track is
   playing (its clips and its input) light up on the keys and pads, and on the Push 2 pads in its note modes.
 - Clip editor (slides up from the bottom): the options of the Push2 clip edit mode on the knobs (clip: clip, length,

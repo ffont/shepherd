@@ -242,7 +242,7 @@ void KeyboardPanel::setLayout (Layout newLayout)
     pads->rows = layout == Layout::pads4x4 ? 4 : 8;
     rootButton.setVisible (layout == Layout::pads16x8);
     scaleButton.setVisible (layout == Layout::pads16x8);
-    layoutButton.setLabel (layout == Layout::keys ? "Keys" : layout == Layout::pads4x4 ? "4x4" : "16x8");
+    layoutButton.setLabel (layout == Layout::keys ? "Keys" : layout == Layout::pads4x4 ? "4x4" : "Grid");
     layoutButton.setLed (ShepherdColours::grayLight.darker (0.4f));
     updateLabels();
     resized();
@@ -388,7 +388,6 @@ void KeyboardPanel::resized()
     {
         // Square pads as tall as the rows: as many columns as fit (8 to 16)
         pads->columns = juce::jlimit (8, 16, b.getHeight() > 0 ? b.getWidth() * pads->rows / b.getHeight() : 16);
-        layoutButton.setLabel (juce::String (pads->columns) + "x8");
         pads->repaint();
     }
 }
