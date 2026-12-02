@@ -7,6 +7,7 @@
 */
 
 #include "ShepherdUI.h"
+#include "push/Push2SimulatorWindow.h"
 
 using namespace ShepherdUIHelpers;
 
@@ -129,6 +130,24 @@ void ClipGrid::mouseUp (const juce::MouseEvent& e)
     repaint();
     // A tap on the pad where the touch started (long presses were handled already)
     if (touch.pad.x >= 0 && ! touch.longPressed && padAt (e.position) == touch.pad && onPadTapped)
+        onPadTapped (touch.pad.x, touch.pad.y);
+}
+
+void ClipGrid::padDown (int track, int scene, int source)
+{
+    touches[source] = { { track, scene }, nowSeconds(), false };
+    repaint();
+}
+
+void ClipGrid::padUp (int source)
+{
+    const auto it = touches.find (source);
+    if (it == touches.end())
+        return;
+    const auto touch = it->second;
+    touches.erase (it);
+    repaint();
+    if (touch.pad.x >= 0 && ! touch.longPressed && onPadTapped)
         onPadTapped (touch.pad.x, touch.pad.y);
 }
 
@@ -273,6 +292,10 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 
     if (audioEngine != nullptr)
         audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
+    setUpPush();
+   #if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu (this);
+   #endif
     setUpDebugHooks();
     // Select the first track (only the selected track monitors its input, as in the Push2 controller)
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->selectTrack (0); });
@@ -283,6 +306,11 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 ShepherdUI::~ShepherdUI()
 {
     stopTimer();
+   #if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu (nullptr);
+   #endif
+    pushSimulator.reset();
+    push.setTransport (nullptr);
     debugStressTimer.reset();
     if (audioEngine != nullptr)
         audioEngine->onMessage = nullptr;
@@ -528,6 +556,7 @@ void ShepherdUI::update()
             anyRecording = anyRecording || clip.isRecordingOrCued();
         }
     }
+    updatePushPads (pads);
     grid.setPads (std::move (pads), pulsePhase);
 
     // Buttons
@@ -566,7 +595,218 @@ void ShepherdUI::update()
     else
         positionLabel.setText (juce::String ((int) (position / meter) + 1) + "." + juce::String ((int) std::fmod (position, (double) meter) + 1),
                                juce::dontSendNotification);
+    updatePush (knobInfo);
 }
+
+//==============================================================================
+// Push 2
+
+void ShepherdUI::setUpPush()
+{
+    push.onPadPressed = [this] (int track, int scene, int) { grid.padDown (track, scene, 10000 + track + 8 * scene); };
+    push.onPadReleased = [this] (int track, int scene) { grid.padUp (10000 + track + 8 * scene); };
+    push.onButtonPressed = [this] (int cc) { pushButtonPressed (cc); };
+    push.onButtonReleased = [this] (int cc) { pushButtonReleased (cc); };
+    push.onEncoderRotated = [this] (int encoder, int increment) { pushEncoderRotated (encoder, increment); };
+    push.onEncoderTouched = [this] (int encoder, bool touched)
+    {
+        // Shift + touch: tap the knob (e.g. save or load a session in the setup page)
+        if (touched && encoder < 8 && push.isButtonPressed (Push2::shift))
+            knobTapped (encoder);
+    };
+}
+
+LedButton* ShepherdUI::ledButtonForPushButton (int cc)
+{
+    switch (cc)
+    {
+        case Push2::play:         return &playButton;
+        case Push2::record:       return &recordButton;
+        case Push2::metronome:    return &metronomeButton;
+        case Push2::fixedLength:  return &fixedLengthButton;
+        case Push2::setup:        return &setupButton;
+        case Push2::deleteButton: return &clearButton;
+        case Push2::doubleLoop:   return &doubleButton;
+        case Push2::quantize:     return &quantizeButton;
+        case Push2::undo:         return &undoButton;
+        case Push2::duplicate:    return &duplicateButton;
+        case Push2::note:         return &keysButton;
+        case Push2::mix:          return &mixerButton;
+        default: break;
+    }
+    if (cc >= Push2::scene1_4 && cc <= Push2::scene1_32t)
+        return &sceneButtons[(size_t) (Push2::scene1_32t - cc)];
+    return nullptr;
+}
+
+void ShepherdUI::pushButtonPressed (int cc)
+{
+    // The same as pressing the button of the window
+    if (auto* button = ledButtonForPushButton (cc))
+        button->press();
+    else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8)
+        trackButtons[(size_t) (cc - Push2::lowerRow1)].press();
+    else if (cc == Push2::tapTempo)
+    {
+        // The tempo of the last taps (as the Python controller)
+        const double now = nowSeconds();
+        tapTempoTimes.push_back (now);
+        if (tapTempoTimes.size() > 4)
+            tapTempoTimes.erase (tapTempoTimes.begin());
+        if (tapTempoTimes.size() >= 3 && now - tapTempoTimes[tapTempoTimes.size() - 2] < 2.0)
+        {
+            const double bpm = 60.0 * (double) (tapTempoTimes.size() - 1) / (tapTempoTimes.back() - tapTempoTimes.front());
+            if (bpm >= 30.0 && bpm <= 300.0)
+            {
+                sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String ((int) bpm) });
+                notify ("Tempo: " + juce::String ((int) bpm) + " bpm");
+            }
+        }
+    }
+    update();
+}
+
+void ShepherdUI::pushButtonReleased (int cc)
+{
+    if (auto* button = ledButtonForPushButton (cc))
+        button->release();
+    else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8)
+        trackButtons[(size_t) (cc - Push2::lowerRow1)].release();
+    update();
+}
+
+void ShepherdUI::pushEncoderRotated (int encoder, int increment)
+{
+    if (encoder < 8)
+    {
+        knobIncrement (encoder, increment);
+        return;
+    }
+    const auto sess = session();
+    if (encoder == Push2::tempoEncoder)
+    {
+        if (push.isButtonPressed (Push2::shift))
+        {
+            const int meter = juce::jmax (1, (int) sess.getProperty (ShepherdIDs::meter, 4) + increment);
+            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_METER, { juce::String (meter) });
+            notify ("Meter: " + juce::String (meter) + " beats");
+        }
+        else
+        {
+            const double bpm = juce::jmax (10.0, (double) sess.getProperty (ShepherdIDs::bpm, 120.0) + increment);
+            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (bpm) });
+            notify ("Tempo: " + juce::String ((int) bpm) + " bpm");
+        }
+    }
+    else if (encoder == Push2::masterEncoder && audioEngine != nullptr)
+    {
+        const float db = juce::jlimit (MixerPanel::minimumDb, MixerPanel::maximumDb, juce::jmax (MixerPanel::minimumDb, audioEngine->getMasterGain()) + 0.5f * (float) increment);
+        audioEngine->setMasterGain (db <= MixerPanel::minimumDb ? -100.0f : db);
+        notify ("Master volume: " + MixerPanel::dbText (db) + " dB");
+    }
+    update();
+}
+
+void ShepherdUI::updatePushPads (const std::array<std::array<ClipGrid::Pad, 8>, 8>& pads)
+{
+    for (int scene = 0; scene < 8; ++scene)
+        for (int track = 0; track < 8; ++track)
+        {
+            const auto& pad = pads[(size_t) scene][(size_t) track];
+            push.setPadColour (track, scene, pad.colour, pad.pulse);
+        }
+}
+
+void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInfo)
+{
+    // The buttons: the colours of the window's buttons (unlit: dim, lit grays: white)
+    auto pushColour = [] (juce::Colour colour)
+    {
+        if (colour == ShepherdColours::control)
+            return ShepherdColours::grayDark;
+        if (colour.getSaturation() < 0.1f)
+            return ShepherdColours::white;
+        return colour;
+    };
+    for (int cc : { (int) Push2::play, (int) Push2::record, (int) Push2::metronome, (int) Push2::fixedLength, (int) Push2::setup,
+                    (int) Push2::deleteButton, (int) Push2::doubleLoop, (int) Push2::quantize, (int) Push2::undo,
+                    (int) Push2::duplicate, (int) Push2::note, (int) Push2::mix })
+        if (auto* button = ledButtonForPushButton (cc))
+            push.setButtonColour (cc, pushColour (button->isPressed() ? ShepherdColours::white : button->getLed()), button->isPulsing());
+    for (int scene = 0; scene < 8; ++scene)
+        push.setButtonColour (Push2::sceneButton (scene), scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
+    const int numTracks = (int) ShepherdModel::getTracks (state()).size();
+    for (int t = 0; t < 8; ++t)
+    {
+        // The lower row: the track colours (as TrackSelectionMode; the display shows the selected one); the upper row: off
+        const auto colour = t >= numTracks ? ShepherdColours::black : ShepherdColours::trackColour (t);
+        push.setButtonColour (Push2::lowerRow1 + t, colour);
+        push.setButtonColour (Push2::upperRow1 + t, ShepherdColours::black);
+    }
+    for (int cc : { (int) Push2::shift, (int) Push2::tapTempo })
+        push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
+
+    // The display (at most 20 frames per second)
+    if (push.isConnected())
+    {
+        const double now = nowSeconds();
+        if (now - lastPushFrameTime >= 0.05)
+        {
+            lastPushFrameTime = now;
+            pushDisplay.update (state(), page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()), selectedTrack, knobInfo);
+            push.sendDisplayFrame (pushDisplay.render());
+        }
+    }
+    push.flush();
+}
+
+void ShepherdUI::showPushSimulator (bool shouldShow)
+{
+   #if JUCE_MAC && JUCE_WEB_BROWSER
+    if (shouldShow == isPushSimulatorShown())
+    {
+        if (pushSimulator != nullptr)
+            pushSimulator->toFront (true);
+        return;
+    }
+    if (shouldShow)
+    {
+        auto window = std::make_unique<Push2SimulatorWindow> (push);
+        window->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]
+            {
+                if (safe != nullptr)
+                    safe->showPushSimulator (false);
+            });
+        };
+        pushSimulator = std::move (window);
+    }
+    else
+    {
+        pushSimulator.reset();  // Disconnects it from the device
+    }
+    menuItemsChanged();
+   #else
+    juce::ignoreUnused (shouldShow);
+   #endif
+}
+
+#if JUCE_MAC
+juce::PopupMenu ShepherdUI::getMenuForIndex (int, const juce::String& name)
+{
+    juce::PopupMenu menu;
+    if (name == "View")
+        menu.addItem (1, "Push 2 Simulator", true, isPushSimulatorShown());
+    return menu;
+}
+
+void ShepherdUI::menuItemSelected (int itemId, int)
+{
+    if (itemId == 1)
+        showPushSimulator (! isPushSimulatorShown());
+}
+#endif
 
 std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getSetupKnobs() const
 {
@@ -1043,6 +1283,8 @@ void ShepherdUI::setUpDebugHooks()
     //  SHEPHERD_DEBUG_EDIT_CLIP=<t>,<s>  opens the clip editor (track and scene, from 1)
     //  SHEPHERD_DEBUG_TRACK_PANEL=<t>    opens the track panel (track, from 1)
     //  SHEPHERD_DEBUG_MIXER=1            opens the mixer
+    //  SHEPHERD_DEBUG_PUSH_SIMULATOR=1   opens the Push 2 simulator (macOS); with SHEPHERD_DEBUG_SNAPSHOT, the Push 2
+    //                                    display is also saved, next to the snapshot (<name>-push2.png)
     //  SHEPHERD_DEBUG_PLUGIN_UI=1        also shows the plugin UI of the track's instrument (with the track panel),
     //                                    sized SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h> (resized as with its corner)
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
@@ -1081,6 +1323,47 @@ void ShepherdUI::setUpDebugHooks()
             safe->selectTrack (trackPanel - 1);
             safe->openTrackPanel (trackPanel - 1);
         });
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_SIMULATOR", {}) == "1")
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->showPushSimulator (true); });
+   #if JUCE_MAC && JUCE_WEB_BROWSER
+    // SHEPHERD_DEBUG_PUSH_TEST=1 (with SHEPHERD_DEBUG_PUSH_SIMULATOR=1): checks the link with the simulator from its page,
+    // printing what it shows (colours of some pads and buttons, the display) and pressing some of its buttons
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_TEST", {}) == "1")
+    {
+        const juce::String probe = R"JS((() => {
+            const c = (id) => { const e = document.getElementById(id); return e ? e.style.backgroundColor + (e.classList.contains('pulse') ? ' pulse' : '') : null; };
+            const img = document.getElementById('displayImg');
+            return { visibility: document.visibilityState, wrapper: document.getElementById('uiWrapper').getBoundingClientRect().width + 'x' + document.getElementById('uiWrapper').getBoundingClientRect().height, status: document.getElementById('status').textContent, paletteEntries: Object.keys(palette).length,
+                     pad_t1s1: c('nn92'), pad_t2s1: c('nn93'), pad_t1s2: c('nn84'), pad_t8s8: c('nn43'), play: c('cc85'),
+                     setup: c('cc30'), scene1: c('cc43'), track1: c('cc20'), display: img.naturalWidth + 'x' + img.naturalHeight };
+        })())JS";
+        auto press = [] (const char* trigger) { return juce::String ("(() => { const e = document.getElementById('") + trigger + "'); const s = buttonsCurrentlyPressed;"
+                                                       " press(s, '" + trigger + "', e); release(s, '" + trigger + "', e); return 'pressed " + trigger + "'; })()"; };
+        auto run = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (int delay, juce::String script, juce::String label)
+        {
+            juce::Timer::callAfterDelay (delay, [safe, script, label]
+            {
+                if (safe == nullptr)
+                    return;
+                if (auto* window = dynamic_cast<Push2SimulatorWindow*> (safe->pushSimulator.get()))
+                    window->runScript (script, [safe, label] (const juce::String& result)
+                    {
+                        std::cerr << "PUSHTEST " << label << ": " << result << " | app page: " << (safe != nullptr && safe->page == Page::setup ? "setup" : "session")
+                                  << ", playing: " << (safe != nullptr && (bool) safe->session().getProperty (ShepherdIDs::playing, false) ? "yes" : "no")
+                                  << ", bpm: " << (safe != nullptr ? (double) safe->session().getProperty (ShepherdIDs::bpm, 0.0) : 0.0)
+                                  << ", clip 1-2: " << (safe != nullptr ? (ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 1)).cuedToPlay ? "cued to play" : "not cued") : "") << std::endl;
+                    });
+            });
+        };
+        run (4000, probe, "initial");
+        run (4500, press ("cc30"), "Setup");
+        run (5500, probe, "after Setup");
+        run (6000, press ("cc85"), "Play");
+        run (7000, probe, "after Play");
+        run (7500, "(() => { const e = document.getElementById('nn84'); press(padsCurrentlyPressed, 'nn84', e); release(padsCurrentlyPressed, 'nn84', e); sendMidi([0xB0, 71, 5]); return 'pad 1-2, encoder 1 +5'; })()", "Pad and encoder");
+        run (8500, probe, "after pad and encoder");
+    }
+   #endif
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MIXER", {}) == "1")
         juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleMixer(); });
     if (trackPanel > 0 && juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PLUGIN_UI", {}) == "1")
@@ -1158,6 +1441,13 @@ void ShepherdUI::setUpDebugHooks()
             juce::FileOutputStream stream (file);
             juce::PNGImageFormat().writeImageToStream (image, stream);
             stream.flush();
+            // The Push 2 display
+            safe->pushDisplay.update (safe->state(), safe->page == Page::session && ! (safe->sheet != nullptr && safe->sheet->usesKnobs()),
+                                      safe->selectedTrack, safe->getKnobs());
+            juce::File pushFile (file.getSiblingFile (file.getFileNameWithoutExtension() + "-push2.png"));
+            pushFile.deleteFile();
+            juce::FileOutputStream pushStream (pushFile);
+            juce::PNGImageFormat().writeImageToStream (safe->pushDisplay.render(), pushStream);
             juce::JUCEApplicationBase::quit();
         });
     }

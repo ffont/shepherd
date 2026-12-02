@@ -267,6 +267,15 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   Plugin UIs float over the app; drag their corner to resize them.
 - Mixer (slides up from the bottom): a strip per track (pan, mute, solo, volume fader and level meter; tap its name to
   open the track panel) and the master volume and output level. While it is open the knobs set the track volumes.
+- Push 2 (for now, the Push 2 simulator: View > Push 2 Simulator, macOS only): the app is also controlled from a Push 2,
+  as with the Python controller. Its buttons do what the window's buttons do (Play, Record, Metronome, Fixed Length,
+  Setup, Delete, Double Loop, Quantize, Undo, Duplicate, Note: Keys, Mix: Mixer; the lower row selects tracks; the scene
+  buttons play scenes; Tap Tempo), its pads trigger and edit clips (long press), its encoders are the knobs (Shift +
+  touch taps a knob), the tempo encoder sets the tempo (Shift: meter) and the master encoder the master volume. Its pads
+  and buttons show the same colours, and its display shows the full Push 2 display of the Python controller (the clips
+  playing with their notes and position, the knobs' values in the other pages, and the track names), which has more
+  than the slim display of the window. The simulator (adapted from push2-python's) runs in a window of the app and speaks
+  the Push 2 MIDI protocol with it; the display is served to it as an image.
 
 The metronome (Metro button, and the count in) clicks in the app's audio output (higher on the first beat of the bar),
 besides sending its MIDI notes to the `metronomeMidiDevice` of the settings file, if any.
@@ -305,7 +314,9 @@ Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips wit
 (after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`),
 `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` opens the clip editor, `SHEPHERD_DEBUG_TRACK_PANEL=<track>` opens the track
 panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`),
-`SHEPHERD_DEBUG_MIXER=1` opens the mixer, `SHEPHERD_DEBUG_PLUGIN_UI=1` (with the track panel) shows the instrument's plugin UI
+`SHEPHERD_DEBUG_MIXER=1` opens the mixer, `SHEPHERD_DEBUG_PUSH_SIMULATOR=1` opens the Push 2 simulator (with
+`SHEPHERD_DEBUG_SNAPSHOT`, the Push 2 display is saved too, as `<name>-push2.png`; `SHEPHERD_DEBUG_PUSH_TEST=1` checks the
+link from the simulator page, pressing some of its buttons, and prints what it shows), `SHEPHERD_DEBUG_PLUGIN_UI=1` (with the track panel) shows the instrument's plugin UI
 (sized with `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`), `SHEPHERD_DEBUG_STRESS=1` performs random actions every 20 ms (clips, notes, tempo, effects, Apple's instrument
 plugins, session loads; `SHEPHERD_DEBUG_STRESS_SEED` sets the seed).
 

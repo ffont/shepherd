@@ -1,0 +1,201 @@
+/*
+  ==============================================================================
+
+    Push2DisplayRenderer.cpp
+
+  ==============================================================================
+*/
+
+#include "Push2DisplayRenderer.h"
+
+namespace
+{
+    constexpr float partWidth = (float) Push2DisplayRenderer::width / 8.0f;
+
+    /** Text in one of the 8 parts of the display (utils.show_text): optional background (which can cover only a
+        percentage of the part's width), centred vertically, and horizontally if requested. Lines separated by "\n". */
+    void showText (juce::Graphics& g, int part, float top, const juce::String& text, float height, juce::Colour fontColour,
+                   std::optional<juce::Colour> background = {}, float fontSizePercentage = 0.8f, bool centreHorizontally = false,
+                   bool centreVertically = true, float rectangleWidthPercentage = 1.0f, float marginLeft = 4.0f)
+    {
+        const float x = partWidth * (float) part;
+        if (background.has_value())
+        {
+            g.setColour (*background);
+            g.fillRect (x, top, partWidth * rectangleWidthPercentage, height);
+        }
+        const auto lines = juce::StringArray::fromLines (text);
+        const float fontSize = std::round (height * fontSizePercentage);
+        g.setFont (juce::Font (juce::FontOptions (fontSize)));
+        g.setColour (fontColour);
+        const float marginTop = centreVertically ? (height - fontSize * (float) lines.size()) * 0.5f : 4.0f;
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            const juce::Rectangle<float> line (x + (centreHorizontally ? 0.0f : marginLeft), top + marginTop + fontSize * (float) i,
+                                               partWidth - (centreHorizontally ? 0.0f : marginLeft), fontSize);
+            g.drawText (lines[i], line, centreHorizontally ? juce::Justification::centred : juce::Justification::centredLeft, false);
+        }
+    }
+
+    /** The notes of a clip in a frame of the display (utils.draw_clip): one row per note between the lowest and
+        highest notes, notes under the playhead highlighted, notes that wrap around the clip's end drawn in two parts. */
+    void drawClip (juce::Graphics& g, const ClipInfo& clip, const std::vector<NoteInfo>& notes, juce::Rectangle<float> frame,
+                   juce::Colour eventColour, juce::Colour highlightColour)
+    {
+        if (notes.empty() || clip.length <= 0.0)
+            return;
+        int lowest = 127, highest = 0;
+        for (const auto& note : notes)
+        {
+            lowest = juce::jmin (lowest, note.midiNote);
+            highest = juce::jmax (highest, note.midiNote);
+        }
+        highest += 1;  // So that the highest note is inside the frame
+        const float noteHeight = frame.getHeight() / (float) (highest - lowest);
+        const double playheadPercentage = clip.playhead / clip.length;
+        auto xFor = [&] (double beats) { return frame.getX() + (float) (beats / clip.length) * frame.getWidth(); };
+        for (const auto& note : notes)
+        {
+            const float y = frame.getBottom() - (float) (note.midiNote - lowest + 1) * noteHeight;
+            const double startPercentage = note.start / clip.length, endPercentage = note.end / clip.length;
+            const bool wraps = startPercentage > endPercentage;
+            const bool underPlayhead = clip.playhead != 0.0
+                && (wraps ? (startPercentage <= playheadPercentage || (playheadPercentage <= endPercentage + 0.05 && endPercentage != 0.0))
+                          : (startPercentage <= playheadPercentage && playheadPercentage <= endPercentage + 0.05));
+            g.setColour (underPlayhead ? highlightColour : eventColour.withMultipliedAlpha (note.chance));
+            if (! wraps)
+            {
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start), y, juce::jmax (xFor (note.start) + 1.0f, xFor (note.end)), y + noteHeight));
+            }
+            else
+            {
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start), y, xFor (clip.length), y + noteHeight));
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (0.0), y, xFor (note.end), y + noteHeight));
+            }
+        }
+    }
+}
+
+void Push2DisplayRenderer::update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs)
+{
+    state = newState;
+    showClips = newShowClips;
+    selectedTrack = newSelectedTrack;
+    knobs = newKnobs;
+}
+
+void Push2DisplayRenderer::showNotification (const juce::String& text)
+{
+    notificationText = text;
+    notificationTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
+}
+
+const juce::Image& Push2DisplayRenderer::render()
+{
+    juce::Graphics g (image);
+    draw (g);
+    return image;
+}
+
+void Push2DisplayRenderer::draw (juce::Graphics& g)
+{
+    g.setColour (ShepherdColours::black);
+    g.fillRect (0, 0, width, height);
+    if (showClips)
+        drawSessionPage (g);
+    else
+        drawKnobs (g);
+    drawTrackLabels (g);
+    drawNotification (g);
+}
+
+void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
+{
+    // For each track, the clip that is playing (or cued to stop) or, if none, the one cued to play
+    const auto tracks = ShepherdModel::getTracks (state);
+    for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
+    {
+        const int clipIndex = ShepherdModel::getPlayingOrCuedClipIndex (tracks[(size_t) t]);
+        if (clipIndex < 0)
+            continue;
+        const auto clipState = ShepherdModel::getClips (tracks[(size_t) t])[(size_t) clipIndex];
+        const auto clip = ClipInfo::fromState (clipState);
+        const auto trackColour = ShepherdColours::trackColour (t);
+        const auto fontColour = ShepherdColours::darker1 (trackColour);
+        const float barHeight = (float) height - 20.0f;
+        const float position = clip.length > 0.0 ? (float) juce::jmin (1.0, clip.playhead / clip.length) : 0.0f;
+        const auto text = clip.length > 0.0 ? juce::String (clip.playhead, 1) + "\n(" + juce::String (clip.length, 1) + ")"
+                                            : juce::String (clip.playhead, 1);
+        // Progress bar with the position and the length
+        showText (g, t, 0.0f, text, barHeight, fontColour, trackColour, 0.2f, true, true, position);
+        // Track number - clip number
+        showText (g, t, 0.0f, juce::String (t + 1) + "-" + juce::String (clipIndex + 1), barHeight, fontColour, {}, 0.15f, false, false);
+        // The notes of the clip
+        if (clip.length > 0.0)
+            drawClip (g, clip, ClipInfo::getNotes (clipState),
+                      { partWidth * (float) t, 0.0f, partWidth, (float) height * 0.87f }, ShepherdColours::darker1 (trackColour), ShepherdColours::white);
+    }
+}
+
+void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
+{
+    // A title (utils.show_title) and a value (utils.show_value) for each encoder, and a bar with its position
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto& knob = knobs[(size_t) i];
+        if (knob.title.isEmpty())
+            continue;
+        const float x = partWidth * (float) i;
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions ((float) height / 12.0f)));
+        g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 6.0f, partWidth - 6.0f, 18.0f), juce::Justification::centredLeft, true);
+        g.setColour (knob.colour);
+        g.setFont (juce::Font (juce::FontOptions ((float) height / 8.0f)));
+        g.drawText (knob.value, juce::Rectangle<float> (x + 3.0f, 26.0f, partWidth - 6.0f, 24.0f), juce::Justification::centredLeft, true);
+        if (knob.position >= 0.0f)
+        {
+            const juce::Rectangle<float> bar (x + 4.0f, 60.0f, partWidth - 8.0f, 6.0f);
+            g.setColour (ShepherdColours::grayDark);
+            g.fillRect (bar);
+            g.setColour (knob.colour);
+            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, knob.position)));
+        }
+    }
+}
+
+void Push2DisplayRenderer::drawTrackLabels (juce::Graphics& g)
+{
+    // The output device of each track ("+" if it monitors its input), the selected track with the colours inverted
+    const float labelHeight = 20.0f;
+    const auto tracks = ShepherdModel::getTracks (state);
+    for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
+    {
+        const auto trackColour = ShepherdColours::trackColour (t);
+        const bool selected = t == selectedTrack;
+        auto name = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+        if (name.isEmpty())
+            name = "-";
+        if ((bool) tracks[(size_t) t].getProperty (ShepherdIDs::inputMonitoring, false))
+            name = "+" + name;
+        showText (g, t, (float) height - labelHeight, name, labelHeight, selected ? ShepherdColours::black : trackColour,
+                  selected ? std::optional<juce::Colour> (trackColour) : std::optional<juce::Colour> (ShepherdColours::black));
+    }
+}
+
+void Push2DisplayRenderer::drawNotification (juce::Graphics& g)
+{
+    if (notificationText.isEmpty())
+        return;
+    const double elapsed = juce::Time::getMillisecondCounterHiRes() * 0.001 - notificationTime;
+    if (elapsed >= notificationSeconds)
+    {
+        notificationText.clear();
+        return;
+    }
+    const float opacity = 1.0f - (float) (elapsed / notificationSeconds);
+    g.setColour (juce::Colours::black.withAlpha (0.8f * opacity));
+    g.fillRect (0, 0, width, height);
+    g.setColour (juce::Colours::white.withAlpha (opacity));
+    g.setFont (juce::Font (juce::FontOptions ((float) height / 4.0f)));
+    g.drawText (notificationText, juce::Rectangle<float> (8.0f, 0.0f, (float) width - 16.0f, (float) height * 0.75f), juce::Justification::centredLeft, true);
+}

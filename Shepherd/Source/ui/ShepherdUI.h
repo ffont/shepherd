@@ -31,6 +31,18 @@
     The UI reads the sequencer's state on the message thread and changes it
     with Sequencer::performAction (the same actions as the Push2 controller).
 
+    A Push 2 controls it too (Push2Device; for now the Push 2 simulator, View
+    menu on macOS): its buttons press the same buttons of the window (Play,
+    Record, Metronome, Fixed Length, Setup, Delete, Double Loop, Quantize,
+    Undo, Duplicate, Note: Keys, Mix: Mixer, the lower row: the track
+    buttons, the scene buttons: the scenes), its pads the clips, its
+    encoders the knobs (Shift + touch: tap the knob), the tempo encoder the
+    tempo (Shift: meter), the master encoder the master volume, and Tap
+    Tempo the tempo. Its pads and buttons show the same colours, and its
+    display shows the full Push 2 display of the Python controller
+    (Push2DisplayRenderer: clips and track names), which has more than the
+    slim display of the window.
+
   ==============================================================================
 */
 
@@ -45,6 +57,8 @@
 #include "TrackPanel.h"
 #include "KeyboardPanel.h"
 #include "MixerPanel.h"
+#include "push/Push2Device.h"
+#include "push/Push2DisplayRenderer.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -69,6 +83,10 @@ public:
     void mouseUp (const juce::MouseEvent& e) override;
     void checkLongPresses();
 
+    /** A pad pressed or released elsewhere (a Push 2), as a touch on it (source: an id of its own, not a mouse's). */
+    void padDown (int track, int scene, int source);
+    void padUp (int source);
+
     juce::Rectangle<float> padBounds (int track, int scene) const;
 
 private:
@@ -83,6 +101,9 @@ private:
 
 
 class ShepherdUI : public juce::Component,
+                  #if JUCE_MAC
+                   public juce::MenuBarModel,
+                  #endif
                    private juce::Timer
 {
 public:
@@ -94,6 +115,17 @@ public:
 
     /** Renders the UI to an image (debug snapshots). */
     juce::Image createSnapshot (float scale);
+
+    /** The Push 2 simulator window (macOS). */
+    void showPushSimulator (bool shouldShow);
+    bool isPushSimulatorShown() const { return pushSimulator != nullptr; }
+
+   #if JUCE_MAC
+    // View menu
+    juce::StringArray getMenuBarNames() override { return { "View" }; }
+    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+    void menuItemSelected (int itemId, int index) override;
+   #endif
 
 private:
     enum class Page { session, setup };
@@ -110,7 +142,16 @@ private:
     void selectTrack (int track);
     void recordTapped();
     void showKeyboard (bool shouldShow);
-    void notify (const juce::String& text) { display.showNotification (text); }
+    void notify (const juce::String& text) { display.showNotification (text); pushDisplay.showNotification (text); }
+
+    // Push 2
+    void setUpPush();
+    void updatePushPads (const std::array<std::array<ClipGrid::Pad, 8>, 8>& pads);
+    void updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInfo);  // Buttons and display
+    void pushButtonPressed (int cc);
+    void pushButtonReleased (int cc);
+    void pushEncoderRotated (int encoder, int increment);
+    LedButton* ledButtonForPushButton (int cc);
 
     // Panels from the bottom
     void openClipEditor (int track, int scene);
@@ -162,6 +203,12 @@ private:
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
     std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
+
+    Push2Device push;
+    Push2DisplayRenderer pushDisplay;
+    std::unique_ptr<juce::DocumentWindow> pushSimulator;
+    double lastPushFrameTime = 0.0;
+    std::vector<double> tapTempoTimes;
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;

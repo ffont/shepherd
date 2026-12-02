@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<!--
+    Push 2 simulator of Shepherd's native app (macOS, View menu), adapted from the push2-python simulator
+    (push2_python/simulator/templates/index.html). It runs in a WebBrowserComponent of the app and speaks the
+    Push 2 MIDI protocol with it through the JUCE WebView bridge (no server):
+
+    - To the app ("pushMidiIn" events): the MIDI messages a Push 2 sends (pads, buttons, encoders and their touch).
+    - From the app ("pushMidiOut" events, a list of MIDI messages): the colours of the pads and buttons (palette
+      indices as note on / CC values, the MIDI channel is the LED animation) and the palette (sysex).
+    - The display: display.png (960x160), served by the app and reloaded continuously.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Push 2 simulator</title>
+<style>
+    body {
+        font-family: Helvetica, Sans-Serif;
+        color: rgb(116, 116, 116);
+        background-color: #000;
+        margin: 0;
+        padding: 10px 14px;
+        -webkit-user-select: none;
+        user-select: none;
+        overflow: hidden;
+    }
+    #header { color: #bbb; font-size: 12px; margin-bottom: 8px; }
+    #header b { color: white; font-size: 14px; margin-right: 10px; }
+    #status { float: right; }
+    .button, .button2, .buttonLong, .buttonLong2, .buttonLong3, .pad {
+        border: 1px solid rgb(116, 116, 116);
+        margin: 2px;
+        display: inline-block;
+        font-size: 10px;
+        cursor: default;
+        overflow: hidden;
+        white-space: nowrap;
+        box-sizing: border-box;
+        vertical-align: top;
+    }
+    .button { width: 44px; height: 44px; }
+    .button2 { width: 44px; height: 38px; }
+    .buttonLong { width: 64px; height: 26px; }
+    .buttonLong2 { width: 44px; height: 26px; }
+    .buttonLong3 { width: 40px; height: 26px; }
+    .pad { width: 64px; height: 44px; border-radius: 3px; }
+    .pressed { outline: 2px solid white; outline-offset: -2px; }
+    .encoder {
+        height: 24px; width: 47px; margin: 2px; display: inline-block;
+        margin-left: 13px; margin-right: 10px; margin-bottom: 15px; cursor: ns-resize;
+    }
+    .encoderButton {
+        height: 24px; width: 13px; display: inline-block; border: 1px solid rgb(116, 116, 116);
+        font-size: 10px; text-align: center; line-height: 24px; box-sizing: border-box; cursor: default;
+    }
+    .encoderButton.touched { background: #555; color: white; }
+    .separator { width: 10px; height: 10px; display: inline-block; }
+    .separatorLong { width: 10px; height: 77px; display: inline-block; }
+    .column { display: inline-block; max-width: 60px; white-space: normal; }
+    .columnNoInline { max-width: 60px; white-space: normal; }
+    .verticalPart { display: inline-block; vertical-align: top; }
+    #display {
+        width: 554px; height: 92px; margin: 2px; border: 1px solid rgb(116, 116, 116);
+        display: inline-block; vertical-align: top; margin-top: 3px; background: #000;
+    }
+    #displayImg { height: 100%; width: 100%; image-rendering: auto; }
+    #uiWrapper { white-space: nowrap; transform-origin: 0 0; display: inline-block; }
+    .blink { animation: blinker 0.5s steps(1) infinite; }
+    .pulse { animation: pulser 1s ease-in-out infinite; }
+    @keyframes blinker { 50% { opacity: 0.15; } }
+    @keyframes pulser { 50% { opacity: 0.35; } }
+</style>
+<script>
+    // Bridge with the app ---------------------------------------------------------------------------------------------
+    function sendMidi(bytes) {
+        if (window.__JUCE__ && window.__JUCE__.backend)
+            window.__JUCE__.backend.emitEvent('pushMidiIn', bytes);
+    }
+
+    // Palette: index -> { rgb: [r, g, b], w: white }. Set by the app with sysex messages (until then, gray levels)
+    const palette = {};
+    const elementColours = {};  // element id -> [palette index, channel]
+
+    function paletteEntry(index) {
+        if (palette[index] !== undefined) return palette[index];
+        return index === 0 ? { rgb: [0, 0, 0], w: 0 } : { rgb: [200, 200, 200], w: 200 };
+    }
+
+    function applyColour(id) {
+        const element = document.getElementById(id);
+        const state = elementColours[id];
+        if (element === null || state === undefined) return;
+        const [index, channel] = state;
+        const entry = paletteEntry(index);
+        const isRgb = element.dataset.rgb === 'true';
+        const c = isRgb ? entry.rgb : [entry.w, entry.w, entry.w];
+        const off = index === 0;
+        element.style.backgroundColor = off ? 'transparent' : 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+        const brightness = (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000;
+        element.style.color = off ? 'rgb(116, 116, 116)' : (brightness > 140 ? '#000' : '#fff');
+        element.classList.toggle('pulse', !off && channel >= 6 && channel <= 10);
+        element.classList.toggle('blink', !off && channel >= 11 && channel <= 15);
+    }
+
+    function handleMessageFromApp(bytes) {
+        const status = bytes[0];
+        if (status === 0xF0) {
+            // Ableton Push 2 sysex: F0 00 21 1D 01 01 <command> ...
+            const command = bytes[6];
+            if (command === 0x03) {
+                const v = (i) => bytes[i] + 128 * bytes[i + 1];
+                palette[bytes[7]] = { rgb: [v(8), v(10), v(12)], w: v(14) };
+            } else if (command === 0x05) {
+                for (const id in elementColours) applyColour(id);
+            }
+            return;
+        }
+        const type = status & 0xF0, channel = status & 0x0F;
+        if (type === 0x90 || type === 0x80) {
+            const id = 'nn' + bytes[1];
+            elementColours[id] = [type === 0x80 ? 0 : bytes[2], channel];
+            applyColour(id);
+        } else if (type === 0xB0) {
+            const id = 'cc' + bytes[1];
+            elementColours[id] = [bytes[2], channel];
+            applyColour(id);
+        }
+    }
+
+    function connectToApp() {
+        if (!(window.__JUCE__ && window.__JUCE__.backend)) {
+            setTimeout(connectToApp, 100);
+            return;
+        }
+        window.__JUCE__.backend.addEventListener('pushMidiOut', (messages) => {
+            for (const message of messages) handleMessageFromApp(message);
+        });
+        document.getElementById('status').textContent = 'Connected to Shepherd';
+        window.__JUCE__.backend.emitEvent('pushSimulatorReady', {});
+    }
+
+    // Controls (as the push2-python simulator) -----------------------------------------------------------------------
+    const padsCurrentlyPressed = new Set();
+    const buttonsCurrentlyPressed = new Set();
+    const encodersCurrentlyPressed = new Set();
+
+    function press(set, trigger, element) {
+        if (set.has(trigger)) return;
+        set.add(trigger);
+        element.classList.add('pressed');
+        sendMidi(trigger.startsWith('nn') ? [0x90, parseInt(trigger.substring(2)), 127] : [0xB0, parseInt(trigger.substring(2)), 127]);
+    }
+
+    function release(set, trigger, element, event) {
+        // With shift, buttons and pads stay pressed until shift is released
+        if (event !== undefined && event.shiftKey) return;
+        if (!set.has(trigger)) return;
+        set.delete(trigger);
+        if (element) element.classList.remove('pressed');
+        sendMidi(trigger.startsWith('nn') ? [0x80, parseInt(trigger.substring(2)), 0] : [0xB0, parseInt(trigger.substring(2)), 0]);
+    }
+
+    function createDivWithClass(className) {
+        const element = document.createElement('div');
+        element.classList.add(className);
+        return element;
+    }
+
+    function addPressHandlers(element, set) {
+        const trigger = element.dataset.midiTrigger;
+        element.addEventListener('mousedown', () => press(set, trigger, element));
+        element.addEventListener('mouseup', (event) => release(set, trigger, element, event));
+        element.addEventListener('mouseout', (event) => release(set, trigger, element, event));
+    }
+
+    function createPad(i, j) {
+        const element = document.createElement('div');
+        element.innerHTML = '&nbsp;';
+        element.classList.add('pad');
+        element.dataset.rgb = 'true';
+        element.dataset.midiTrigger = 'nn' + ((92 + j) - i * 8).toString();
+        element.id = element.dataset.midiTrigger;
+        element.title = element.dataset.midiTrigger;
+        addPressHandlers(element, padsCurrentlyPressed);
+        return element;
+    }
+
+    function createButton(ccNumber, className, rgb, name) {
+        const element = document.createElement('div');
+        element.innerHTML = name !== undefined ? '&nbsp;' + name : '&nbsp;';
+        element.classList.add(className);
+        element.dataset.rgb = rgb ? 'true' : 'false';
+        element.dataset.midiTrigger = 'cc' + ccNumber.toString();
+        element.id = element.dataset.midiTrigger;
+        element.title = element.dataset.midiTrigger;
+        addPressHandlers(element, buttonsCurrentlyPressed);
+        return element;
+    }
+
+    function createEncoder(ccNumber, nnNumber) {
+        const element = document.createElement('div');
+        element.classList.add('encoder');
+        const cc = ccNumber, touchNote = nnNumber;
+        element.title = 'cc' + cc + ' nn' + touchNote + ' (scroll or drag up/down to turn it)';
+
+        const touchElement = document.createElement('div');
+        let touchTimer = null;
+        const touch = () => {
+            if (!encodersCurrentlyPressed.has(touchNote)) {
+                encodersCurrentlyPressed.add(touchNote);
+                touchElement.classList.add('touched');
+                sendMidi([0x90, touchNote, 127]);
+            }
+        };
+        const untouch = () => {
+            if (encodersCurrentlyPressed.has(touchNote)) {
+                encodersCurrentlyPressed.delete(touchNote);
+                touchElement.classList.remove('touched');
+                sendMidi([0x80, touchNote, 0]);
+            }
+        };
+        const rotate = (increment) => {
+            if (increment === 0) return;
+            increment = Math.max(-63, Math.min(63, increment));
+            sendMidi([0xB0, cc, increment > 0 ? increment : 128 + increment]);
+        };
+        // Short touches while turning with the wheel or the arrows
+        const touchBriefly = () => {
+            touch();
+            clearTimeout(touchTimer);
+            touchTimer = setTimeout(untouch, 400);
+        };
+
+        const left = document.createElement('div');
+        left.innerHTML = '&lt;';
+        left.classList.add('encoderButton');
+        left.addEventListener('mousedown', (event) => { touchBriefly(); rotate(event.shiftKey ? -11 : -1); event.stopPropagation(); });
+
+        touchElement.innerHTML = 'T';
+        touchElement.classList.add('encoderButton');
+        touchElement.addEventListener('mousedown', (event) => { touch(); event.stopPropagation(); });
+        touchElement.addEventListener('mouseup', (event) => { if (!event.shiftKey) untouch(); });
+        touchElement.addEventListener('mouseout', (event) => { if (!event.shiftKey && dragStartY === null) untouch(); });
+
+        const right = document.createElement('div');
+        right.innerHTML = '&gt;';
+        right.classList.add('encoderButton');
+        right.addEventListener('mousedown', (event) => { touchBriefly(); rotate(event.shiftKey ? 10 : 1); event.stopPropagation(); });
+
+        // Mouse wheel and vertical drags turn it
+        let wheelAccumulated = 0;
+        element.addEventListener('wheel', (event) => {
+            event.preventDefault();
+            touchBriefly();
+            wheelAccumulated += -event.deltaY;
+            const steps = Math.trunc(wheelAccumulated / 8);
+            if (steps !== 0) {
+                wheelAccumulated -= steps * 8;
+                rotate(steps);
+            }
+        }, { passive: false });
+        let dragStartY = null;
+        touchElement.addEventListener('mousedown', (event) => { dragStartY = event.clientY; });
+        window.addEventListener('mousemove', (event) => {
+            if (dragStartY === null) return;
+            const steps = Math.trunc((dragStartY - event.clientY) / 4);
+            if (steps !== 0) {
+                dragStartY -= steps * 4;
+                rotate(steps);
+            }
+        });
+        window.addEventListener('mouseup', () => {
+            if (dragStartY !== null) {
+                dragStartY = null;
+                untouch();
+            }
+        });
+
+        element.appendChild(left);
+        element.appendChild(touchElement);
+        element.appendChild(right);
+        return element;
+    }
+
+    document.addEventListener('keyup', (event) => {
+        if (event.key === 'Shift') {
+            // Release all the buttons and pads held with shift
+            buttonsCurrentlyPressed.forEach((trigger) => release(buttonsCurrentlyPressed, trigger, document.getElementById(trigger)));
+            padsCurrentlyPressed.forEach((trigger) => release(padsCurrentlyPressed, trigger, document.getElementById(trigger)));
+        }
+    });
+
+    function buildUI() {
+        const uiWrapper = document.getElementById('uiWrapper');
+        let row;
+
+        // Left-side part
+        const leftSidePart = createDivWithClass('verticalPart');
+        row = document.createElement('div');
+        row.appendChild(createEncoder(14, 10));
+        row.appendChild(createEncoder(15, 9));
+        leftSidePart.appendChild(row);
+        row = document.createElement('div');
+        row.appendChild(createButton(3, 'buttonLong', false, 'Tap tempo'));
+        row.appendChild(createButton(9, 'buttonLong', false, 'Metronome'));
+        leftSidePart.appendChild(row);
+        leftSidePart.appendChild(createDivWithClass('separator'));
+        row = document.createElement('div');
+        row.appendChild(createButton(118, 'button', false, 'Delete'));
+        leftSidePart.appendChild(row);
+        row = document.createElement('div');
+        row.appendChild(createButton(119, 'button', false, 'Undo'));
+        leftSidePart.appendChild(row);
+        leftSidePart.appendChild(createDivWithClass('separator'));
+        row = document.createElement('div');
+        row.appendChild(createButton(60, 'buttonLong3', true, 'Mute'));
+        row.appendChild(createButton(61, 'buttonLong3', true, 'Solo'));
+        row.appendChild(createButton(29, 'buttonLong3', true, 'Stop'));
+        leftSidePart.appendChild(row);
+        leftSidePart.appendChild(createDivWithClass('separator'));
+        const column = createDivWithClass('columnNoInline');
+        column.appendChild(createButton(35, 'button2', false, 'Convert'));
+        column.appendChild(createButton(117, 'button2', false, 'Double'));
+        column.appendChild(createButton(116, 'button2', false, 'Quantize'));
+        column.appendChild(createButton(88, 'button2', false, 'Duplicate'));
+        column.appendChild(createButton(87, 'button2', false, 'New'));
+        column.appendChild(createButton(90, 'button2', false, 'Fixed'));
+        column.appendChild(createButton(89, 'button2', true, 'Automate'));
+        column.appendChild(createButton(86, 'button2', true, 'Record'));
+        column.appendChild(createButton(85, 'button', true, 'Play'));
+        leftSidePart.appendChild(column);
+        uiWrapper.appendChild(leftSidePart);
+        uiWrapper.appendChild(createDivWithClass('separator'));
+
+        // Middle part: encoders, upper buttons, display, lower buttons, pads and scene buttons
+        const middlePart = createDivWithClass('verticalPart');
+        row = document.createElement('div');
+        for (let i = 0; i < 8; i++) row.appendChild(createEncoder(71 + i, i));
+        middlePart.appendChild(row);
+        row = document.createElement('div');
+        for (let i = 0; i < 8; i++) row.appendChild(createButton(102 + i, 'buttonLong', true));
+        middlePart.appendChild(row);
+        middlePart.appendChild(createDivWithClass('separator'));
+        row = document.createElement('div');
+        const display = document.createElement('div');
+        display.id = 'display';
+        const displayImg = document.createElement('img');
+        displayImg.id = 'displayImg';
+        display.appendChild(displayImg);
+        row.appendChild(display);
+        row.appendChild(createDivWithClass('separator'));
+        const displayColumn = createDivWithClass('column');
+        displayColumn.appendChild(createButton(52, 'button', false, 'Add dev'));
+        displayColumn.appendChild(createButton(53, 'button', false, 'Add tr'));
+        row.appendChild(displayColumn);
+        middlePart.appendChild(row);
+        middlePart.appendChild(createDivWithClass('separator'));
+        row = document.createElement('div');
+        for (let i = 0; i < 8; i++) row.appendChild(createButton(20 + i, 'buttonLong', true));
+        row.appendChild(createDivWithClass('separator'));
+        row.appendChild(createButton(28, 'buttonLong2', false, 'Master'));
+        middlePart.appendChild(row);
+        middlePart.appendChild(createDivWithClass('separator'));
+        for (let i = 0; i < 8; i++) {
+            row = document.createElement('div');
+            for (let j = 0; j < 8; j++) row.appendChild(createPad(i, j));
+            row.appendChild(createDivWithClass('separator'));
+            row.appendChild(createButton(43 - i, 'button', true, '&gt;'));
+            middlePart.appendChild(row);
+        }
+        uiWrapper.appendChild(middlePart);
+
+        // Right-side part
+        const rightSidePart = createDivWithClass('verticalPart');
+        const addRow = (...elements) => {
+            const r = document.createElement('div');
+            for (const e of elements) r.appendChild(e);
+            rightSidePart.appendChild(r);
+        };
+        addRow(createDivWithClass('separator'), createDivWithClass('separator'), createEncoder(79, 8));
+        addRow(createButton(30, 'buttonLong2', false, 'Setup'), createButton(59, 'buttonLong2', false, 'User'));
+        rightSidePart.appendChild(createDivWithClass('separator'));
+        addRow(createButton(110, 'button', false, 'Device'), createButton(112, 'button', false, 'Mix'));
+        addRow(createButton(111, 'button', false, 'Browse'), createButton(113, 'button', false, 'Clip'));
+        rightSidePart.appendChild(createDivWithClass('separator'));
+        addRow(createButton(44, 'button', false, 'Left'), createButton(46, 'button', false, 'Up'));
+        addRow(createButton(47, 'button', false, 'Down'), createButton(45, 'button', false, 'Right'));
+        rightSidePart.appendChild(createDivWithClass('separatorLong'));
+        addRow(createButton(56, 'button', false, 'Repeat'), createButton(57, 'button', false, 'Accent'));
+        addRow(createButton(58, 'buttonLong2', false, 'Scale'), createButton(31, 'buttonLong2', false, 'Layout'));
+        addRow(createButton(50, 'button', false, 'Note'), createButton(51, 'button', false, 'Session'));
+        addRow(createButton(62, 'button', false, 'Page l'), createButton(55, 'button', false, 'Oct up'));
+        addRow(createButton(54, 'button', false, 'Oct do'), createButton(63, 'button', false, 'Page r'));
+        addRow(createButton(49, 'buttonLong2', false, 'Shift'), createButton(48, 'buttonLong2', false, 'Select'));
+        uiWrapper.appendChild(rightSidePart);
+    }
+
+    // The display: reload display.png (served by the app) as soon as the previous one is shown
+    let frameCounter = 0;
+    function refreshDisplay() {
+        const next = new Image();
+        next.onload = () => {
+            document.getElementById('displayImg').src = next.src;
+            setTimeout(refreshDisplay, 40);
+        };
+        next.onerror = () => setTimeout(refreshDisplay, 250);
+        next.src = 'display.png?frame=' + (frameCounter++);
+    }
+
+    // Scale the whole Push to the window
+    function fitToWindow() {
+        const wrapper = document.getElementById('uiWrapper');
+        wrapper.style.transform = 'none';
+        const header = document.getElementById('header');
+        const availableWidth = window.innerWidth - 28;
+        const availableHeight = window.innerHeight - header.offsetHeight - 28;
+        const scale = Math.min(availableWidth / wrapper.offsetWidth, availableHeight / wrapper.offsetHeight);
+        wrapper.style.transform = 'scale(' + scale + ')';
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        buildUI();
+        fitToWindow();
+        window.addEventListener('resize', fitToWindow);
+        refreshDisplay();
+        connectToApp();
+    });
+</script>
+</head>
+<body>
+    <div id="header"><b>Push 2 simulator</b> Shift+click holds buttons and pads pressed. Encoders: scroll, drag the T up/down, or click the arrows (shift: bigger steps).<span id="status">Connecting...</span></div>
+    <div id="uiWrapper"></div>
+</body>
+</html>

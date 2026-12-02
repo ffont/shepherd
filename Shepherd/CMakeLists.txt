@@ -75,14 +75,26 @@ target_sources(Shepherd PRIVATE
     Source/ui/ShepherdWidgets.cpp
     Source/ui/ClipEditor.cpp
     Source/ui/KeyboardPanel.cpp
-    Source/ui/MixerPanel.cpp)
+    Source/ui/MixerPanel.cpp
+    Source/push/Push2Device.cpp
+    Source/push/Push2DisplayRenderer.cpp
+    Source/push/Push2SimulatorWindow.cpp)
 
-target_include_directories(Shepherd PRIVATE Source Source/common Source/ui)
+# The Push 2 simulator page (macOS, View menu)
+juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html)
+
+target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(SHEPHERD_WEB_BROWSER 0)
+else()
+    set(SHEPHERD_WEB_BROWSER 1)  # The Push 2 simulator window (WKWebView) on macOS
+endif()
 
 target_compile_definitions(Shepherd PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_VERSION>"
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=${SHEPHERD_WEB_BROWSER}
     JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
     USE_WS_SERVER=0                    # The native UI accesses the state directly (no external controller)
@@ -108,6 +120,7 @@ target_link_libraries(Shepherd PRIVATE
     juce::juce_gui_basics
     juce::juce_gui_extra
     juce::juce_osc
+    ShepherdBinaryData
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags)

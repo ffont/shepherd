@@ -1,0 +1,113 @@
+/*
+  ==============================================================================
+
+    Push2Device.h
+
+    Ableton Push 2 as a controller of the native app, independent of how it is
+    connected (a transport): the Push 2 simulator window (macOS, see
+    Push2SimulatorWindow) and, later, a real Push 2 (its MIDI ports and the
+    USB display).
+
+    It speaks the Push 2 MIDI protocol (as push2-python and the Python
+    controller did, see AbleTon's "Push 2 MIDI and Display Interface"):
+
+    - Input: pads (notes 36..99), buttons (CCs), encoders (relative CCs, and
+      touch notes 0..10). They are reported with the callbacks.
+    - Output: the colours of the pads and buttons as palette indices (note on
+      / CC values; the MIDI channel is the LED animation). The palette is set
+      with sysex messages when the transport connects: the colours of the app
+      (ShepherdColours, and their darker1 and darker2 versions, as the Python
+      controller did). Only what changed is sent.
+    - The display: 960x160 frames, sent to the transport.
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <JuceHeader.h>
+
+namespace Push2
+{
+    constexpr int displayWidth = 960, displayHeight = 160;
+
+    // Buttons (CC numbers)
+    enum Button
+    {
+        tapTempo = 3, metronome = 9, lowerRow1 = 20, master = 28, stop = 29, setup = 30, layout = 31, convert = 35,
+        scene1_4 = 36, scene1_32t = 43, left = 44, right = 45, up = 46, down = 47, select = 48, shift = 49, note = 50,
+        session = 51, addDevice = 52, addTrack = 53, octaveDown = 54, octaveUp = 55, repeat = 56, accent = 57, scale = 58,
+        user = 59, mute = 60, solo = 61, pageLeft = 62, pageRight = 63, play = 85, record = 86, newButton = 87,
+        duplicate = 88, automate = 89, fixedLength = 90, upperRow1 = 102, device = 110, browse = 111, mix = 112, clip = 113,
+        quantize = 116, doubleLoop = 117, deleteButton = 118, undo = 119
+    };
+
+    /** CC of a scene button (scene 0 is the top one, 1/32t). */
+    inline int sceneButton (int scene) { return scene1_32t - scene; }
+
+    // Encoders: 0..7 the ones above the display, 8 master, 9 tempo, 10 swing
+    constexpr int numEncoders = 11;
+    constexpr int masterEncoder = 8, tempoEncoder = 9, swingEncoder = 10;
+
+    // LED animations (the MIDI channel of the colour messages)
+    constexpr int animationStatic = 0, animationPulsingQuarter = 9, animationBlinkingQuarter = 14;
+}
+
+
+/** Where the Push 2 is: sends what the device produces. */
+class Push2Transport
+{
+public:
+    virtual ~Push2Transport() = default;
+    virtual void sendMidi (const juce::MidiMessage& message) = 0;
+    virtual void sendDisplayFrame (const juce::Image& frame) = 0;
+    /** Called after a batch of messages (e.g. once per UI update). */
+    virtual void flush() {}
+};
+
+
+class Push2Device
+{
+public:
+    Push2Device();
+
+    /** The transport connected (it gets the palette and all the colours), or nullptr when disconnected. */
+    void setTransport (Push2Transport* newTransport);
+    bool isConnected() const { return transport != nullptr; }
+
+    // Input (message thread) ---------------------------------------------------------------------------------------
+    void handleIncomingMidi (const juce::MidiMessage& message);
+
+    std::function<void (int track, int scene, int velocity)> onPadPressed;  // Pads in the clip grid's layout
+    std::function<void (int track, int scene)> onPadReleased;
+    std::function<void (int cc)> onButtonPressed, onButtonReleased;
+    std::function<void (int encoder, int increment)> onEncoderRotated;
+    std::function<void (int encoder, bool touched)> onEncoderTouched;
+
+    bool isButtonPressed (int cc) const { return pressedButtons.count (cc) > 0; }
+
+    // Output -------------------------------------------------------------------------------------------------------
+    /** Pads by track (column) and scene (row, 0 is the top one). Black: off. */
+    void setPadColour (int track, int scene, juce::Colour colour, bool pulse = false);
+    void setButtonColour (int cc, juce::Colour colour, bool pulse = false);
+    void sendDisplayFrame (const juce::Image& frame);
+    /** Ends a batch of changes (see Push2Transport::flush). */
+    void flush();
+
+    /** The palette index of a colour: the nearest of the palette's. */
+    int paletteIndexFor (juce::Colour colour) const;
+    const std::vector<juce::Colour>& getPalette() const { return palette; }
+
+    static int padNote (int track, int scene) { return 92 + track - 8 * scene; }
+
+private:
+    void sendPalette();
+    void sendColour (bool isPad, int number, int value, int channel);
+
+    Push2Transport* transport = nullptr;
+    std::vector<juce::Colour> palette;
+    mutable std::map<juce::uint32, int> paletteCache;
+    std::map<int, std::pair<int, int>> sentPads, sentButtons;    // Note/CC -> (palette index, channel)
+    std::map<int, std::pair<int, int>> wantedPads, wantedButtons;
+    std::set<int> pressedButtons;
+};

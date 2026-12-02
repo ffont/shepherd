@@ -125,8 +125,13 @@ void LedButton::paint (juce::Graphics& g)
     g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
 }
 
-void LedButton::mouseDown (const juce::MouseEvent&)
+void LedButton::mouseDown (const juce::MouseEvent&) { press(); }
+void LedButton::mouseUp (const juce::MouseEvent&) { release(); }
+
+void LedButton::press()
 {
+    if (pressed)
+        return;
     pressed = true;
     longPressTriggered = false;
     pressTime = nowSeconds();
@@ -137,8 +142,10 @@ void LedButton::mouseDown (const juce::MouseEvent&)
         onPressedChanged (true);
 }
 
-void LedButton::mouseUp (const juce::MouseEvent&)
+void LedButton::release()
 {
+    if (! pressed)
+        return;
     stopTimer();
     pressed = false;
     repaint();
@@ -211,8 +218,13 @@ void TrackButton::paint (juce::Graphics& g)
     }
 }
 
-void TrackButton::mouseDown (const juce::MouseEvent&)
+void TrackButton::mouseDown (const juce::MouseEvent&) { press(); }
+void TrackButton::mouseUp (const juce::MouseEvent& e) { release (getLocalBounds().contains (e.getPosition())); }
+
+void TrackButton::press()
 {
+    if (pressed)
+        return;
     pressed = true;
     longPressTriggered = false;
     pressTime = nowSeconds();
@@ -220,12 +232,14 @@ void TrackButton::mouseDown (const juce::MouseEvent&)
     repaint();
 }
 
-void TrackButton::mouseUp (const juce::MouseEvent& e)
+void TrackButton::release (bool tap)
 {
+    if (! pressed)
+        return;
     stopTimer();
     pressed = false;
     repaint();
-    if (! longPressTriggered && getLocalBounds().contains (e.getPosition()) && onTap)
+    if (! longPressTriggered && tap && onTap)
         onTap();
 }
 

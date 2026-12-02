@@ -76,6 +76,13 @@ public:
     void setEnabledLook (bool enabled) { if (enabled != enabledLook) { enabledLook = enabled; repaint(); } }
     bool isPressed() const { return pressed; }
 
+    /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
+    void press();
+    void release();
+    /** Its LED (what a Push 2 button mirrors). */
+    juce::Colour getLed() const { return led.value_or (ShepherdColours::control); }
+    bool isPulsing() const { return pulse; }
+
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -101,6 +108,12 @@ public:
     std::function<void()> onTap, onLongPress;
 
     void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
+
+    /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
+    void press();
+    void release (bool tap = true);
+    juce::Colour getColour() const { return colour; }
+    bool isSelected() const { return selected; }
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent&) override;
