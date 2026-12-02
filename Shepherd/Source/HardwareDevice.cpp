@@ -223,7 +223,8 @@ bool HardwareDevice::filterAndProcessIncomingMidiMessage(juce::MidiMessage& msg,
         }
     }
     
-    int newMidiChannel = outputDevice->getMidiOutputChannel();
+    // (No output device: a track that only plays its instrument, on channel 1)
+    int newMidiChannel = outputDevice != nullptr ? outputDevice->getMidiOutputChannel() : 1;
     
     if (msg.isNoteOnOrOff() || msg.isAftertouch()){
         int newNoteNumber = notesMapping[msg.getNoteNumber()];
@@ -252,7 +253,7 @@ bool HardwareDevice::filterAndProcessIncomingMidiMessage(juce::MidiMessage& msg,
                 } else {
                     increment = rawControllerValue - 128;
                 }
-                int currentValue = outputDevice->getMidiCCParameterValue(newControllerNumber);
+                int currentValue = outputDevice != nullptr ? outputDevice->getMidiCCParameterValue(newControllerNumber) : 64;
                 int absoluteControllerValue = currentValue + increment;
                 if (absoluteControllerValue > 127){
                     absoluteControllerValue = 127;
@@ -267,7 +268,7 @@ bool HardwareDevice::filterAndProcessIncomingMidiMessage(juce::MidiMessage& msg,
             // NOTE: isn't there a way to simple set controller number like when setting note number?
         }
         msg.setChannel(newMidiChannel);
-        outputDevice->setMidiCCParameterValue(newControllerNumber, newControllerValue);  // If message is of type controller, also update the internal stored state of the controller
+        if (outputDevice != nullptr) outputDevice->setMidiCCParameterValue(newControllerNumber, newControllerValue);  // If message is of type controller, also update the internal stored state of the controller
         return true;
     }
     else if (msg.isPitchWheel() && allowPitchBendMessages.get()){

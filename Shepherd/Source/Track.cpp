@@ -97,7 +97,8 @@ int Track::getMidiOutputChannel()
     if (outputHwDevice != nullptr){
         return outputHwDevice->getMidiOutputChannel();
     } else {
-        return -1;
+        // No output device: the track's MIDI is still played by its instrument (Test Synth or plugin), on channel 1
+        return 1;
     }
 }
 
@@ -129,11 +130,11 @@ void Track::processInputMessagesFromInputHardwareDevice(HardwareDevice* inputDev
                                                         bool playheadIsDoingCountIn)
 {
     if (inputDevice->isTypeOutput()) {return;}  // Provided device is not of type input
-    if (getOutputHardwareDevice() == nullptr){return;} // Track's output device has not been initialized
     if (!hasClipsCuedToRecordOrRecording() && !inputMonitoringEnabled()) {return;}  // If track has no clips cued to record/recording and is not input monitoring, don't handle input data
     
     // Process the incoming messages from the input device according to the track's output device (e.g. change midi channel,
-    // change CC values if CC input is relative, etc...)
+    // change CC values if CC input is relative, etc...). Without an output device (a track playing its Test Synth or
+    // plugin only), on channel 1.
     inputDevice->processAndRenderIncomingMessagesIntoBuffer(incomingMidiBuffer, getOutputHardwareDevice());
     
     // store the lastMidiNoteOnMessages as this is needed when processing slice in Clip to account for notes that should be recorded with timestamp "0"
