@@ -67,6 +67,10 @@ public:
     // Relevant for input devices
     juce::String getMidiInputDeviceName(){ return midiInputDeviceName.get();}
     bool filterAndProcessIncomingMidiMessage(juce::MidiMessage& msg, HardwareDevice* outputDevice);
+    /** MPE input (isMpe() of an input device, "mpe" in hardwareDevices.json, or when the controller sends an MPE
+        Configuration Message): decodes the last block of messages (once per slice, before the tracks take them) into
+        notes and their expression (see MpeInputDecoder). */
+    void prepareIncomingBlock();
     void processAndRenderIncomingMessagesIntoBuffer(juce::MidiBuffer& bufferToFill, HardwareDevice* outputDevice);
     void setNotesMapping(juce::String& serializedNotesMapping);
     void setControlChangeMapping(juce::String& serializedControlChangeMapping);
@@ -85,6 +89,8 @@ private:
     std::atomic<int> mpeMemberChannels { MpeConverter::maxMemberChannels };
     MpeConverter mpeConverter;          // Sequencer thread
     juce::MidiBuffer pendingMidiScratch;
+    MpeInputDecoder mpeDecoder;         // Input devices (sequencer thread)
+    juce::MidiBuffer decodedInput;
     bool updateMpe(juce::MidiBuffer& buffer);
     juce::CachedValue<juce::String> stateMidiCCParameterValues;
     

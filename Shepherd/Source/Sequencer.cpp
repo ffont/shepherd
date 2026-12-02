@@ -830,7 +830,7 @@ void Sequencer::initializeHardwareDevices()
                         bool allowChannelPressureMessages = (bool)deviceInfo.getProperty("allowChannelPressureMessages", ShepherdDefaults::allowChannelPressureMessages);
                         juce::String notesMapping = deviceInfo.getProperty("notesMapping", "").toString(); // Empty string will be standard 1-128 mapping
                         juce::String controlChangeMapping = deviceInfo.getProperty("controlChangeMapping", "").toString(); // Empty string will be standard 1-128 mapping
-                        hardwareDevicesState.addChild(ShepherdHelpers::createInputHardwareDevice(name,
+                        auto inputDevice = ShepherdHelpers::createInputHardwareDevice(name,
                                                                                          shortName,
                                                                                          midiInDeviceName,
                                                                                          controlChangeMessagesAreRelative,
@@ -841,7 +841,10 @@ void Sequencer::initializeHardwareDevices()
                                                                                          allowAftertouchMessages,
                                                                                          allowChannelPressureMessages,
                                                                                          notesMapping,
-                                                                                         controlChangeMapping), -1, nullptr);
+                                                                                         controlChangeMapping);
+                        // Optional: the controller sends MPE ("mpe": true; also detected when it sends an MPE Configuration Message)
+                        inputDevice.setProperty(ShepherdIDs::mpe, (bool) deviceInfo.getProperty("mpe", false), nullptr);
+                        hardwareDevicesState.addChild(inputDevice, -1, nullptr);
                     }
                 }
             }
@@ -1051,6 +1054,9 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
                     msg.setVelocity((float)fixedVelocity/127.0f);
                 }
             }
+            
+            // MPE input: decoded once (the tracks take the notes and their expression)
+            inputDevice->prepareIncomingBlock();
             
             // Iterate through all tracks and pass them the current input device to see if they want to do anything with it (if they have input monitoring enabled)
             // and if they need to process it (e.g. update control change values from relative controllers or change midi notes). The processed messages will be stored

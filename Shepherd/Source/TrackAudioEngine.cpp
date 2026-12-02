@@ -581,16 +581,10 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                     track->mpe.forceReconfiguration();
                     track->mpeInstrument = slot;
                 }
+                // (always converted: the note expression that standard MIDI can't take is dropped)
                 track->mpe.update (track->instrumentMpe.load(), false, MpeConverter::maxMemberChannels, track->mpeMidi);
-                if (track->mpe.isEnabled() || ! track->mpeMidi.isEmpty())
-                {
-                    track->mpe.convert (*midi, track->mpeMidi);
-                    slot->instance->processBlock (scratch, track->mpeMidi);
-                }
-                else
-                {
-                    slot->instance->processBlock (scratch, *midi);
-                }
+                track->mpe.convert (*midi, track->mpeMidi);
+                slot->instance->processBlock (scratch, track->mpeMidi);
                 const int pluginOutputs = juce::jmax (1, slot->instance->getTotalNumOutputChannels());
                 trackBuffer.copyFrom (0, 0, scratch, 0, 0, numSamples);
                 trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);

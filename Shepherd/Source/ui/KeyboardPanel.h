@@ -21,6 +21,18 @@
       move the root by octaves, Root by semitones (long press: down), Scale
       changes the scale (PadLayouts.h).
 
+    MPE (the MPE button): the keys and pads also play per-note expression
+    (see NoteExpression; the track's device or plugin gets it as MPE if it
+    takes MPE, otherwise only the pressure, as polyphonic aftertouch):
+
+    - Keys: drag a key up for pressure; drag left or right to bend the note
+      (to the pitch of the key the finger is on: dragging to the key on the
+      left bends to that note).
+    - 4x4: where the pad is touched (and the finger moves) sets the slide
+      (timbre, CC74: bottom to top) and the pressure (left to right).
+    - Grid: drag left or right to bend the note (to the pitch of the pad the
+      finger is on, as the keys).
+
     The notes the selected track is playing (its clips and its input, see
     Sequencer::isMonitoredNoteOn) are shown on the keys and pads (green), as on
     the Push 2.
@@ -43,8 +55,11 @@ public:
     std::function<void (const juce::MidiMessage&)> onMidiMessage;
     /** Called when the layout changes (the panel's height too). */
     std::function<void()> onLayoutChanged;
+    /** Called when MPE is switched on or off. */
+    std::function<void (bool)> onMpeChanged;
 
-    explicit KeyboardPanel (Layout initialLayout = Layout::keys);
+    explicit KeyboardPanel (Layout initialLayout = Layout::keys, bool initialMpe = false);
+    bool isMpe() const { return mpe; }
     ~KeyboardPanel() override;
 
     Layout getLayout() const { return layout; }
@@ -70,6 +85,13 @@ private:
     void octave (int direction);
     void updateLabels();
     int padNote (int column, int rowFromBottom) const;
+    void setMpe (bool shouldBeMpe);
+    /** Per-note expression (MPE), sent when it changes: pitch bend (NoteExpression, 8192: none), pressure (0..127)
+        and timbre (0..127); -1: unchanged. Sent before the note on, it is the note's initial expression. */
+    void sendExpression (int note, int pitchBend, int pressure, int timbre);
+    void resetExpression (int note);
+    void noteOn (int note, float velocity) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOn (midiChannel, note, velocity)); }
+    void noteOff (int note) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOff (midiChannel, note)); }
 
     static constexpr int midiChannel = 1;
     Layout layout = Layout::keys;
@@ -77,11 +99,14 @@ private:
     int drumBankStart = 36;  // 4x4
     int melodicRoot = 64;    // 16x8 (as the Python controller)
     int scaleIndex = 0;
+    bool mpe = false;
+    struct Expression { int pitchBend = 8192, pressure = 0, timbre = -1; };
+    std::array<Expression, 128> sentExpression;
 
     juce::MidiKeyboardState keyboardState;
     std::unique_ptr<Keyboard> keyboard;
     std::unique_ptr<Pads> pads;
-    LedButton layoutButton, octaveDownButton { "Oct -" }, octaveUpButton { "Oct +" }, rootButton { "Root" }, scaleButton { "Scale" };
+    LedButton layoutButton, octaveDownButton { "Oct -" }, octaveUpButton { "Oct +" }, rootButton { "Root" }, scaleButton { "Scale" }, mpeButton { "MPE" };
     juce::Label rangeLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KeyboardPanel)

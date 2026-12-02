@@ -1916,7 +1916,12 @@ void ShepherdUI::showKeyboard (bool shouldShow)
     if (shouldShow)
     {
         closeSheet();  // One panel at a time (the keyboard is one of them)
-        keyboardPanel = std::make_unique<KeyboardPanel> (keyboardLayout);
+        keyboardPanel = std::make_unique<KeyboardPanel> (keyboardLayout, keyboardMpe);
+        keyboardPanel->onMpeChanged = [this] (bool mpe)
+        {
+            keyboardMpe = mpe;
+            notify (mpe ? "Keyboard: MPE (drag for pressure, bend, slide)" : "Keyboard: standard MIDI");
+        };
         keyboardPanel->onLayoutChanged = [this]
         {
             // Its height changes

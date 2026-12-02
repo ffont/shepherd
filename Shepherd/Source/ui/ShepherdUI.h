@@ -262,6 +262,7 @@ private:
     void closePluginWindow (PluginWindow* window);
     std::unique_ptr<KeyboardPanel> keyboardPanel;  // On-screen keyboard (Keys button), at the bottom when shown
     KeyboardPanel::Layout keyboardLayout = KeyboardPanel::Layout::keys;  // Its layout (kept while hidden)
+    bool keyboardMpe = false;                                              // Whether it plays MPE (kept while hidden)
 
     std::unique_ptr<DeviceDefinitions> deviceDefinitions;
     Push2Device push;

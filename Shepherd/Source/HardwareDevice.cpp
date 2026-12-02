@@ -182,12 +182,42 @@ void HardwareDevice::renderPendingMidiMessagesToRenderInBuffer()
 
 // -------------------------------------- INPUT DEVICES
 
+void HardwareDevice::prepareIncomingBlock()
+{
+    decodedInput.clear();
+    auto midiInputDeviceData = getMidiInputDeviceData(getMidiInputDeviceName());
+    if (midiInputDeviceData == nullptr) { return; }
+    const auto& block = midiInputDeviceData->buffer;
+    if (! mpeEnabled.load() && MpeInputDecoder::containsMpeConfiguration(block)){
+        mpeEnabled = true;  // The controller says it sends MPE
+        mpeDecoder.reset();
+    }
+    if (mpeEnabled.load()){
+        decodedInput.ensureSize(8192);
+        mpeDecoder.decode(block, decodedInput);
+    }
+}
+
 bool HardwareDevice::filterAndProcessIncomingMidiMessage(juce::MidiMessage& msg, HardwareDevice* outputDevice)
 {
     // Return false if message should not be added to incoming buffer, also modify message according to the target output device
     // (e.g. change midi ouput channel)
     
-    if (allowedMidiInputChannel.get() != 0){
+    // Note expression (from MPE input or the on-screen keyboard): with the note mapping, as the notes
+    NoteExpression::Kind expressionKind; int expressionNote, expressionValue;
+    if (NoteExpression::parse(msg, expressionKind, expressionNote, expressionValue)){
+        const int newNoteNumber = notesMapping[expressionNote];
+        if (newNoteNumber == -1 || !allowNoteMessages.get()){
+            return false;
+        }
+        auto timeStamp = msg.getTimeStamp();
+        msg = NoteExpression::make(expressionKind, newNoteNumber, expressionValue);
+        msg.setTimeStamp(timeStamp);
+        return true;
+    }
+    
+    // (MPE input is decoded to a single channel)
+    if (allowedMidiInputChannel.get() != 0 && !mpeEnabled.load()){
         if (msg.getChannel() != allowedMidiInputChannel.get()){
             return false;
         }
@@ -257,7 +287,7 @@ void HardwareDevice::processAndRenderIncomingMessagesIntoBuffer(juce::MidiBuffer
     // use getMidiInputDeviceData to get latest block of messages for the device, process them and add to the buffer
     auto midiInputDeviceData = getMidiInputDeviceData(getMidiInputDeviceName());
     if (midiInputDeviceData == nullptr) { return; }
-    juce::MidiBuffer* lastBlockOfMessages = &midiInputDeviceData->buffer;
+    juce::MidiBuffer* lastBlockOfMessages = mpeEnabled.load() ? &decodedInput : &midiInputDeviceData->buffer;
     if (lastBlockOfMessages != nullptr){
         for (auto metadata: *lastBlockOfMessages){
             juce::MidiMessage msg = metadata.getMessage();

@@ -325,6 +325,16 @@ lower zone: master channel 1, notes in channels 2 to 16; the upper zone if the d
 polyphonic aftertouch becomes the pressure of the note's channel and the other messages (CCs, pitch bend) go to the
 master channel. Switching MPE on sends the MPE Configuration Message (and switching it off ends the zone).
 
+MPE input: input devices with `"mpe": true` in `hardwareDevices.json` (or that send an MPE Configuration Message) are
+decoded into notes and their per-note expression (pitch bend, scaled from the controller's pitch bend range; pressure;
+timbre, CC74); the messages of the master channel apply to all the notes. The tracks carry that expression with their
+notes (as polyphonic aftertouch and private messages that never leave the app): MPE outputs get it in each note's
+channel, standard MIDI outputs only what can be adapted (the pressure, as polyphonic aftertouch; per-note pitch bend
+and timbre are dropped). Clips still record the notes (and the pressure, as aftertouch). The on-screen keyboard and pads
+play expression too with their MPE button: Keys, drag a key up for pressure and left or right to bend it to the pitch
+of the key under the finger; 4x4, where the pad is touched sets the slide (timbre, bottom to top) and the pressure (left
+to right); Grid, drag left or right to bend to the pitch of the pad under the finger.
+
 The tracks' audio (source, effects, gain) is stored in the session, in a `TRACK_AUDIO` child at the end of each
 `TRACK` (plugin states are stored when the session is saved). The audio engine is `TrackAudioEngine`; the audio thread
 and the message thread share the engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it

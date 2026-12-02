@@ -8,6 +8,7 @@
 
 #include "KeyboardPanel.h"
 #include "PadLayouts.h"
+#include "../MpeConverter.h"
 
 namespace
 {
@@ -19,9 +20,87 @@ namespace
 class KeyboardPanel::Keyboard : public juce::MidiKeyboardComponent
 {
 public:
-    explicit Keyboard (juce::MidiKeyboardState& state) : juce::MidiKeyboardComponent (state, horizontalKeyboard) {}
+    Keyboard (KeyboardPanel& ownerToUse, juce::MidiKeyboardState& state)
+        : juce::MidiKeyboardComponent (state, horizontalKeyboard), owner (ownerToUse), keyboardState (state) {}
 
     std::bitset<128> playing;
+
+    // MPE: each touch plays the key where it started; dragging it up gives pressure, left or right bends it
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! owner.mpe)
+            return juce::MidiKeyboardComponent::mouseDown (e);
+        const auto noteAndVelocity = getNoteAndVelocityAtPosition (e.position);
+        if (noteAndVelocity.note < 0)
+            return;
+        touches[e.source.getIndex()] = { noteAndVelocity.note, e.position };
+        owner.resetExpression (noteAndVelocity.note);
+        keyboardState.noteOn (KeyboardPanel::midiChannel, noteAndVelocity.note, noteAndVelocity.velocity);  // Plays it (handleNoteOn)
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! owner.mpe)
+            return juce::MidiKeyboardComponent::mouseDrag (e);
+        const auto it = touches.find (e.source.getIndex());
+        if (it == touches.end())
+            return;
+        const auto& touch = it->second;
+        // Bend: to the pitch of the key under the finger (after a few pixels, so that a press doesn't bend)
+        const float dx = e.position.x - touch.start.x;
+        const float deadZone = 8.0f;
+        double semitones = 0.0;
+        if (std::abs (dx) > deadZone)
+        {
+            const float x = touch.start.x + (dx > 0 ? dx - deadZone : dx + deadZone);
+            semitones = continuousNoteAt (x) - continuousNoteAt (touch.start.x);
+        }
+        // Pressure: dragging up (half the key's length up is full pressure)
+        const float up = touch.start.y - e.position.y;
+        const int pressure = juce::jlimit (0, 127, juce::roundToInt (up / ((float) getHeight() * 0.5f) * 127.0f));
+        owner.sendExpression (touch.note, NoteExpression::pitchBendForSemitones (semitones), pressure, -1);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! owner.mpe)
+            return juce::MidiKeyboardComponent::mouseUp (e);
+        const auto it = touches.find (e.source.getIndex());
+        if (it == touches.end())
+            return;
+        const int note = it->second.note;
+        touches.erase (it);
+        keyboardState.noteOff (KeyboardPanel::midiChannel, note, 0.0f);
+    }
+
+    void releaseTouches()
+    {
+        for (const auto& touch : touches)
+            keyboardState.noteOff (KeyboardPanel::midiChannel, touch.second.note, 0.0f);
+        touches.clear();
+    }
+
+private:
+    /** The note at a horizontal position, with fractions between the centres of the keys of consecutive semitones. */
+    double continuousNoteAt (float x) const
+    {
+        const int low = getRangeStart(), high = getRangeEnd();
+        auto centre = [this] (int note) { return getRectangleForKey (note).getCentreX(); };
+        if (x <= centre (low))
+            return low;
+        for (int note = low; note < high; ++note)
+        {
+            const float a = centre (note), b = centre (note + 1);
+            if (x <= b)
+                return note + (b > a ? (x - a) / (b - a) : 0.0f);
+        }
+        return high;
+    }
+
+    struct Touch { int note; juce::Point<float> start; };
+    KeyboardPanel& owner;
+    juce::MidiKeyboardState& keyboardState;
+    std::map<int, Touch> touches;  // Mouse source -> its key
 
     void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour lineColour, juce::Colour textColour) override
     {
@@ -64,7 +143,7 @@ public:
     {
         for (const auto& touch : touches)
             if (onNoteOff)
-                onNoteOff (touch.second);
+                onNoteOff (touch.second.note);
         touches.clear();
         repaint();
     }
@@ -91,7 +170,7 @@ public:
         const bool drums = columns == 4;
         std::set<int> pressed;
         for (const auto& touch : touches)
-            pressed.insert (touch.second);
+            pressed.insert (touch.second.note);
         for (int row = 0; row < rows; ++row)
         {
             for (int column = 0; column < columns; ++column)
@@ -145,12 +224,47 @@ public:
         const int note = owner.padNote (column, rows - 1 - row);
         if (! juce::isPositiveAndBelow (note, 128))
             return;
-        // Velocity from where the pad is touched (0.3 at the top to 1 at the bottom)
-        const float withinPad = (e.position.y - (area.getY() + size.y * (float) row)) / size.y;
-        touches[e.source.getIndex()] = note;
+        const auto pad = juce::Rectangle<float> (area.getX() + size.x * (float) column, area.getY() + size.y * (float) row, size.x, size.y);
+        touches[e.source.getIndex()] = { note, pad, e.position };
+        float velocity = 0.0f;
+        if (owner.mpe && columns == 4)
+        {
+            // MPE 4x4: slide and pressure from where the pad is touched (before the note on: its initial expression)
+            owner.resetExpression (note);
+            sendPadExpression (touches[e.source.getIndex()], e.position);
+            velocity = 0.8f;
+        }
+        else
+        {
+            // Velocity from where the pad is touched (0.3 at the top to 1 at the bottom)
+            if (owner.mpe)
+                owner.resetExpression (note);
+            velocity = juce::jlimit (0.3f, 1.0f, 0.3f + 0.7f * (e.position.y - pad.getY()) / size.y);
+        }
         if (onNoteOn)
-            onNoteOn (note, juce::jlimit (0.3f, 1.0f, 0.3f + 0.7f * withinPad));
+            onNoteOn (note, velocity);
         repaint();
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! owner.mpe)
+            return;
+        const auto it = touches.find (e.source.getIndex());
+        if (it == touches.end())
+            return;
+        if (columns == 4)
+        {
+            sendPadExpression (it->second, e.position);
+        }
+        else
+        {
+            // Grid: bend to the pitch of the pad under the finger (columns are semitones), after a few pixels
+            const float dx = e.position.x - it->second.start.x;
+            const float deadZone = 8.0f;
+            const float moved = std::abs (dx) > deadZone ? (dx > 0 ? dx - deadZone : dx + deadZone) : 0.0f;
+            owner.sendExpression (it->second.note, NoteExpression::pitchBendForSemitones (moved / padSize().x), -1, -1);
+        }
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -158,7 +272,7 @@ public:
         const auto it = touches.find (e.source.getIndex());
         if (it == touches.end())
             return;
-        const int note = it->second;
+        const int note = it->second.note;
         touches.erase (it);
         if (onNoteOff)
             onNoteOff (note);
@@ -166,15 +280,25 @@ public:
     }
 
 private:
+    struct Touch { int note; juce::Rectangle<float> pad; juce::Point<float> start; };
+
+    void sendPadExpression (const Touch& touch, juce::Point<float> position)
+    {
+        // Slide (timbre): bottom to top; pressure: left to right (within the pad, also beyond its edges: the ends)
+        const float x = juce::jlimit (0.0f, 1.0f, (position.x - touch.pad.getX()) / touch.pad.getWidth());
+        const float y = juce::jlimit (0.0f, 1.0f, (touch.pad.getBottom() - position.y) / touch.pad.getHeight());
+        owner.sendExpression (touch.note, -1, juce::roundToInt (x * 127.0f), juce::roundToInt (y * 127.0f));
+    }
+
     KeyboardPanel& owner;
-    std::map<int, int> touches;  // Mouse source -> note
+    std::map<int, Touch> touches;  // Mouse source -> its pad
 };
 
 //==============================================================================
 
-KeyboardPanel::KeyboardPanel (Layout initialLayout)
+KeyboardPanel::KeyboardPanel (Layout initialLayout, bool initialMpe)
 {
-    keyboard = std::make_unique<Keyboard> (keyboardState);
+    keyboard = std::make_unique<Keyboard> (*this, keyboardState);
     keyboardState.addListener (this);
     keyboard->setMidiChannel (midiChannel);
     keyboard->setVelocity (0.8f, true);  // From where the key is touched
@@ -190,8 +314,8 @@ KeyboardPanel::KeyboardPanel (Layout initialLayout)
     addChildComponent (*keyboard);
 
     pads = std::make_unique<Pads> (*this);
-    pads->onNoteOn = [this] (int note, float velocity) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOn (midiChannel, note, velocity)); };
-    pads->onNoteOff = [this] (int note) { if (onMidiMessage) onMidiMessage (juce::MidiMessage::noteOff (midiChannel, note)); };
+    pads->onNoteOn = [this] (int note, float velocity) { noteOn (note, velocity); };
+    pads->onNoteOff = [this] (int note) { noteOff (note); };
     addChildComponent (*pads);
 
     layoutButton.onTap = [this]
@@ -203,7 +327,13 @@ KeyboardPanel::KeyboardPanel (Layout initialLayout)
     rootButton.onTap = [this] { allNotesOff(); melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot + 1); updateLabels(); };
     rootButton.onLongPress = [this] { allNotesOff(); melodicRoot = juce::jlimit (0, 127 - 39, melodicRoot - 1); updateLabels(); };
     scaleButton.onTap = [this] { scaleIndex = (scaleIndex + 1) % (int) PadScales::all().size(); updateLabels(); };
-    for (auto* button : { &layoutButton, &octaveDownButton, &octaveUpButton, &rootButton, &scaleButton })
+    mpeButton.onTap = [this]
+    {
+        setMpe (! mpe);
+        if (onMpeChanged)
+            onMpeChanged (mpe);
+    };
+    for (auto* button : { &layoutButton, &octaveDownButton, &octaveUpButton, &rootButton, &scaleButton, &mpeButton })
         addAndMakeVisible (button);
     rangeLabel.setJustificationType (juce::Justification::centred);
     rangeLabel.setColour (juce::Label::textColourId, ShepherdColours::white);
@@ -214,6 +344,7 @@ KeyboardPanel::KeyboardPanel (Layout initialLayout)
 
     layout = initialLayout;
     setLayout (initialLayout);
+    setMpe (initialMpe);
     keyboard->setAvailableRange (keysOctave * 12, 127);
     updateLabels();
 }
@@ -226,6 +357,8 @@ KeyboardPanel::~KeyboardPanel()
 
 void KeyboardPanel::allNotesOff()
 {
+    if (keyboard != nullptr)
+        keyboard->releaseTouches();
     keyboardState.allNotesOff (midiChannel);
     if (pads != nullptr)
         pads->releaseAll();
@@ -278,6 +411,41 @@ void KeyboardPanel::setPlayingNotes (juce::Colour trackColour, std::function<boo
         pads->playing = playing;
         pads->trackColour = trackColour;
         pads->repaint();
+    }
+}
+
+void KeyboardPanel::setMpe (bool shouldBeMpe)
+{
+    allNotesOff();  // The touches being played change how they play
+    mpe = shouldBeMpe;
+    mpeButton.setLed (mpe ? ShepherdColours::orange : ShepherdColours::control);
+    mpeButton.setLabelColour (mpe ? ShepherdColours::black : ShepherdColours::white);
+}
+
+void KeyboardPanel::resetExpression (int note)
+{
+    sentExpression[(size_t) note] = {};
+}
+
+void KeyboardPanel::sendExpression (int note, int pitchBend, int pressure, int timbre)
+{
+    if (! onMidiMessage || ! juce::isPositiveAndBelow (note, 128))
+        return;
+    auto& sent = sentExpression[(size_t) note];
+    if (pitchBend >= 0 && pitchBend != sent.pitchBend)
+    {
+        sent.pitchBend = pitchBend;
+        onMidiMessage (NoteExpression::make (NoteExpression::pitchBend, note, pitchBend));
+    }
+    if (pressure >= 0 && pressure != sent.pressure)
+    {
+        sent.pressure = pressure;
+        onMidiMessage (juce::MidiMessage::aftertouchChange (midiChannel, note, pressure));
+    }
+    if (timbre >= 0 && timbre != sent.timbre)
+    {
+        sent.timbre = timbre;
+        onMidiMessage (NoteExpression::make (NoteExpression::timbre, note, timbre << 7));
     }
 }
 
@@ -362,7 +530,7 @@ void KeyboardPanel::resized()
     auto controls = b.removeFromLeft (juce::jlimit (64, 90, b.getWidth() / 12));
     b.removeFromLeft (8);
     const bool melodic = layout == Layout::pads16x8;
-    const int numButtons = melodic ? 5 : 3;
+    const int numButtons = melodic ? 6 : 4;
     const int labelHeight = melodic ? 36 : 24;
     const int buttonHeight = juce::jmin (60, (controls.getHeight() - labelHeight - 4 * numButtons) / numButtons);
     layoutButton.setBounds (controls.removeFromTop (buttonHeight));
@@ -378,7 +546,9 @@ void KeyboardPanel::resized()
         rootButton.setBounds (controls.removeFromTop (buttonHeight));
         controls.removeFromTop (4);
         scaleButton.setBounds (controls.removeFromTop (buttonHeight));
+        controls.removeFromTop (4);
     }
+    mpeButton.setBounds (controls.removeFromTop (buttonHeight));
 
     // About two and a half octaves on an iPad, from the lowest C
     keyboard->setBounds (b);
