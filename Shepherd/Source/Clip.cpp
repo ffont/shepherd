@@ -1408,7 +1408,7 @@ void Clip::removeSequenceEventWithUUID(const juce::String& uuid)
         }
         state.removeChild(sequenceEvent, nullptr);
         if (midiNote > -1){
-            if (notesCurrentlyPlayed[midiNote] == true){
+            if (notesCurrentlyPlayed[midiNote] == true && getTrackSettings().outputHwDevice != nullptr){
                 juce::MidiMessage msg = juce::MidiMessage::noteOff(getTrackSettings().outputHwDevice->getMidiOutputChannel(), midiNote, 0.0f);
                 getTrackSettings().outputHwDevice->sendMidi(msg);
                 notesCurrentlyPlayed.setBit(midiNote, false);

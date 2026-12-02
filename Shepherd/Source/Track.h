@@ -35,6 +35,10 @@ public:
     
     void setOutputHardwareDeviceByName(juce::String deviceName);
     HardwareDevice* getOutputHardwareDevice();
+    /** No output device (before the devices are created again; the track keeps the name of the one it had). */
+    void clearOutputHardwareDevice() { outputHwDevice = nullptr; }
+    /** The short name of the track's output device (also when there is no such device). */
+    juce::String getOutputHardwareDeviceName() { return hardwareDeviceName.get(); }
     
     juce::String getMidiOutputDeviceName();
     int getMidiOutputChannel();

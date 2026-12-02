@@ -97,6 +97,12 @@ public:
         saves it in hardwareDevices.json (returns false if it couldn't). Message thread. */
     bool isOutputDeviceMpe (const juce::String& deviceName);
     bool setOutputDeviceMpe (const juce::String& deviceName, bool shouldBeMpe);
+    /** The hardware devices' definitions (the array of hardwareDevices.json; empty if there is none). */
+    juce::var getHardwareDeviceDefinitions();
+    /** Saves the definitions in hardwareDevices.json and creates the hardware devices again from them (also opening
+        their MIDI ports). The tracks keep their output device (by short name; renamedShortNames: old -> new), or have
+        none if it was deleted. Returns false if the file couldn't be written. Message thread. */
+    bool setHardwareDeviceDefinitions (const juce::var& definitions, const std::map<juce::String, juce::String>& renamedShortNames = {});
     /** Whether a track's MIDI goes to its output hardware device (message thread). */
     void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
     /** MIDI from the native UI's on-screen keyboard (message thread). It comes in as the MIDI of the "On-screen

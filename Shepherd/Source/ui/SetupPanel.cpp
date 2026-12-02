@@ -17,7 +17,6 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     addAndMakeVisible (list);
 
     closeButton.onTap = [this] { if (onClose) onClose(); };
-    audioSettingsButton.onTap = [this] { if (callbacks.showAudioSettings) callbacks.showAudioSettings(); };
     newButton.onTap = [this]
     {
         if (callbacks.newSession)
@@ -33,44 +32,36 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
         refreshSessions();
     };
     saveAsButton.onTap = [this] { saveAs(); };
-    for (auto* button : { &closeButton, &audioSettingsButton, &newButton, &saveButton, &saveAsButton })
+    addOutputButton.onTap = [this] { editDevice (-1, true); };
+    addInputButton.onTap = [this] { editDevice (-2, true); };
+    for (auto* button : { &closeButton, &newButton, &saveButton, &saveAsButton, &addOutputButton, &addInputButton })
         addAndMakeVisible (button);
 
-    for (int i = 0; i < numSettings; ++i)
+    deviceList.setRowHeight (58);
+    deviceList.setColour (juce::ListBox::backgroundColourId, ShepherdColours::panel.darker (0.5f));
+    deviceList.setColour (juce::ListBox::outlineColourId, ShepherdColours::control);
+    deviceList.setOutlineThickness (1);
+    addAndMakeVisible (deviceList);
+
+    if (auto* manager = callbacks.getAudioDeviceManager ? callbacks.getAudioDeviceManager() : nullptr)
     {
-        auto& row = settings[(size_t) i];
-        row.title.setFont (juce::Font (juce::FontOptions (13.0f)));
-        row.title.setColour (juce::Label::textColourId, ShepherdColours::dimText);
-        row.value.setFont (juce::Font (juce::FontOptions (20.0f, juce::Font::bold)));
-        row.value.setJustificationType (juce::Justification::centred);
-        for (auto* label : { &row.title, &row.value })
-        {
-            label->setInterceptsMouseClicks (false, false);
-            addAndMakeVisible (label);
-        }
-        row.down.onTap = [this, i] { callbacks.changeSetting (i, -1); update(); };
-        row.up.onTap = [this, i] { callbacks.changeSetting (i, 1); update(); };
-        if (i == 0)
-        {
-            // Tempo: hold for steps of 10
-            row.down.onLongPress = [this] { callbacks.changeSetting (0, -10); update(); };
-            row.up.onLongPress = [this] { callbacks.changeSetting (0, 10); update(); };
-        }
-        if (i == 4)
-        {
-            row.down.setLabel ("Off");
-            row.up.setLabel ("On");
-        }
-        addAndMakeVisible (row.down);
-        addAndMakeVisible (row.up);
+        audioSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (*manager, 0, 16, 2, 2, false, false, false, false);
+        audioSelector->setItemHeight (30);
+        audioViewport.setViewedComponent (audioSelector.get(), false);
+        audioViewport.setScrollBarsShown (true, false);
+        audioViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+        addAndMakeVisible (audioViewport);
     }
     refreshSessions();
+    refreshDevices();
     update();
 }
 
 SetupPanel::~SetupPanel()
 {
     list.setModel (nullptr);
+    deviceList.setModel (nullptr);
+    audioViewport.setViewedComponent (nullptr, false);
 }
 
 void SetupPanel::refreshSessions()
@@ -106,19 +97,6 @@ void SetupPanel::update()
         refreshSessions();
         repaint();
     }
-    if (! callbacks.getSettings)
-        return;
-    const auto knobs = callbacks.getSettings();
-    for (int i = 0; i < numSettings; ++i)
-    {
-        auto& row = settings[(size_t) i];
-        row.title.setText (knobs[(size_t) i].title, juce::dontSendNotification);
-        row.value.setText (knobs[(size_t) i].value, juce::dontSendNotification);
-        row.value.setColour (juce::Label::textColourId, knobs[(size_t) i].colour);
-    }
-    const bool metronomeOn = knobs[4].value == "On";
-    settings[4].up.setLed (metronomeOn ? ShepherdColours::green : ShepherdColours::control);
-    settings[4].down.setLed (metronomeOn ? ShepherdColours::control : ShepherdColours::grayLight.darker (0.4f));
 }
 
 /** A session in the list: its name and date, Load and Delete. Tap: select it, double tap: load it, long press:
@@ -162,12 +140,14 @@ public:
             g.fillEllipse (b.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat());
             b.removeFromLeft (8);
         }
-        g.setColour (ShepherdColours::dimText);
-        g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        g.drawText (modified.formatted ("%d %b %Y %H:%M"), b.removeFromRight (130), juce::Justification::centredRight, false);
+        // The name, and below it the date
+        b = b.reduced (0, 6);
         g.setColour (ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (17.0f, current ? juce::Font::bold : juce::Font::plain)));
-        g.drawText (name, b, juce::Justification::centredLeft, true);
+        g.drawText (name, b.removeFromTop (b.getHeight() / 2 + 2), juce::Justification::centredLeft, true);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawText (modified.formatted ("%d %b %Y %H:%M"), b, juce::Justification::centredLeft, true);
     }
 
     void resized() override
@@ -362,14 +342,16 @@ void SetupPanel::paint (juce::Graphics& g)
     const auto title = "Setup  -  " + (shownCurrent.isNotEmpty() ? "session " + shownCurrent : juce::String ("new session (not saved)"));
     g.drawText (title, top, juce::Justification::centredLeft, true);
 
-    // Section titles
-    b.removeFromTop (6);
-    auto sessionsArea = b.removeFromLeft (b.getWidth() * 6 / 10);
-    b.removeFromLeft (16);
     g.setColour (ShepherdColours::dimText);
     g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    g.drawText ("SESSIONS", sessionsArea.removeFromTop (20), juce::Justification::centredLeft, false);
-    g.drawText ("SETTINGS", b.removeFromTop (20), juce::Justification::centredLeft, false);
+    g.drawText ("SESSIONS", sessionsTitle, juce::Justification::centredLeft, false);
+    g.drawText ("HARDWARE DEVICES", devicesTitle, juce::Justification::centredLeft, false);
+    g.drawText ("AUDIO", audioTitle, juce::Justification::centredLeft, false);
+    if (audioSelector == nullptr)
+    {
+        g.setFont (juce::Font (juce::FontOptions (15.0f)));
+        g.drawText ("No audio engine", audioTitle.translated (0, 30), juce::Justification::centredLeft, false);
+    }
 }
 
 void SetupPanel::resized()
@@ -377,14 +359,21 @@ void SetupPanel::resized()
     auto b = getLocalBounds().reduced (12, 8);
     auto top = b.removeFromTop (34);
     closeButton.setBounds (top.removeFromRight (90));
-    top.removeFromRight (8);
-    audioSettingsButton.setBounds (top.removeFromRight (140));
     b.removeFromTop (6);
 
+    // Three columns: sessions, hardware devices and audio
+    constexpr int gap = 16;
+    const int width = b.getWidth() - 2 * gap;
+    auto sessionsArea = b.removeFromLeft (width * 28 / 100);
+    b.removeFromLeft (gap);
+    auto devicesArea = b.removeFromLeft (width * 38 / 100);
+    b.removeFromLeft (gap);
+    auto audioArea = b;
+    sessionsTitle = sessionsArea.removeFromTop (24);
+    devicesTitle = devicesArea.removeFromTop (24);
+    audioTitle = audioArea.removeFromTop (24);
+
     // Sessions: buttons on top, then the list
-    auto sessionsArea = b.removeFromLeft (b.getWidth() * 6 / 10);
-    b.removeFromLeft (16);
-    sessionsArea.removeFromTop (24);
     auto buttons = sessionsArea.removeFromTop (44);
     const int buttonWidth = juce::jmin (130, (buttons.getWidth() - 2 * 6) / 3);
     for (auto* button : { &newButton, &saveButton, &saveAsButton })
@@ -395,16 +384,335 @@ void SetupPanel::resized()
     sessionsArea.removeFromTop (8);
     list.setBounds (sessionsArea);
 
-    // Settings: a row each (title, -, value, +)
-    b.removeFromTop (24);
-    const int rowHeight = juce::jmin (56, b.getHeight() / numSettings);
-    for (auto& row : settings)
+    // Hardware devices: add buttons, then the list
+    buttons = devicesArea.removeFromTop (44);
+    const int addWidth = juce::jmin (130, (buttons.getWidth() - 6) / 2);
+    addOutputButton.setBounds (buttons.removeFromLeft (addWidth));
+    buttons.removeFromLeft (6);
+    addInputButton.setBounds (buttons.removeFromLeft (addWidth));
+    devicesArea.removeFromTop (8);
+    deviceList.setBounds (devicesArea);
+
+    // Audio: the device selector, scrolling if it is taller than the space
+    audioViewport.setBounds (audioArea);
+    if (audioSelector != nullptr)
+        audioSelector->setSize (audioArea.getWidth() - audioViewport.getScrollBarThickness(), juce::jmax (audioSelector->getHeight(), 200));
+}
+
+//==============================================================================
+// Hardware devices
+
+namespace
+{
+    juce::String property (const juce::var& device, const char* name, const juce::String& fallback = {})
     {
-        auto r = b.removeFromTop (rowHeight).reduced (0, 4);
-        row.title.setBounds (r.removeFromLeft (juce::jmin (130, r.getWidth() / 3)));
-        const int button = juce::jmin (64, r.getWidth() / 4);
-        row.down.setBounds (r.removeFromLeft (button));
-        row.up.setBounds (r.removeFromRight (button));
-        row.value.setBounds (r);
+        return device.getProperty (name, fallback).toString();
     }
+
+    bool isOutput (const juce::var& device) { return property (device, "type", "output") == "output"; }
+
+    juce::String portName (const juce::var& device)
+    {
+        return property (device, isOutput (device) ? "midiOutputDeviceName" : "midiInputDeviceName");
+    }
+
+    bool isPortConnected (const juce::var& device)
+    {
+        const auto port = portName (device);
+        const auto available = isOutput (device) ? juce::MidiOutput::getAvailableDevices() : juce::MidiInput::getAvailableDevices();
+        return std::any_of (available.begin(), available.end(), [&] (const auto& info) { return info.name == port; });
+    }
+
+    juce::StringArray availablePorts (bool output)
+    {
+        juce::StringArray names;
+        for (const auto& info : output ? juce::MidiOutput::getAvailableDevices() : juce::MidiInput::getAvailableDevices())
+            names.addIfNotAlreadyThere (info.name);
+        return names;
+    }
+}
+
+void SetupPanel::refreshDevices()
+{
+    const int selected = deviceList.getSelectedRow();
+    devices.clear();
+    const auto definitions = callbacks.getHardwareDevices ? callbacks.getHardwareDevices() : juce::var();
+    if (auto* array = definitions.getArray())
+        for (const auto& device : *array)
+            if (device.isObject())
+                devices.add (device);
+    deviceList.updateContent();
+    deviceList.deselectAllRows();
+    if (juce::isPositiveAndBelow (selected, devices.size()))
+        deviceList.selectRow (selected);
+    deviceList.repaint();
+}
+
+/** A hardware device in the list: its name, type, port and channel, Edit and Delete. Tap: select it, double tap:
+    edit it. */
+class SetupPanel::DeviceRow : public juce::Component
+{
+public:
+    explicit DeviceRow (SetupPanel& ownerToUse) : owner (ownerToUse)
+    {
+        editButton.onTap = [this] { owner.editDevice (row, false); };
+        deleteButton.onTap = [this] { owner.deleteDevice (row); };
+        addAndMakeVisible (editButton);
+        addAndMakeVisible (deleteButton);
+    }
+
+    void set (int newRow, const juce::var& newDevice, bool isSelected)
+    {
+        row = newRow;
+        device = newDevice;
+        selected = isSelected;
+        connected = isPortConnected (device);
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds();
+        if (selected)
+        {
+            g.setColour (ShepherdColours::control.brighter (0.15f));
+            g.fillRect (b);
+        }
+        g.setColour (ShepherdColours::control);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+        b = b.withTrimmedRight (getWidth() - textRight).reduced (12, 6);
+        g.setColour (connected ? ShepherdColours::green : ShepherdColours::grayLight.darker (0.5f));
+        g.fillEllipse (b.removeFromLeft (8).withSizeKeepingCentre (8, 8).toFloat());
+        b.removeFromLeft (10);
+
+        const auto name = property (device, "name", "NoName");
+        const auto shortName = property (device, "shortName", name);
+        auto nameArea = b.removeFromTop (b.getHeight() / 2 + 2);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
+        g.drawText (name + (shortName != name ? "  (" + shortName + ")" : juce::String()), nameArea, juce::Justification::centredLeft, true);
+
+        juce::StringArray details;
+        const bool output = isOutput (device);
+        details.add (output ? "Output" : "Input");
+        details.add (portName (device).isNotEmpty() ? portName (device) : juce::String ("no MIDI port"));
+        if (output)
+            details.add ("ch " + property (device, "midiChannel", "1"));
+        if ((bool) device.getProperty ("mpe", false))
+            details.add ("MPE");
+        if (! output && (bool) device.getProperty ("controlChangeMessagesAreRelative", false))
+            details.add ("relative CCs");
+        if (output && property (device, "audioInputChannels").isNotEmpty())
+            details.add ("audio in " + property (device, "audioInputChannels"));
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawText (details.joinIntoString ("  -  "), b, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 7);
+        deleteButton.setBounds (b.removeFromRight (juce::jmin (48, b.getHeight() + 10)));
+        b.removeFromRight (6);
+        editButton.setBounds (b.removeFromRight (56));
+        textRight = b.getRight();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() <= 8)
+            owner.deviceList.selectRow (row);
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent&) override { owner.editDevice (row, false); }
+
+private:
+    SetupPanel& owner;
+    LedButton editButton { "Edit" }, deleteButton { "Delete", LedButton::Icon::deleteClip };
+    int row = -1, textRight = 0;
+    juce::var device;
+    bool selected = false, connected = false;
+};
+
+juce::Component* SetupPanel::DeviceList::refreshComponentForRow (int row, bool selected, juce::Component* existing)
+{
+    auto* deviceRow = dynamic_cast<DeviceRow*> (existing);
+    if (! juce::isPositiveAndBelow (row, owner.devices.size()))
+    {
+        delete existing;
+        return nullptr;
+    }
+    if (deviceRow == nullptr)
+    {
+        delete existing;
+        deviceRow = new DeviceRow (owner);
+    }
+    deviceRow->set (row, owner.devices[row], selected);
+    return deviceRow;
+}
+
+void SetupPanel::saveDevices (const juce::Array<juce::var>& newDevices, const std::map<juce::String, juce::String>& renamed, const juce::String& message)
+{
+    const bool saved = callbacks.setHardwareDevices && callbacks.setHardwareDevices (juce::var (newDevices), renamed);
+    if (notify)
+        notify (saved ? message : juce::String ("Could not save hardwareDevices.json"));
+    refreshDevices();
+}
+
+/** Edits the device at index (or a new one: index -1 an output, -2 an input) in a dialog. */
+void SetupPanel::editDevice (int index, bool isNew)
+{
+    if (! isNew && ! juce::isPositiveAndBelow (index, devices.size()))
+        return;
+    juce::var device;
+    if (isNew)
+    {
+        auto* object = new juce::DynamicObject();
+        const bool output = index == -1;
+        object->setProperty ("type", output ? "output" : "input");
+        // A name not used yet
+        juce::String name;
+        for (int i = 1;; ++i)
+        {
+            name = (output ? "Output " : "Input ") + juce::String (i);
+            if (std::none_of (devices.begin(), devices.end(), [&] (const auto& d) { return property (d, "name") == name || property (d, "shortName") == name; }))
+                break;
+        }
+        object->setProperty ("name", name);
+        object->setProperty ("shortName", name);
+        const auto ports = availablePorts (output);
+        object->setProperty (output ? "midiOutputDeviceName" : "midiInputDeviceName", ports.isEmpty() ? juce::String() : ports[0]);
+        if (output)
+            object->setProperty ("midiChannel", 1);
+        device = juce::var (object);
+    }
+    else
+    {
+        device = devices[index].clone();
+    }
+    const bool output = isOutput (device);
+
+    auto* window = new juce::AlertWindow (isNew ? (output ? "New output device" : "New input device") : "Edit " + property (device, "name"),
+                                          output ? "A device that tracks play (its MIDI port and channel)" : "A controller (its MIDI port)",
+                                          juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("name", property (device, "name"), "Name");
+    window->addTextEditor ("shortName", property (device, "shortName", property (device, "name")), "Short name (what tracks show)");
+    auto ports = availablePorts (output);
+    const auto port = portName (device);
+    if (port.isNotEmpty() && ! ports.contains (port))
+        ports.add (port + " (not connected)");
+    if (ports.isEmpty())
+        ports.add ("(no MIDI ports)");
+    window->addComboBox ("port", ports, "MIDI port");
+    for (int i = 0; i < ports.size(); ++i)
+        if (ports[i] == port || ports[i] == port + " (not connected)")
+            window->getComboBoxComponent ("port")->setSelectedItemIndex (i, juce::dontSendNotification);
+    if (window->getComboBoxComponent ("port")->getSelectedItemIndex() < 0)
+        window->getComboBoxComponent ("port")->setSelectedItemIndex (0, juce::dontSendNotification);
+    if (output)
+    {
+        juce::StringArray channels;
+        for (int i = 1; i <= 16; ++i)
+            channels.add (juce::String (i));
+        window->addComboBox ("channel", channels, "MIDI channel (MPE: the manager channel, 1 or 16)");
+        window->getComboBoxComponent ("channel")->setSelectedItemIndex (juce::jlimit (0, 15, (int) device.getProperty ("midiChannel", 1) - 1), juce::dontSendNotification);
+    }
+    window->addComboBox ("mpe", { "Standard MIDI", "MPE" }, "Expression");
+    window->getComboBoxComponent ("mpe")->setSelectedItemIndex ((bool) device.getProperty ("mpe", false) ? 1 : 0, juce::dontSendNotification);
+    if (output)
+    {
+        window->addTextEditor ("audioInputChannels", property (device, "audioInputChannels"), "Audio inputs where its sound comes in (e.g. 1-2 or 3; empty: none)");
+    }
+    else
+    {
+        window->addComboBox ("relative", { "Absolute", "Relative" }, "Control changes");
+        window->getComboBoxComponent ("relative")->setSelectedItemIndex ((bool) device.getProperty ("controlChangeMessagesAreRelative", false) ? 1 : 0, juce::dontSendNotification);
+    }
+    window->addButton (isNew ? "Add" : "Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, device, index, isNew, output] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const auto name = window->getTextEditorContents ("name").trim();
+        auto shortName = window->getTextEditorContents ("shortName").trim();
+        if (shortName.isEmpty())
+            shortName = name;
+        if (name.isEmpty())
+        {
+            if (safe->notify)
+                safe->notify ("A device needs a name");
+            return;
+        }
+        // Tracks find their device by its short name, which can't be repeated
+        for (int i = 0; i < safe->devices.size(); ++i)
+        {
+            if (i != index && property (safe->devices[i], "shortName", property (safe->devices[i], "name")) == shortName)
+            {
+                if (safe->notify)
+                    safe->notify ("There is already a device named " + shortName);
+                return;
+            }
+        }
+        auto* object = device.getDynamicObject();
+        const auto oldShortName = property (device, "shortName", property (device, "name"));
+        object->setProperty ("name", name);
+        object->setProperty ("shortName", shortName);
+        auto port = window->getComboBoxComponent ("port")->getText();
+        if (port == "(no MIDI ports)")
+            port = {};
+        object->setProperty (output ? "midiOutputDeviceName" : "midiInputDeviceName", port.upToLastOccurrenceOf (" (not connected)", false, false));
+        const bool mpe = window->getComboBoxComponent ("mpe")->getSelectedItemIndex() == 1;
+        if (mpe)
+            object->setProperty ("mpe", true);
+        else
+            object->removeProperty ("mpe");
+        if (output)
+        {
+            object->setProperty ("midiChannel", window->getComboBoxComponent ("channel")->getSelectedItemIndex() + 1);
+            const auto audioInputs = window->getTextEditorContents ("audioInputChannels").trim();
+            if (audioInputs.isNotEmpty())
+                object->setProperty ("audioInputChannels", audioInputs);
+            else
+                object->removeProperty ("audioInputChannels");
+        }
+        else
+        {
+            object->setProperty ("controlChangeMessagesAreRelative", window->getComboBoxComponent ("relative")->getSelectedItemIndex() == 1);
+        }
+        auto newDevices = safe->devices;
+        std::map<juce::String, juce::String> renamed;
+        if (isNew)
+        {
+            newDevices.add (device);
+        }
+        else
+        {
+            newDevices.set (index, device);
+            if (oldShortName != shortName)
+                renamed[oldShortName] = shortName;
+        }
+        safe->saveDevices (newDevices, renamed, (isNew ? "Added " : "Saved ") + name);
+        if (isNew)
+            safe->deviceList.selectRow (safe->devices.size() - 1);
+    }), true);
+}
+
+void SetupPanel::deleteDevice (int index)
+{
+    if (! juce::isPositiveAndBelow (index, devices.size()))
+        return;
+    const auto name = property (devices[index], "name");
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Delete device")
+                                      .withMessage ("Delete the device \"" + name + "\"? The tracks that play it will play nothing.")
+                                      .withButton ("Delete", 1).withButton ("Cancel", 0),
+                                  [safe = juce::Component::SafePointer<SetupPanel> (this), index, name] (int result)
+    {
+        if (safe == nullptr || result != 1 || ! juce::isPositiveAndBelow (index, safe->devices.size()))
+            return;
+        auto newDevices = safe->devices;
+        newDevices.remove (index);
+        safe->deviceList.deselectAllRows();
+        safe->saveDevices (newDevices, {}, "Deleted " + name);
+    });
 }

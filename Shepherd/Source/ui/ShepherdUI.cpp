@@ -172,6 +172,7 @@ void ClipGrid::checkLongPresses()
 ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngineToUse)
     : sequencer (sequencerToUse), audioEngine (audioEngineToUse)
 {
+    juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
     for (int i = 0; i < 8; ++i)
     {
         knobs[(size_t) i].onIncrement = [this, i] (int increment) { knobIncrement (i, increment); };
@@ -288,7 +289,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                           &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton })
         addAndMakeVisible (button);
 
-    for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &positionLabel })
+    for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &meterLabel, &positionLabel })
     {
         label->setJustificationType (juce::Justification::centred);
         label->setColour (juce::Label::textColourId, ShepherdColours::white);
@@ -298,6 +299,10 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     tempoLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
     tempoLabel.setInterceptsMouseClicks (true, false);
     tempoLabel.onTap = [this] { showTempoPopup(); };
+    meterLabel.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
+    meterLabel.setColour (juce::Label::textColourId, ShepherdColours::grayLight);
+    meterLabel.setInterceptsMouseClicks (true, false);
+    meterLabel.onTap = [this] { showTempoPopup(); };
     addChildComponent (toast);
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
@@ -318,6 +323,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 ShepherdUI::~ShepherdUI()
 {
     stopTimer();
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);
    #endif
@@ -368,7 +374,9 @@ void ShepherdUI::resized()
 
     // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
     auto info = right.removeFromTop (b.getY() - right.getY());
-    tempoLabel.setBounds (info.removeFromTop (info.getHeight() / 2));
+    const int infoHeight = info.getHeight();
+    tempoLabel.setBounds (info.removeFromTop (infoHeight * 2 / 5));
+    meterLabel.setBounds (info.removeFromTop (infoHeight / 5).translated (0, -infoHeight / 10));
     positionLabel.setBounds (info);
     const float rowHeight = (float) b.getHeight() / 8.0f;
     for (int i = 0; i < 8; ++i)
@@ -629,6 +637,7 @@ void ShepherdUI::update()
 
     // Tempo and position (bar.beat), or the count in
     tempoLabel.setText (juce::String ((double) sess.getProperty (ShepherdIDs::bpm, 120.0), 1) + " BPM", juce::dontSendNotification);
+    meterLabel.setText (juce::String ((int) sess.getProperty (ShepherdIDs::meter, 4)) + "/4", juce::dontSendNotification);
     const bool doingCountIn = sess.getProperty (ShepherdIDs::doingCountIn, false);
     if (doingCountIn)
     {
@@ -1375,9 +1384,14 @@ void ShepherdUI::toggleSetup()
         currentSessionName = {};
         notify ("New session");
     };
-    callbacks.getSettings = [this] { return getSetupKnobs(); };
-    callbacks.showAudioSettings = [this] { showAudioSettings(); };
-    callbacks.changeSetting = [this] (int setting, int increment) { knobIncrement (setting, increment); };
+    callbacks.getHardwareDevices = [this] { return sequencer.getHardwareDeviceDefinitions(); };
+    callbacks.setHardwareDevices = [this] (const juce::var& definitions, const std::map<juce::String, juce::String>& renamed)
+    {
+        const bool saved = sequencer.setHardwareDeviceDefinitions (definitions, renamed);
+        update();
+        return saved;
+    };
+    callbacks.getAudioDeviceManager = [this] { return audioEngine != nullptr ? &audioEngine->getDeviceManager() : nullptr; };
     showSheet (std::make_unique<SetupPanel> (std::move (callbacks)));
     page = Page::setup;
     update();
@@ -1424,14 +1438,30 @@ void ShepherdUI::tapTempo()
 
 namespace
 {
-    /** The tempo popup (tap the tempo): the tempo with -10, -1, +1 and +10, and a big Tap button. */
+    /** The tempo popup (tap the tempo or the meter): the tempo with -10, -1, +1 and +10, a big Tap button, and the
+        meter (beats per bar) with - and +. */
     class TempoPopup : public juce::Component,
                        private juce::Timer
     {
     public:
-        TempoPopup (std::function<double()> getBpmToUse, std::function<void (double)> setBpmToUse, std::function<void()> tapToUse)
-            : getBpm (std::move (getBpmToUse)), setBpm (std::move (setBpmToUse)), tap (std::move (tapToUse))
+        TempoPopup (std::function<double()> getBpmToUse, std::function<void (double)> setBpmToUse, std::function<void()> tapToUse,
+                    std::function<int()> getMeterToUse, std::function<void (int)> setMeterToUse)
+            : getBpm (std::move (getBpmToUse)), setBpm (std::move (setBpmToUse)), tap (std::move (tapToUse)),
+              getMeter (std::move (getMeterToUse)), setMeter (std::move (setMeterToUse))
         {
+            meterTitle.setText ("Meter", juce::dontSendNotification);
+            meterTitle.setFont (juce::Font (juce::FontOptions (17.0f)));
+            meterTitle.setColour (juce::Label::textColourId, ShepherdColours::dimText);
+            meterValue.setJustificationType (juce::Justification::centred);
+            meterValue.setFont (juce::Font (juce::FontOptions (24.0f, juce::Font::bold)));
+            meterValue.setColour (juce::Label::textColourId, ShepherdColours::white);
+            addAndMakeVisible (meterTitle);
+            addAndMakeVisible (meterValue);
+            for (const auto& [button, step] : { std::make_pair (&meterMinus, -1), std::make_pair (&meterPlus, 1) })
+            {
+                button->onTap = [this, step = step] { setMeter (juce::jlimit (1, 16, getMeter() + step)); refresh(); };
+                addAndMakeVisible (button);
+            }
             value.setJustificationType (juce::Justification::centred);
             value.setFont (juce::Font (juce::FontOptions (30.0f, juce::Font::bold)));
             value.setColour (juce::Label::textColourId, ShepherdColours::white);
@@ -1446,7 +1476,7 @@ namespace
             tapButton.onPressedChanged = [this] (bool pressed) { if (pressed) { tap(); refresh(); } };
             tapButton.setLed (ShepherdColours::grayLight.darker (0.5f));
             addAndMakeVisible (tapButton);
-            setSize (320, 200);
+            setSize (320, 266);
             refresh();
             startTimerHz (10);
         }
@@ -1464,17 +1494,31 @@ namespace
                 row.removeFromLeft (6);
             }
             b.removeFromTop (8);
+            auto meterRow = b.removeFromBottom (48);
+            b.removeFromBottom (10);
             tapButton.setBounds (b);
+            meterTitle.setBounds (meterRow.removeFromLeft (70));
+            meterPlus.setBounds (meterRow.removeFromRight (64));
+            meterRow.removeFromRight (6);
+            meterMinus.setBounds (meterRow.removeFromLeft (64));
+            meterValue.setBounds (meterRow);
         }
 
     private:
         void timerCallback() override { refresh(); }
-        void refresh() { value.setText (juce::String (getBpm(), 1) + " BPM", juce::dontSendNotification); }
+        void refresh()
+        {
+            value.setText (juce::String (getBpm(), 1) + " BPM", juce::dontSendNotification);
+            meterValue.setText (juce::String (getMeter()) + "/4", juce::dontSendNotification);
+        }
 
         std::function<double()> getBpm;
         std::function<void (double)> setBpm;
         std::function<void()> tap;
-        juce::Label value;
+        std::function<int()> getMeter;
+        std::function<void (int)> setMeter;
+        juce::Label value, meterTitle, meterValue;
+        LedButton meterMinus { "-" }, meterPlus { "+" };
         LedButton minus10 { "-10" }, minus1 { "-1" }, plus1 { "+1" }, plus10 { "+10" }, tapButton { "Tap" };
     };
 }
@@ -1483,39 +1527,14 @@ void ShepherdUI::showTempoPopup()
 {
     auto popup = std::make_unique<TempoPopup> ([this] { return (double) session().getProperty (ShepherdIDs::bpm, 120.0); },
                                                [this] (double bpm) { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (bpm) }); },
-                                               [this] { tapTempo(); });
-    juce::CallOutBox::launchAsynchronously (std::move (popup), tempoLabel.getBounds(), this);
-}
-
-namespace
-{
-    /** Menus big enough for fingers, in the UI's colours. */
-    struct MenuLookAndFeel : public juce::LookAndFeel_V4
-    {
-        MenuLookAndFeel() : juce::LookAndFeel_V4 (juce::LookAndFeel_V4::getMidnightColourScheme())
-        {
-            setColour (juce::PopupMenu::backgroundColourId, ShepherdColours::panel);
-            setColour (juce::PopupMenu::textColourId, ShepherdColours::white);
-            setColour (juce::PopupMenu::headerTextColourId, ShepherdColours::dimText);
-            setColour (juce::PopupMenu::highlightedBackgroundColourId, ShepherdColours::control.brighter (0.2f));
-            setColour (juce::PopupMenu::highlightedTextColourId, ShepherdColours::white);
-        }
-        juce::Font getPopupMenuFont() override { return juce::Font (juce::FontOptions (17.0f)); }
-        void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
-        {
-            juce::LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
-            if (! isSeparator)
-                idealHeight = juce::jmax (idealHeight, 40);
-            idealWidth = juce::jmax (idealWidth, 200);
-        }
-    };
+                                               [this] { tapTempo(); },
+                                               [this] { return (int) session().getProperty (ShepherdIDs::meter, 4); },
+                                               [this] (int meter) { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_METER, { juce::String (meter) }); });
+    juce::CallOutBox::launchAsynchronously (std::move (popup), tempoLabel.getBounds().getUnion (meterLabel.getBounds()), this);
 }
 
 void ShepherdUI::showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target)
 {
-    if (menuLookAndFeel == nullptr)
-        menuLookAndFeel = std::make_unique<MenuLookAndFeel>();
-    menu.setLookAndFeel (menuLookAndFeel.get());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (target)).withParentComponent (this));
 }
 
@@ -2061,23 +2080,6 @@ void ShepherdUI::closePluginWindow (PluginWindow* window)
         auto& windows = safe->pluginWindows;
         windows.erase (std::remove_if (windows.begin(), windows.end(), [window] (const auto& w) { return w.get() == window; }), windows.end());
     });
-}
-
-void ShepherdUI::showAudioSettings()
-{
-    if (audioEngine == nullptr)
-        return;
-    for (auto& panel : floatingPanels)
-    {
-        if (panel->getPanelTitle() == "Audio settings")
-        {
-            panel->toFront (true);
-            return;
-        }
-    }
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (audioEngine->getDeviceManager(), 0, 16, 2, 2, false, false, false, false);
-    selector->setSize (520, 420);
-    showFloatingPanel ("Audio settings", std::move (selector));
 }
 
 juce::Image ShepherdUI::createSnapshot (float scale)

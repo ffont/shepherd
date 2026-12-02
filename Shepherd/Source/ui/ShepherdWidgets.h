@@ -59,6 +59,72 @@ private:
 };
 
 
+/** The look of the app's popups (menus, combo box lists, callouts, alerts): black, with white text and light
+    section titles, and menu items big enough for fingers. The app's default look and feel; panels with their own
+    (e.g. for their sliders) start from it too. */
+class ShepherdLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    explicit ShepherdLookAndFeel (juce::LookAndFeel_V4::ColourScheme scheme = juce::LookAndFeel_V4::getDarkColourScheme())
+        : juce::LookAndFeel_V4 (scheme)
+    {
+        const juce::Colour popup { 0xff050505 };
+        setColour (juce::PopupMenu::backgroundColourId, popup);
+        setColour (juce::PopupMenu::textColourId, ShepherdColours::white);
+        setColour (juce::PopupMenu::headerTextColourId, ShepherdColours::grayLight);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, ShepherdColours::control.brighter (0.2f));
+        setColour (juce::PopupMenu::highlightedTextColourId, ShepherdColours::white);
+        setColour (juce::AlertWindow::backgroundColourId, popup);
+        setColour (juce::AlertWindow::textColourId, ShepherdColours::white);
+        setColour (juce::AlertWindow::outlineColourId, ShepherdColours::control);
+        setColour (juce::TextEditor::backgroundColourId, ShepherdColours::panel);
+        setColour (juce::TextEditor::textColourId, ShepherdColours::white);
+        setColour (juce::TextEditor::outlineColourId, ShepherdColours::control);
+        setColour (juce::TextButton::buttonColourId, ShepherdColours::control);
+        setColour (juce::TextButton::textColourOffId, ShepherdColours::white);
+        setColour (juce::ComboBox::backgroundColourId, ShepherdColours::control);
+        setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
+        setColour (juce::ComboBox::textColourId, ShepherdColours::white);
+        setColour (juce::ComboBox::arrowColourId, ShepherdColours::white);
+        setColour (juce::ListBox::backgroundColourId, popup);
+        setColour (juce::ListBox::textColourId, ShepherdColours::white);
+    }
+
+    juce::Font getPopupMenuFont() override { return juce::Font (juce::FontOptions (17.0f)); }
+
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
+    {
+        juce::LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
+        if (! isSeparator)
+            idealHeight = juce::jmax (idealHeight, 40);
+        idealWidth = juce::jmax (idealWidth, 200);
+    }
+
+    void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
+    {
+        g.fillAll (findColour (juce::PopupMenu::backgroundColourId));
+        g.setColour (ShepherdColours::control);
+        g.drawRect (0, 0, width, height);
+    }
+
+    void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName) override
+    {
+        g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
+        g.setColour (findColour (juce::PopupMenu::headerTextColourId));
+        g.drawFittedText (sectionName, area.reduced (12, 0), juce::Justification::centredLeft, 1);
+    }
+
+    void drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image&) override
+    {
+        juce::ignoreUnused (box);
+        g.setColour (juce::Colour (0xff050505));
+        g.fillPath (path);
+        g.setColour (ShepherdColours::control);
+        g.strokePath (path, juce::PathStrokeType (1.5f));
+    }
+};
+
+
 /** A button with a "LED" colour (off: dark), like the Push2 buttons. It can pulse (cued states). */
 class LedButton : public juce::Component,
                   private juce::Timer

@@ -276,7 +276,7 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     : sequencer (sequencerToUse), engine (engineToUse), deviceDefinitions (deviceDefinitionsToUse), track (trackIndex)
 {
     const auto colour = ShepherdColours::trackColour (track);
-    lookAndFeel = std::make_unique<juce::LookAndFeel_V4> (juce::LookAndFeel_V4::getMidnightColourScheme());
+    lookAndFeel = std::make_unique<ShepherdLookAndFeel> (juce::LookAndFeel_V4::getMidnightColourScheme());
     lookAndFeel->setColour (juce::Slider::rotarySliderFillColourId, colour);
     lookAndFeel->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
     lookAndFeel->setColour (juce::Slider::thumbColourId, ShepherdColours::white);
@@ -286,7 +286,6 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     lookAndFeel->setColour (juce::Slider::textBoxHighlightColourId, colour.withAlpha (0.4f));
     lookAndFeel->setColour (juce::ComboBox::backgroundColourId, ShepherdColours::control);
     lookAndFeel->setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
-    lookAndFeel->setColour (juce::PopupMenu::backgroundColourId, ShepherdColours::panel);
     lookAndFeel->setColour (juce::PopupMenu::highlightedBackgroundColourId, colour.darker (0.3f));
     lookAndFeel->setColour (juce::PopupMenu::textColourId, ShepherdColours::white);
     lookAndFeel->setColour (juce::PopupMenu::highlightedTextColourId, ShepherdColours::white);

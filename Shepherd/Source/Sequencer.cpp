@@ -981,6 +981,40 @@ bool Sequencer::setOutputDeviceMpe(const juce::String& deviceName, bool shouldBe
     return found && file.replaceWithText(juce::JSON::toString(json));
 }
 
+juce::var Sequencer::getHardwareDeviceDefinitions()
+{
+    auto file = getDataLocation().getChildFile("hardwareDevices").withFileExtension("json");
+    auto json = file.existsAsFile() ? juce::JSON::parse(file) : juce::var();
+    return json.isArray() ? json : juce::var(juce::Array<juce::var>());
+}
+
+bool Sequencer::setHardwareDeviceDefinitions(const juce::var& definitions, const std::map<juce::String, juce::String>& renamedShortNames)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto file = getDataLocation().getChildFile("hardwareDevices").withFileExtension("json");
+    if (!definitions.isArray() || !file.replaceWithText(juce::JSON::toString(definitions))){
+        return false;
+    }
+    {
+        // The audio thread uses the devices while holding the engine lock
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        std::vector<juce::String> trackDevices;
+        for (auto track: tracks->objects){
+            const auto name = track->getOutputHardwareDeviceName();
+            auto renamed = renamedShortNames.find(name);
+            trackDevices.push_back(renamed != renamedShortNames.end() ? renamed->second : name);
+            track->clearOutputHardwareDevice();
+        }
+        initializeHardwareDevices();
+        for (int i=0; i<tracks->objects.size(); i++){
+            tracks->objects[i]->setOutputHardwareDeviceByName(trackDevices[(size_t)i]);
+        }
+        initializeMIDIInputs();
+        initializeMIDIOutputs();
+    }
+    return true;
+}
+
 Track* Sequencer::getTrackWithUUID(juce::String trackUUID)
 {
     return tracks->getObjectWithUUID(trackUUID);

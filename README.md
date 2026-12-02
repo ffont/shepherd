@@ -134,7 +134,8 @@ For example, in my Rpi-based setup, my `backendSettings.json` file looks like th
 
 #### hardwareDevices.json
 
-This file **is mandatory** if you want Shepherd to be able to communicate with MIDI devices of any kind (which you
+In the native app, the devices can also be created and edited in the setup panel (Hardware devices), which saves
+this file. This file **is mandatory** if you want Shepherd to be able to communicate with MIDI devices of any kind (which you
 surely do as otherwise Shepherd is useless :)). Using this file you configure a number of input and  output 
 *hardware devices* to which you give a name, indicate the corresponding MIDI port names and add some other extra info. 
 This is how the `hardwareDevices.json` should look like:
@@ -240,10 +241,15 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   knobs (drag up/down or use the mouse wheel; tap to "press" them). In the session page, knob N changes the
   length of the clip playing in track N. In the setup page (Setup button) they set tempo, meter, fixed length, fixed
   velocity, metronome, and save/load a session (turn to pick the slot, tap to save or load). Setup also opens the
-  setup panel: the saved sessions (newest first; New, Save and Save as with a name; each session has Load and Delete
-  buttons, double tap it to load it, long press it to rename it) and the
-  same settings with -/+ buttons, plus Audio settings (the audio device, its inputs and outputs). Tap the tempo
-  (top bar) for a popup to change it (-10, -1, +1, +10) and tap tempo.
+  setup panel (taller, from below the track buttons), with three columns: the saved sessions (newest first; New,
+  Save and Save as with a name; each session has Load and Delete buttons, double tap it to load it, long press it to
+  rename it); the hardware devices of `hardwareDevices.json` (+ Output and + Input add one; Edit, or double tap, sets
+  its name, short name, MIDI port, channel, standard MIDI or MPE, and the audio inputs of an output or absolute or
+  relative CCs of an input; Delete removes it; a green dot when its MIDI port is connected; the devices are created
+  again when they change, and tracks follow a renamed device); and the audio settings (the audio device, its inputs
+  and outputs, sample rate and buffer size). Tap the tempo
+  or the meter below it (right of the display) for a popup to change the tempo (-10, -1, +1, +10, tap tempo) and the
+  meter (beats per bar, - and +). Menus and popups are black, in the app's colours.
 - Track buttons with the track's output device; the selected one is black, the others in the track colour, and a dot
   shows input monitoring. Tap: select the track (it also monitors its input); tap the selected track: open its
   track panel; long press on the screen: a menu (open the track panel, rename, input monitoring); long press on a
@@ -283,7 +289,7 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   button to show its UI and knobs for up to 8 of its parameters: the first 8, or the ones ticked in its "Parameters"
   menu); the effects (built-in filter, EQ, delay, reverb, drive and compressor, each with a visualization of what it
   does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a
-  level meter. The audio device and its inputs and outputs are chosen in Setup > Audio settings. The EQ has 4 bands (low shelf,
+  level meter. The audio device and its inputs and outputs are chosen in the Audio column of the setup panel. The EQ has 4 bands (low shelf,
   two peaks, high shelf): drag their handles on the curve to set frequency and gain, scroll or pinch for the Q.
   Plugin UIs open in their own window on the Mac (resizable if the plugin allows it); on the iPad they float over the
   app, drag their corner to resize them.

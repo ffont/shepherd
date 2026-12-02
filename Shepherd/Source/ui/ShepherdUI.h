@@ -207,7 +207,6 @@ private:
     void showFloatingPanel (const juce::String& title, std::unique_ptr<juce::Component> content, std::shared_ptr<PluginSlot> slot = {});
     void closeFloatingPanel (FloatingPanel* panel);
     void showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce::String& title);
-    void showAudioSettings();
     bool isTrackPanelOpenFor (int track) const;
 
     /** Performs an action on a clip (with the track and clip UUIDs, and the extra parameters). */
@@ -219,7 +218,6 @@ private:
     void showSceneMenu (int scene);
     void renameTrack (int track);
     void showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target);
-    std::unique_ptr<juce::LookAndFeel> menuLookAndFeel;
     juce::ValueTree state() const { return sequencer.getState(); }
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
@@ -232,6 +230,7 @@ private:
     void debugStressStep (juce::Random& random);
     std::unique_ptr<juce::Timer> debugStressTimer;
 
+    ShepherdLookAndFeel lookAndFeel;  // The default look and feel (first, so that it is deleted last)
     Sequencer& sequencer;
     TrackAudioEngine* audioEngine = nullptr;
     Page page = Page::session;
@@ -249,7 +248,7 @@ private:
     LedButton fixedLengthButton { "Fixed" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
     LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
     LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer" };
-    TappableLabel tempoLabel;  // Tap: the tempo popup
+    TappableLabel tempoLabel, meterLabel;  // Tap: the tempo popup (tempo and meter)
     juce::Label positionLabel;
     Toast toast;
     int countInBeatsShown = 0;  // The count in's notification (beats left), 0: none

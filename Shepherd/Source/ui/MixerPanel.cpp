@@ -184,7 +184,7 @@ private:
 MixerPanel::MixerPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse)
     : sequencer (sequencerToUse), engine (engineToUse)
 {
-    lookAndFeel = std::make_unique<juce::LookAndFeel_V4> (juce::LookAndFeel_V4::getMidnightColourScheme());
+    lookAndFeel = std::make_unique<ShepherdLookAndFeel> (juce::LookAndFeel_V4::getMidnightColourScheme());
     lookAndFeel->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
     lookAndFeel->setColour (juce::Slider::thumbColourId, ShepherdColours::white);
     setLookAndFeel (lookAndFeel.get());
