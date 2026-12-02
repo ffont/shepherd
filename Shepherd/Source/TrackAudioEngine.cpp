@@ -323,55 +323,95 @@ namespace
 
 //==============================================================================
 
-/** The test synth: a sine oscillator with an ADSR envelope per voice. */
-class TrackAudioEngine::TestSynth : public juce::Synthesiser
+/** The test synth (see TestSynthSpec): 8 voices, each an oscillator (sine, triangle, saw or square, the last two
+    band-limited with PolyBLEP) through a low-pass filter (opened by the note's pressure) and an ADSR envelope. Its
+    MIDI comes as MPE (lower zone, per-note pitch bend of 48 semitones) or as standard MIDI (legacy mode: pitch bend of 2
+    semitones for all the notes, polyphonic aftertouch as each note's pressure, see handleMidiEvent), as its MPE parameter
+    says. */
+class TrackAudioEngine::TestSynth : public juce::MPESynthesiser
 {
 public:
     TestSynth()
     {
         for (int i = 0; i < 8; ++i)
             addVoice (new Voice (*this));
-        addSound (new Sound());
+        setVoiceStealingEnabled (true);
+        const auto specs = TestSynthSpec::getParameters();
         for (size_t i = 0; i < parameters.size(); ++i)
-            parameters[i] = TestSynthSpec::getParameters()[i].defaultValue;
+            parameters[i] = specs[i].defaultValue;
+        applyMpe (false);
     }
 
-    /** Attack, decay, sustain and release (ms, ms, 0..1, ms), set on the message thread. */
-    std::array<std::atomic<float>, 4> parameters;
+    /** The values of TestSynthSpec's parameters (in its order), set on the message thread. */
+    std::array<std::atomic<float>, TestSynthSpec::numParameters> parameters;
+
+    bool wantsMpe() const { return parameters[TestSynthSpec::mpe].load() > 0.5f; }
+
+    /** MPE (a zone, from the MPE Configuration Message its converter sends) or standard MIDI (legacy mode). Audio thread. */
+    void applyMpe (bool shouldBeMpe)
+    {
+        if (shouldBeMpe == mpe && initialised)
+            return;
+        initialised = true;
+        mpe = shouldBeMpe;
+        turnOffAllVoices (false);
+        if (mpe)
+        {
+            juce::MPEZoneLayout layout;
+            layout.setLowerZone (15);
+            setZoneLayout (layout);
+        }
+        else
+        {
+            enableLegacyMode (2);
+        }
+    }
+
+    void handleMidiEvent (const juce::MidiMessage& message) override
+    {
+        // Standard MIDI: polyphonic aftertouch is the note's pressure (JUCE's legacy mode ignores it)
+        if (! mpe && message.isAftertouch())
+        {
+            instrument.polyAftertouch (message.getChannel(), message.getNoteNumber(), juce::MPEValue::from7BitInt (message.getAfterTouchValue()));
+            return;
+        }
+        juce::MPESynthesiser::handleMidiEvent (message);
+    }
 
     juce::ADSR::Parameters getEnvelope() const
     {
-        return { parameters[0].load() * 0.001f, parameters[1].load() * 0.001f, parameters[2].load(), parameters[3].load() * 0.001f };
+        return { parameters[TestSynthSpec::attack].load() * 0.001f, parameters[TestSynthSpec::decay].load() * 0.001f,
+                 parameters[TestSynthSpec::sustain].load(), parameters[TestSynthSpec::release].load() * 0.001f };
     }
 
 private:
-    struct Sound : public juce::SynthesiserSound
-    {
-        bool appliesToNote (int) override { return true; }
-        bool appliesToChannel (int) override { return true; }
-    };
-
-    class Voice : public juce::SynthesiserVoice
+    class Voice : public juce::MPESynthesiserVoice
     {
     public:
         explicit Voice (TestSynth& ownerToUse) : owner (ownerToUse) {}
 
-        bool canPlaySound (juce::SynthesiserSound*) override { return true; }
-        void setCurrentPlaybackSampleRate (double newRate) override
+        void setCurrentSampleRate (double newRate) override
         {
-            juce::SynthesiserVoice::setCurrentPlaybackSampleRate (newRate);
-            if (newRate > 0.0)
-                envelope.setSampleRate (newRate);
+            juce::MPESynthesiserVoice::setCurrentSampleRate (newRate);
+            if (newRate <= 0.0)
+                return;
+            envelope.setSampleRate (newRate);
+            filter.prepare ({ newRate, 512, 1 });
+            filter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+            frequency.reset (newRate, 0.005);
         }
-        void startNote (int note, float velocity, juce::SynthesiserSound*, int) override
+
+        void noteStarted() override
         {
-            angle = 0.0;
-            delta = juce::MathConstants<double>::twoPi * juce::MidiMessage::getMidiNoteInHertz (note) / getSampleRate();
-            level = 0.2f * velocity;
+            phase = 0.0;
+            frequency.setCurrentAndTargetValue ((float) currentlyPlayingNote.getFrequencyInHertz());
+            level = 0.2f * currentlyPlayingNote.noteOnVelocity.asUnsignedFloat();
+            filter.reset();
             envelope.setParameters (owner.getEnvelope());
             envelope.noteOn();
         }
-        void stopNote (float, bool allowTailOff) override
+
+        void noteStopped (bool allowTailOff) override
         {
             if (allowTailOff)
             {
@@ -383,35 +423,74 @@ private:
                 clearCurrentNote();
             }
         }
-        void pitchWheelMoved (int) override {}
-        void controllerMoved (int, int) override {}
+
+        void notePitchbendChanged() override { frequency.setTargetValue ((float) currentlyPlayingNote.getFrequencyInHertz()); }
+        void notePressureChanged() override {}  // Read while rendering
+        void noteTimbreChanged() override {}
+        void noteKeyStateChanged() override {}
+
         void renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, int numSamples) override
         {
-            if (! isVoiceActive())
+            if (! isActive() || currentSampleRate <= 0.0)
                 return;
             envelope.setParameters (owner.getEnvelope());
+            const int waveform = juce::roundToInt (owner.parameters[TestSynthSpec::waveform].load());
+            const float waveformGain = waveform >= 2 ? 0.6f : 1.0f;  // Saw and square are louder
+            // The filter: its cutoff opened by the pressure, updated every 32 samples
+            const float resonance = owner.parameters[TestSynthSpec::resonance].load();
+            filter.setResonance (0.5f + resonance * resonance * 12.0f);
             for (int i = startSample; i < startSample + numSamples; ++i)
             {
+                if (((i - startSample) & 31) == 0)
+                {
+                    const float pressure = currentlyPlayingNote.pressure.asUnsignedFloat();
+                    const float cutoff = owner.parameters[TestSynthSpec::cutoff].load() * std::pow (2.0f, pressure * (float) TestSynthSpec::pressureOctaves);
+                    filter.setCutoffFrequency (juce::jlimit (20.0f, (float) currentSampleRate * 0.45f, cutoff));
+                }
                 if (! envelope.isActive())
                 {
                     clearCurrentNote();
                     break;
                 }
-                const float sample = (float) std::sin (angle) * level * envelope.getNextSample();
-                angle += delta;
-                if (angle > juce::MathConstants<double>::twoPi)
-                    angle -= juce::MathConstants<double>::twoPi;
+                const double dt = frequency.getNextValue() / currentSampleRate;
+                const float raw = oscillator (waveform, phase, dt) * waveformGain;
+                const float sample = filter.processSample (0, raw) * level * envelope.getNextSample();
+                phase += dt;
+                if (phase >= 1.0)
+                    phase -= 1.0;
                 for (int c = 0; c < juce::jmin (2, buffer.getNumChannels()); ++c)
                     buffer.addSample (c, i, sample);
             }
         }
 
     private:
+        static float polyBlep (double t, double dt)
+        {
+            if (t < dt) { t /= dt; return (float) (t + t - t * t - 1.0); }
+            if (t > 1.0 - dt) { t = (t - 1.0) / dt; return (float) (t * t + t + t + 1.0); }
+            return 0.0f;
+        }
+
+        static float oscillator (int waveform, double phase, double dt)
+        {
+            switch (waveform)
+            {
+                case 1: return (float) (1.0 - 4.0 * std::abs (phase - 0.5));                                        // Triangle
+                case 2: return (float) (2.0 * phase - 1.0) - polyBlep (phase, dt);                                  // Saw
+                case 3: return (phase < 0.5 ? 1.0f : -1.0f) + polyBlep (phase, dt) - polyBlep (std::fmod (phase + 0.5, 1.0), dt);  // Square
+                default: return (float) std::sin (juce::MathConstants<double>::twoPi * phase);                       // Sine
+            }
+        }
+
         TestSynth& owner;
         juce::ADSR envelope;
-        double angle = 0.0, delta = 0.0;
+        juce::dsp::StateVariableTPTFilter<float> filter;
+        juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> frequency { 440.0f };
+        double phase = 0.0;
         float level = 0.0f;
     };
+
+    bool mpe = false, initialised = false;
 };
 
 struct TrackAudioEngine::TrackRender
@@ -434,7 +513,7 @@ struct TrackAudioEngine::TrackRender
     std::atomic<bool> instrumentMpe { false };
     MpeConverter mpe;
     juce::MidiBuffer mpeMidi;
-    PluginSlot* mpeInstrument = nullptr;  // The plugin that got the MPE configuration (a new one gets it again)
+    const void* mpeInstrument = nullptr;  // The plugin (or test synth) that got the MPE configuration (a new one gets it again)
 
     TrackRender() { mpeMidi.ensureSize (8192); }
 
@@ -593,7 +672,21 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         else if (track->useTestSynth)
         {
             if (track->testSynth != nullptr && midi != nullptr)
-                track->testSynth->renderNextBlock (trackBuffer, *midi, 0, numSamples);
+            {
+                // As MPE or standard MIDI (as for the plugins)
+                auto* synth = track->testSynth.get();
+                const bool mpe = synth->wantsMpe();
+                track->mpeMidi.clear();
+                if (synth != track->mpeInstrument)
+                {
+                    track->mpe.forceReconfiguration();
+                    track->mpeInstrument = synth;
+                }
+                synth->applyMpe (mpe);
+                track->mpe.update (mpe, false, MpeConverter::maxMemberChannels, track->mpeMidi);
+                track->mpe.convert (*midi, track->mpeMidi);
+                synth->renderNextBlock (trackBuffer, track->mpeMidi, 0, numSamples);
+            }
         }
         else
         {
@@ -825,7 +918,7 @@ void TrackAudioEngine::rebuild()
     {
         juce::String uuid;
         bool usePlugin = false, useTestSynth = false;
-        std::array<float, 4> testSynthParameters {};
+        std::array<float, TestSynthSpec::numParameters> testSynthParameters {};
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
         std::pair<int, int> inputChannels { -1, -1 };

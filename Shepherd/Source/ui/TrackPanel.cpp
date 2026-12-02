@@ -396,10 +396,23 @@ void TrackPanel::rebuildCards()
         std::vector<juce::Component*> rows;
         if (useTestSynth)
         {
-            // A sine oscillator with an ADSR envelope: its parameters
-            rows.push_back (card->add (makeLabel ("A sine oscillator with an envelope (8 voices)", 12.0f)));
+            // Oscillator, filter and envelope: its parameters (MPE: a button, as for devices and plugins)
+            auto* description = card->add (makeLabel ("Oscillator, low-pass filter (pressure opens it), envelope", 12.0f));
+            rows.push_back (description);
+            {
+                const bool mpe = engine.getTestSynthParameter (track, "mpe") > 0.5f;
+                rowButtons.push_back ({ description, makeMpeButton (mpe, [this, mpe]
+                {
+                    engine.setTestSynthParameter (track, "mpe", mpe ? 0.0f : 1.0f);
+                    if (notify)
+                        notify (juce::String ("Test Synth: ") + (mpe ? "standard MIDI" : "MPE"));
+                    rebuildCards();
+                }) });
+            }
             for (const auto& spec : TestSynthSpec::getParameters())
             {
+                if (spec.id == "mpe")
+                    continue;
                 auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
                 slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
                 slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
@@ -407,13 +420,13 @@ void TrackPanel::rebuildCards()
                 slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
                 slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
                 slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
-                slider->setRange (spec.minimum, spec.maximum);
+                slider->setRange (spec.minimum, spec.maximum, spec.choices.isEmpty() ? 0.0 : 1.0);
                 if (spec.isSkewed())
                     slider->setSkewFactorFromMidPoint (spec.centre);
-                slider->setNumDecimalPlacesToDisplay (spec.maximum - spec.minimum > 50.0f ? 0 : 2);
-                slider->setTextValueSuffix (spec.suffix);
+                slider->textFromValueFunction = [spec] (double value) { return TestSynthSpec::valueText (spec, (float) value); };
                 slider->setDoubleClickReturnValue (true, spec.defaultValue);
                 slider->setValue (engine.getTestSynthParameter (track, spec.id), juce::dontSendNotification);
+                slider->updateText();
                 const auto id = spec.id;
                 slider->onValueChange = [this, slider, id] { engine.setTestSynthParameter (track, id, (float) slider->getValue()); };
                 auto* label = card->add (makeLabel (spec.name, 11.0f));
@@ -769,7 +782,8 @@ void TrackPanel::rebuildCards()
             body.removeFromTop (8);
             for (auto* row : rows)
             {
-                const bool isLabel = dynamic_cast<juce::Label*> (row) != nullptr;
+                const bool hasButton = std::any_of (rowButtons.begin(), rowButtons.end(), [row] (const auto& pair) { return pair.first == row; });
+                const bool isLabel = dynamic_cast<juce::Label*> (row) != nullptr && ! hasButton;
                 auto r = body.removeFromTop (isLabel ? 20 : 34);
                 for (const auto& [rowComponent, button] : rowButtons)
                     if (rowComponent == row)
@@ -779,15 +793,17 @@ void TrackPanel::rebuildCards()
             }
             if (knobsBelow && ! parameterKnobs.empty())
             {
-                // A row of knobs below the rows
-                body.removeFromTop (6);
-                auto area = body.removeFromTop (juce::jmin (body.getHeight(), 120));
-                const int cellWidth = area.getWidth() / (int) parameterKnobs.size();
-                for (auto& knob : parameterKnobs)
+                // Rows of up to 4 knobs below the rows
+                body.removeFromTop (4);
+                const int columns = juce::jmin (4, (int) parameterKnobs.size());
+                const int numRows = ((int) parameterKnobs.size() + columns - 1) / columns;
+                const int rowHeight = juce::jmin (110, body.getHeight() / numRows);
+                const int cellWidth = body.getWidth() / columns;
+                for (int i = 0; i < (int) parameterKnobs.size(); ++i)
                 {
-                    auto cell = area.removeFromLeft (cellWidth).reduced (2, 2);
-                    knob.second->setBounds (cell.removeFromTop (16));
-                    knob.first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 100)));
+                    auto cell = juce::Rectangle<int> (body.getX() + cellWidth * (i % columns), body.getY() + rowHeight * (i / columns), cellWidth, rowHeight).reduced (2, 1);
+                    parameterKnobs[(size_t) i].second->setBounds (cell.removeFromTop (14));
+                    parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 96)));
                 }
             }
         };

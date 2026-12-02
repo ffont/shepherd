@@ -1786,14 +1786,17 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getInstrumentKnobs() const
     }
     if (getSelectedTrackSource() == "synth")
     {
-        // The test synth's envelope
+        // The test synth's parameters (envelope, waveform, filter, MPE)
         const auto specs = TestSynthSpec::getParameters();
-        for (size_t k = 0; k < specs.size(); ++k)
+        for (size_t k = 0; k < juce::jmin ((size_t) 8, specs.size()); ++k)
         {
             const auto& spec = specs[k];
             const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
-            const auto text = spec.suffix == " ms" ? juce::String (juce::roundToInt (value)) + " ms" : juce::String (value, 2);
-            knobInfo[k] = { spec.name.toUpperCase(), text, colour, juce::jmap (value, spec.minimum, spec.maximum, 0.0f, 1.0f) };
+            juce::NormalisableRange<float> range (spec.minimum, spec.maximum);
+            if (spec.isSkewed())
+                range.setSkewForCentre (spec.centre);
+            const float position = range.convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value));
+            knobInfo[k] = { spec.name.toUpperCase(), TestSynthSpec::valueText (spec, value), colour, position };
         }
         return knobInfo;
     }
@@ -1836,14 +1839,13 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
     }
     if (getSelectedTrackSource() == "synth")
     {
-        // Times in steps of 10 ms (1 below 10 ms), the sustain in steps of 0.01
+        // Times in steps of 10 ms (1 below 10 ms), the cutoff in semitones, the choices one by one, others in steps of 0.01
         const auto specs = TestSynthSpec::getParameters();
         if (! juce::isPositiveAndBelow (knob, (int) specs.size()))
             return;
         const auto& spec = specs[(size_t) knob];
         const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
-        const float step = spec.suffix == " ms" ? (value < 10.0f || (value <= 10.0f && increment < 0) ? 1.0f : 10.0f) : 0.01f;
-        audioEngine->setTestSynthParameter (selectedTrack, spec.id, juce::jlimit (spec.minimum, spec.maximum, value + step * (float) increment));
+        audioEngine->setTestSynthParameter (selectedTrack, spec.id, TestSynthSpec::increment (spec, value, increment));
         return;
     }
     if (! selectedTrackUsesDevice())

@@ -70,14 +70,49 @@ struct EffectParameterSpec
     properties of the track's TRACK_AUDIO, named "synth_<id>". */
 struct TestSynthSpec
 {
+    /** Its parameters, in the order of its knobs (and of TestSynth::parameters): the envelope, the oscillator's
+        waveform, the low-pass filter (pressure opens it up to 3 octaves above its cutoff) and MPE (whether it gets
+        the notes as MPE, with per-note pitch bend and pressure, or as standard MIDI: channel pitch bend, and
+        polyphonic aftertouch for pressure). */
     static std::vector<EffectParameterSpec> getParameters()
     {
         return { { "attack", "Attack", " ms", 1.0f, 5000.0f, 10.0f, 200.0f },
                  { "decay", "Decay", " ms", 1.0f, 5000.0f, 300.0f, 400.0f },
                  { "sustain", "Sustain", "", 0.0f, 1.0f, 0.7f },
-                 { "release", "Release", " ms", 1.0f, 5000.0f, 300.0f, 400.0f } };
+                 { "release", "Release", " ms", 1.0f, 5000.0f, 300.0f, 400.0f },
+                 { "waveform", "Waveform", "", 0.0f, 3.0f, 2.0f, -1.0f, { "Sine", "Triangle", "Saw", "Square" } },
+                 { "cutoff", "Cutoff", " Hz", 30.0f, 18000.0f, 1500.0f, 1000.0f },
+                 { "resonance", "Resonance", "", 0.0f, 1.0f, 0.2f },
+                 { "mpe", "MPE", "", 0.0f, 1.0f, 0.0f, -1.0f, { "Off", "On" } } };
     }
+    enum Index { attack, decay, sustain, release, waveform, cutoff, resonance, mpe, numParameters };
+    static constexpr int pressureOctaves = 3;  // How much the pressure opens the filter
+
     static juce::Identifier propertyFor (const juce::String& id) { return juce::Identifier ("synth_" + id); }
+
+    /** A parameter's value as text (e.g. "Saw", "1.2 kHz", "300 ms"). */
+    static juce::String valueText (const EffectParameterSpec& spec, float value)
+    {
+        if (! spec.choices.isEmpty())
+            return spec.choices[juce::jlimit (0, spec.choices.size() - 1, juce::roundToInt (value))];
+        if (spec.suffix == " ms")
+            return juce::String (juce::roundToInt (value)) + " ms";
+        if (spec.suffix == " Hz")
+            return value >= 1000.0f ? juce::String (value / 1000.0f, value >= 10000.0f ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (value)) + " Hz";
+        return juce::String (value, 2);
+    }
+
+    /** The value after turning an encoder by increment steps. */
+    static float increment (const EffectParameterSpec& spec, float value, int increment)
+    {
+        if (! spec.choices.isEmpty())
+            return (float) juce::jlimit (0, spec.choices.size() - 1, juce::roundToInt (value) + increment);
+        if (spec.suffix == " ms")  // Steps of 10 ms (1 below 10 ms)
+            return juce::jlimit (spec.minimum, spec.maximum, value + (value < 10.0f || (value <= 10.0f && increment < 0) ? 1.0f : 10.0f) * (float) increment);
+        if (spec.suffix == " Hz")  // Steps of a twelfth of an octave
+            return juce::jlimit (spec.minimum, spec.maximum, value * std::pow (2.0f, (float) increment / 12.0f));
+        return juce::jlimit (spec.minimum, spec.maximum, value + 0.01f * (float) increment);
+    }
 };
 
 /** The built-in effects and their parameters. */
