@@ -61,8 +61,10 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     };
     gridButton.onTap = [this] { snapIndex = (snapIndex + 1) % (int) snaps.size(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
+    expressionButton.onTap = [this] { showExpressionMenu(); };
+    lanesButton.onTap = [this] { showLanesMenu(); };
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &deleteNoteButton, &generateButton, &gridButton, &closeButton })
+                          &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &closeButton })
         addAndMakeVisible (button);
     addAndMakeVisible (roll);
 }
@@ -356,6 +358,133 @@ void ClipEditor::generateSequence()
         notify ("Generated a new sequence");
 }
 
+//==============================================================================
+// Expression of the notes and automation lanes
+
+void ClipEditor::setNoteExpression (const juce::String& uuid, ClipExpression::Dimension dimension, const ClipExpression::Curve& curve)
+{
+    juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+    properties->setProperty (ClipExpression::identifier (dimension), ClipExpression::toString (curve));  // Empty: no curve
+    editNote (uuid, properties);
+}
+
+std::optional<AutomationLane> ClipEditor::getShownLane() const
+{
+    if (shownLane.isEmpty())
+        return {};
+    for (const auto& lane : ClipInfo::getAutomationLanes (clipState()))
+        if (lane.controller == shownLane)
+            return lane;
+    return {};
+}
+
+void ClipEditor::setLanePoints (const juce::String& uuid, const ClipExpression::Curve& curve)
+{
+    auto* eventData = new juce::DynamicObject();
+    eventData->setProperty ("points", ClipExpression::toString (curve));
+    auto* data = new juce::DynamicObject();
+    data->setProperty ("action", "editEvent");
+    data->setProperty ("eventUUID", uuid);
+    data->setProperty ("eventData", juce::var (eventData));
+    clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
+}
+
+void ClipEditor::addLane (const juce::String& controller)
+{
+    shownLane = controller;
+    for (const auto& lane : ClipInfo::getAutomationLanes (clipState()))
+        if (lane.controller == controller)
+            return update();
+    auto* eventData = new juce::DynamicObject();
+    eventData->setProperty ("type", (int) SequenceEventType::automation);
+    eventData->setProperty ("controller", controller);
+    eventData->setProperty ("points", "");
+    auto* data = new juce::DynamicObject();
+    data->setProperty ("action", "addEvent");
+    data->setProperty ("eventData", juce::var (eventData));
+    clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
+    update();
+    resized();
+}
+
+void ClipEditor::showExpressionMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Edit the expression of the selected note");
+    for (int d = 0; d < ClipExpression::numDimensions; ++d)
+    {
+        const auto dimension = (ClipExpression::Dimension) d;
+        menu.addItem (ClipExpression::name (dimension), true, dimension == expressionDimension, [this, dimension]
+        {
+            expressionDimension = dimension;
+            update();
+        });
+    }
+    const auto note = getNote (selectedNote);
+    menu.addSeparator();
+    const bool hasCurve = note.has_value() && note->expression[(size_t) expressionDimension].isNotEmpty();
+    menu.addItem ("Clear the note's " + ClipExpression::name (expressionDimension).toLowerCase(), hasCurve, false, [this]
+    {
+        if (selectedNote.isNotEmpty())
+            setNoteExpression (selectedNote, expressionDimension, {});
+    });
+    bool hasAny = false;
+    if (note.has_value())
+        for (const auto& curve : note->expression)
+            hasAny = hasAny || curve.isNotEmpty();
+    menu.addItem ("Clear all the note's expression", hasAny, false, [this]
+    {
+        for (int d = 0; d < ClipExpression::numDimensions; ++d)
+            if (selectedNote.isNotEmpty())
+                setNoteExpression (selectedNote, (ClipExpression::Dimension) d, {});
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (expressionButton).withParentComponent (getTopLevelComponent()));
+}
+
+void ClipEditor::showLanesMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Automation lane shown");
+    const auto lanes = ClipInfo::getAutomationLanes (clipState());
+    menu.addItem ("None", true, shownLane.isEmpty(), [this] { shownLane.clear(); update(); resized(); });
+    for (const auto& lane : lanes)
+    {
+        const auto controller = lane.controller;
+        menu.addItem (ClipExpression::controllerName (controller), true, controller == shownLane, [this, controller]
+        {
+            shownLane = controller;
+            update();
+            resized();
+        });
+    }
+    juce::PopupMenu add, otherCcs;
+    for (const auto& [controller, name] : std::vector<std::pair<juce::String, juce::String>> {
+             { "pitchBend", "Pitch bend" }, { "channelPressure", "Channel pressure" }, { "cc1", "CC 1 (modulation)" }, { "cc7", "CC 7 (volume)" },
+             { "cc10", "CC 10 (pan)" }, { "cc11", "CC 11 (expression)" }, { "cc64", "CC 64 (sustain)" }, { "cc71", "CC 71 (resonance)" },
+             { "cc74", "CC 74 (brightness)" } })
+        add.addItem (name, [this, controller = controller] { addLane (controller); });
+    for (int cc = 0; cc < 128; ++cc)
+        otherCcs.addItem ("CC " + juce::String (cc), [this, cc] { addLane ("cc" + juce::String (cc)); });
+    add.addSubMenu ("Other CC", otherCcs);
+    menu.addSeparator();
+    menu.addSubMenu ("Add a lane", add);
+    if (const auto lane = getShownLane())
+    {
+        const auto uuid = lane->uuid;
+        menu.addItem ("Delete the " + ClipExpression::controllerName (lane->controller) + " lane", [this, uuid]
+        {
+            auto* data = new juce::DynamicObject();
+            data->setProperty ("action", "removeEvent");
+            data->setProperty ("eventUUID", uuid);
+            clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
+            shownLane.clear();
+            update();
+            resized();
+        });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lanesButton).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (8));
+}
+
 void ClipEditor::update()
 {
     const auto clip = clipState();
@@ -372,6 +501,12 @@ void ClipEditor::update()
     recordButton.setLed (info.recording ? ShepherdColours::red : ShepherdColours::control, info.cuedToRecord || info.cuedToStopRecording);
     quantizeButton.setLabel ("Quantize\n" + quantizationLabel (info.quantizationStep));
     gridButton.setLabel ("Grid\n" + snapLabel (snapStep()));
+    expressionButton.setLabel ("Expression\n" + ClipExpression::name (expressionDimension));
+    const auto lane = getShownLane();
+    if (! lane.has_value())
+        shownLane.clear();
+    lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
+    lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
     deleteNoteButton.setEnabledLook (selectedNote.isNotEmpty());
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
     roll.repaint();
@@ -405,7 +540,7 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
                 { "uTIME", juce::String (note->uTime, 3) },
                 { "CHANCE", juce::String (juce::roundToInt (note->chance * 100.0f)) + "%", colour, note->chance },
                 { "VELOCITY", juce::String (juce::roundToInt (note->velocity * 127.0f)), colour, note->velocity },
-                {},
+                { "EXPRESSION", ClipExpression::name (expressionDimension), colour, (float) expressionDimension / 2.0f },
                 { "VIEW", noteName (lowestNote) + "+" },
             }};
         }
@@ -465,6 +600,10 @@ void ClipEditor::knobIncrement (int knob, int increment)
             case 3: properties->setProperty ("utime", note->uTime + increment * 0.005); break;
             case 4: properties->setProperty ("chance", juce::jlimit (0.0f, 1.0f, note->chance + 0.05f * (float) increment)); break;
             case 5: properties->setProperty ("midiVelocity", juce::jlimit (1.0f / 127.0f, 1.0f, note->velocity + 2.0f * (float) increment / 127.0f)); break;
+            case 6:
+                expressionDimension = (ClipExpression::Dimension) juce::jlimit (0, 2, (int) expressionDimension + (increment > 0 ? 1 : -1));
+                update();
+                return;
             default: return;
         }
         editNote (selectedNote, properties);
@@ -529,9 +668,10 @@ void ClipEditor::resized()
     header.removeFromLeft (126);
     closeButton.setBounds (header.removeFromRight (80));
     header.removeFromRight (10);
-    const std::array<LedButton*, 9> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
-                                              &undoButton, &deleteNoteButton, &generateButton, &gridButton };
+    const std::array<LedButton*, 11> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
+                                               &undoButton, &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton };
     const int width = juce::jmin (100, header.getWidth() / (int) buttons.size());
+    roll.repaint();
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
     roll.setBounds (b);
@@ -556,12 +696,12 @@ double ClipEditor::PianoRoll::beatForX (float x) const
 
 float ClipEditor::PianoRoll::yForNote (int note) const
 {
-    return (float) getHeight() - (float) (note - owner.lowestNote + 1) * rowHeight;
+    return notesHeight() - (float) (note - owner.lowestNote + 1) * rowHeight;
 }
 
 int ClipEditor::PianoRoll::noteForY (float y) const
 {
-    return owner.lowestNote + (int) std::floor (((float) getHeight() - y) / rowHeight);
+    return owner.lowestNote + (int) std::floor ((notesHeight() - y) / rowHeight);
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::noteBounds (const NoteEvent& note) const
@@ -582,6 +722,301 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
         if (noteBounds (*it).expanded (2.0f, 0.0f).contains (position))
             return &(*it);
     return nullptr;
+}
+
+//==============================================================================
+// PianoRoll: expression of the notes and the automation lane
+
+bool ClipEditor::PianoRoll::editsExpression() const
+{
+    return owner.mode == Mode::note && owner.getNote (owner.selectedNote).has_value();
+}
+
+juce::Rectangle<float> ClipEditor::PianoRoll::expressionBand (const NoteEvent& note) const
+{
+    const auto bounds = noteBounds (note);
+    const float height = rowHeight * (float) expressionBandRows;
+    return { bounds.getX(), yForNote (note.midiNote) - height, bounds.getWidth(), height };
+}
+
+juce::Point<float> ClipEditor::PianoRoll::expressionPosition (const NoteEvent& note, ClipExpression::Dimension dimension, const ClipExpression::Point& point) const
+{
+    const float x = xForBeat (note.timestamp + point.time);
+    if (dimension == ClipExpression::glide)
+        return { x, yForNote (note.midiNote) + rowHeight * 0.5f - point.value * rowHeight };
+    const auto band = expressionBand (note).reduced (0.0f, handleRadius);
+    return { x, band.getBottom() - point.value * band.getHeight() };
+}
+
+ClipExpression::Point ClipEditor::PianoRoll::expressionPointAt (const NoteEvent& note, juce::Point<float> position) const
+{
+    const auto dimension = owner.expressionDimension;
+    const double time = juce::jlimit (0.0, juce::jmax (0.0, note.duration - 1.0e-3), beatForX (position.x) - note.timestamp);
+    float value;
+    if (dimension == ClipExpression::glide)
+    {
+        value = (yForNote (note.midiNote) + rowHeight * 0.5f - position.y) / rowHeight;
+        // Snap to whole semitones (the notes' rows) when close, unless the grid is off
+        if (owner.snapStep() > 0.0 && std::abs (value - std::round (value)) < 0.2f)
+            value = std::round (value);
+    }
+    else
+    {
+        const auto band = expressionBand (note).reduced (0.0f, handleRadius);
+        value = (band.getBottom() - position.y) / band.getHeight();
+    }
+    return { std::round (time * 10000.0) / 10000.0, juce::jlimit (ClipExpression::minimum (dimension), ClipExpression::maximum (dimension), value) };
+}
+
+bool ClipEditor::PianoRoll::isInExpressionArea (const NoteEvent& note, juce::Point<float> position) const
+{
+    // Next to the note (not on it, which moves it): on the band above it, or, for glide, on its time span
+    const auto bounds = noteBounds (note);
+    if (bounds.expanded (2.0f, 0.0f).contains (position) || position.x < bounds.getX() || position.x > bounds.getRight())
+        return false;
+    if (owner.expressionDimension == ClipExpression::glide)
+        return position.y < notesHeight();
+    return expressionBand (note).contains (position);
+}
+
+template <typename PositionOf>
+int ClipEditor::PianoRoll::handleAt (const ClipExpression::Curve& curve, juce::Point<float> position, PositionOf positionOf) const
+{
+    int found = -1;
+    float best = handleRadius * 2.6f;  // Easy to touch
+    for (int i = 0; i < (int) curve.size(); ++i)
+    {
+        const float distance = positionOf (curve[(size_t) i]).getDistanceFrom (position);
+        if (distance < best)
+        {
+            best = distance;
+            found = i;
+        }
+    }
+    return found;
+}
+
+juce::Point<float> ClipEditor::PianoRoll::lanePosition (const juce::String& controller, const ClipExpression::Point& point) const
+{
+    const auto area = laneArea().reduced (0.0f, handleRadius + 4.0f).withTrimmedTop (6.0f);
+    const float minimum = ClipExpression::controllerMinimum (controller);
+    return { xForBeat (point.time), area.getBottom() - (point.value - minimum) / (1.0f - minimum) * area.getHeight() };
+}
+
+ClipExpression::Point ClipEditor::PianoRoll::lanePointAt (const juce::String& controller, juce::Point<float> position) const
+{
+    const auto area = laneArea().reduced (0.0f, handleRadius + 4.0f).withTrimmedTop (6.0f);
+    const float minimum = ClipExpression::controllerMinimum (controller);
+    float value = minimum + (area.getBottom() - position.y) / area.getHeight() * (1.0f - minimum);
+    if (ClipExpression::controllerKind (controller) == ClipExpression::ControllerKind::pitchBend && std::abs (value) < 0.03f)
+        value = 0.0f;  // Centre
+    const double time = juce::jlimit (0.0, juce::jmax (0.0, owner.length() - 1.0e-3), beatForX (position.x));
+    return { std::round (time * 10000.0) / 10000.0, juce::jlimit (minimum, 1.0f, value) };
+}
+
+juce::String ClipEditor::PianoRoll::valueText (float value) const
+{
+    if (drag == Drag::lanePoint)
+    {
+        if (const auto lane = owner.getShownLane())
+        {
+            const auto kind = ClipExpression::controllerKind (lane->controller);
+            if (kind == ClipExpression::ControllerKind::pitchBend)
+                return juce::String (ClipExpression::controllerMidiValue (kind, value) - 8192);
+            return juce::String (ClipExpression::controllerMidiValue (kind, value));
+        }
+        return {};
+    }
+    if (owner.expressionDimension == ClipExpression::glide)
+        return (value >= 0.0f ? "+" : "") + juce::String (value, 2) + " st";
+    return juce::String (juce::roundToInt (value * 127.0f));
+}
+
+void ClipEditor::PianoRoll::movePoint (juce::Point<float> position)
+{
+    if (dragPoint < 0 || dragPoint >= (int) dragCurve.size())
+        return;
+    auto curve = dragCurve;
+    ClipExpression::Point point;
+    if (drag == Drag::lanePoint)
+    {
+        const auto lane = owner.getShownLane();
+        if (! lane.has_value())
+            return;
+        point = lanePointAt (lane->controller, position);
+    }
+    else
+    {
+        const auto note = owner.getNote (owner.selectedNote);
+        if (! note.has_value())
+            return;
+        point = expressionPointAt (*note, position);
+    }
+    // Between its neighbours
+    const double previous = dragPoint > 0 ? curve[(size_t) dragPoint - 1].time + 1.0e-3 : 0.0;
+    const double next = dragPoint + 1 < (int) curve.size() ? curve[(size_t) dragPoint + 1].time - 1.0e-3 : 1.0e9;
+    point.time = juce::jlimit (previous, juce::jmax (previous, next), point.time);
+    curve[(size_t) dragPoint] = point;
+    dragText = valueText (point.value);
+    dragTextPosition = position;
+    if (drag == Drag::lanePoint)
+    {
+        if (const auto lane = owner.getShownLane())
+            owner.setLanePoints (lane->uuid, curve);
+    }
+    else
+    {
+        owner.setNoteExpression (owner.selectedNote, owner.expressionDimension, curve);
+    }
+}
+
+void ClipEditor::PianoRoll::drawExpression (juce::Graphics& g, const NoteEvent& note, bool selected) const
+{
+    const auto bounds = noteBounds (note);
+    const auto trackColour = ShepherdColours::trackColour (owner.track);
+    auto curvePath = [&] (const ClipExpression::Curve& curve, ClipExpression::Dimension dimension, auto positionOf)
+    {
+        juce::Path path;
+        const double end = juce::jmax (0.0, note.duration);
+        path.startNewSubPath (positionOf ({ 0.0, ClipExpression::valueAt (curve, 0.0, ClipExpression::neutral (dimension)) }));
+        for (const auto& point : curve)
+            if (point.time > 0.0 && point.time < end)
+                path.lineTo (positionOf (point));
+        path.lineTo (positionOf ({ end, ClipExpression::valueAt (curve, end, ClipExpression::neutral (dimension)) }));
+        return path;
+    };
+    // Pressure and slide: lines inside the note
+    for (auto dimension : { ClipExpression::pressure, ClipExpression::slide })
+    {
+        const auto curve = ClipExpression::parse (note.expression[(size_t) dimension]);
+        if (curve.empty())
+            continue;
+        const auto inside = bounds.reduced (0.0f, 2.0f);
+        g.setColour ((dimension == ClipExpression::pressure ? ShepherdColours::white : ShepherdColours::cyan).withAlpha (0.75f));
+        g.strokePath (curvePath (curve, dimension, [&] (const ClipExpression::Point& p)
+        {
+            return juce::Point<float> (xForBeat (note.timestamp + p.time), inside.getBottom() - p.value * inside.getHeight());
+        }), juce::PathStrokeType (1.2f));
+    }
+    // Glide: where the pitch goes
+    const auto glide = ClipExpression::parse (note.expression[(size_t) ClipExpression::glide]);
+    if (! glide.empty())
+    {
+        g.setColour (ShepherdColours::white.withAlpha (0.85f));
+        g.strokePath (curvePath (glide, ClipExpression::glide, [&] (const ClipExpression::Point& p) { return expressionPosition (note, ClipExpression::glide, p); }),
+                      juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    if (! selected || ! editsExpression())
+        return;
+
+    // The selected note: the curve being edited, with its handles
+    const auto dimension = owner.expressionDimension;
+    const auto curve = ClipExpression::parse (note.expression[(size_t) dimension]);
+    if (dimension != ClipExpression::glide)
+    {
+        const auto band = expressionBand (note);
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.fillRect (band);
+        g.setColour (trackColour.withAlpha (0.5f));
+        g.drawRect (band, 1.0f);
+        g.setFont (juce::Font (juce::FontOptions (10.0f)));
+        g.setColour (ShepherdColours::dimText);
+        g.drawText (ClipExpression::name (dimension), band.reduced (3.0f, 1.0f), juce::Justification::topLeft);
+    }
+    else
+    {
+        // The note's centre line
+        g.setColour (trackColour.withAlpha (0.4f));
+        const float y = yForNote (note.midiNote) + rowHeight * 0.5f;
+        g.drawHorizontalLine ((int) y, bounds.getX(), bounds.getRight());
+    }
+    auto positionOf = [&] (const ClipExpression::Point& p) { return expressionPosition (note, dimension, p); };
+    if (! curve.empty())
+    {
+        g.setColour (trackColour.brighter (0.4f));
+        g.strokePath (curvePath (curve, dimension, positionOf), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    for (const auto& point : curve)
+    {
+        const auto position = positionOf (point);
+        g.setColour (ShepherdColours::white);
+        g.fillEllipse (juce::Rectangle<float> (handleRadius * 2.0f, handleRadius * 2.0f).withCentre (position));
+        g.setColour (ShepherdColours::black);
+        g.drawEllipse (juce::Rectangle<float> (handleRadius * 2.0f, handleRadius * 2.0f).withCentre (position), 1.0f);
+    }
+}
+
+void ClipEditor::PianoRoll::drawLane (juce::Graphics& g) const
+{
+    const auto lane = owner.getShownLane();
+    if (! lane.has_value())
+        return;
+    const auto area = laneArea();
+    const auto colour = ShepherdColours::trackColour (owner.track);
+    g.setColour (juce::Colour (0xff161616));
+    g.fillRect (area);
+    g.setColour (juce::Colour (0xff202020));
+    g.fillRect (juce::Rectangle<float> (0.0f, area.getY(), keyboardWidth - 2.0f, area.getHeight()));
+    g.setColour (ShepherdColours::grayDark);
+    g.drawHorizontalLine ((int) area.getY(), 0.0f, area.getRight());
+    g.setColour (ShepherdColours::dimText);
+    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    g.drawFittedText (ClipExpression::controllerName (lane->controller), juce::Rectangle<int> (2, (int) area.getY() + 4, (int) keyboardWidth - 6, (int) area.getHeight() - 8),
+                      juce::Justification::centred, 3);
+
+    juce::Graphics::ScopedSaveState saved (g);
+    g.reduceClipRegion (area.toNearestInt());
+    // Beats
+    for (double beat = std::ceil (owner.viewStart); beat < owner.viewStart + owner.viewLength(); beat += 1.0)
+    {
+        g.setColour (((int) beat) % owner.meter() == 0 ? juce::Colour (0xff3a3a3a) : juce::Colour (0xff262626));
+        g.drawVerticalLine ((int) xForBeat (beat), area.getY(), area.getBottom());
+    }
+    // Pitch bend: the centre
+    if (ClipExpression::controllerKind (lane->controller) == ClipExpression::ControllerKind::pitchBend)
+    {
+        g.setColour (juce::Colour (0xff333333));
+        g.drawHorizontalLine ((int) lanePosition (lane->controller, { 0.0, 0.0f }).y, area.getX(), area.getRight());
+    }
+    const auto curve = ClipExpression::parse (lane->points);
+    auto positionOf = [&] (const ClipExpression::Point& p) { return lanePosition (lane->controller, p); };
+    if (! curve.empty())
+    {
+        const double end = owner.length();
+        juce::Path path;
+        path.startNewSubPath (positionOf ({ 0.0, ClipExpression::valueAt (curve, 0.0, 0.0f) }));
+        for (const auto& point : curve)
+            if (point.time > 0.0 && point.time < end)
+                path.lineTo (positionOf (point));
+        path.lineTo (positionOf ({ end, ClipExpression::valueAt (curve, end, 0.0f) }));
+        juce::Path fill (path);
+        fill.lineTo (xForBeat (end), area.getBottom());
+        fill.lineTo (xForBeat (0.0), area.getBottom());
+        fill.closeSubPath();
+        g.setColour (colour.withAlpha (0.18f));
+        g.fillPath (fill);
+        g.setColour (colour);
+        g.strokePath (path, juce::PathStrokeType (1.8f));
+        for (const auto& point : curve)
+        {
+            const auto position = positionOf (point);
+            g.setColour (ShepherdColours::white);
+            g.fillEllipse (juce::Rectangle<float> (handleRadius * 2.0f, handleRadius * 2.0f).withCentre (position));
+            g.setColour (ShepherdColours::black);
+            g.drawEllipse (juce::Rectangle<float> (handleRadius * 2.0f, handleRadius * 2.0f).withCentre (position), 1.0f);
+        }
+    }
+    else
+    {
+        g.setColour (ShepherdColours::dimText);
+        g.drawText ("Tap to add points", area, juce::Justification::centred);
+    }
+    // After the end of the clip: shaded
+    if (owner.length() < owner.viewStart + owner.viewLength())
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (owner.length())), area.getY(), area.getRight(), area.getBottom()));
+    }
 }
 
 void ClipEditor::PianoRoll::paint (juce::Graphics& g)
@@ -670,8 +1105,14 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
                 g.fillRect (bounds.withWidth (3.0f).reduced (0.0f, 3.0f));
                 g.fillRect (bounds.withLeft (bounds.getRight() - 3.0f).reduced (0.0f, 3.0f));
             }
+            drawExpression (g, note, false);
         }
+        // The expression of the selected note, on top
+        if (const auto note = owner.getNote (owner.selectedNote))
+            drawExpression (g, *note, true);
     }
+
+    drawLane (g);
 
     // Playhead
     if (info.playing && info.length > 0.0)
@@ -680,8 +1121,19 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         if (x >= area.getX() && x <= area.getRight())
         {
             g.setColour (ShepherdColours::white);
-            g.fillRect (x - 1.0f, area.getY(), 2.0f, area.getHeight());
+            g.fillRect (x - 1.0f, area.getY(), 2.0f, (float) getHeight());
         }
+    }
+
+    // The value of the point being moved
+    if ((drag == Drag::expressionPoint || drag == Drag::lanePoint) && dragged && dragText.isNotEmpty())
+    {
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        const auto box = juce::Rectangle<float> (70.0f, 20.0f).withCentre (dragTextPosition.translated (0.0f, -28.0f)).constrainedWithin (getLocalBounds().toFloat());
+        g.setColour (juce::Colours::black.withAlpha (0.8f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (ShepherdColours::white);
+        g.drawText (dragText, box, juce::Justification::centred);
     }
 
     // With a Push 2: the area its pads show (8 notes by 8 grid steps)
@@ -708,8 +1160,39 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     dragViewStart = owner.viewStart;
     dragLowestNote = owner.lowestNote;
     drag = Drag::scroll;
+    addOnTap = Add::none;
+    dragPoint = -1;
+    dragText.clear();
     if (e.position.x < keyboardWidth)
         return;
+    // The automation lane: move a point, or add one with a tap
+    if (const auto lane = owner.getShownLane(); lane.has_value() && laneArea().contains (e.position))
+    {
+        dragCurve = ClipExpression::parse (lane->points);
+        dragPoint = handleAt (dragCurve, e.position, [&] (const ClipExpression::Point& p) { return lanePosition (lane->controller, p); });
+        if (dragPoint >= 0)
+            drag = Drag::lanePoint;
+        else
+            addOnTap = Add::lanePoint;
+        return;
+    }
+    // The expression of the selected note: move a point, or add one with a tap next to the note
+    if (editsExpression())
+    {
+        const auto note = owner.getNote (owner.selectedNote);
+        dragCurve = ClipExpression::parse (note->expression[(size_t) owner.expressionDimension]);
+        dragPoint = handleAt (dragCurve, e.position, [&] (const ClipExpression::Point& p) { return expressionPosition (*note, owner.expressionDimension, p); });
+        if (dragPoint >= 0)
+        {
+            drag = Drag::expressionPoint;
+            return;
+        }
+        if (isInExpressionArea (*note, e.position))
+        {
+            addOnTap = Add::expressionPoint;
+            return;
+        }
+    }
     if (const auto* note = noteAt (e.position))
     {
         dragNote = *note;
@@ -736,6 +1219,11 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
     const auto current = owner.getNote (dragNote.uuid);
     switch (drag)
     {
+        case Drag::expressionPoint:
+        case Drag::lanePoint:
+            movePoint (e.position);
+            repaint();
+            return;
         case Drag::scroll:
             owner.viewStart = juce::jmax (0.0, dragViewStart - deltaBeats);
             owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), dragLowestNote + deltaRows);
@@ -784,6 +1272,36 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
     const auto finishedDrag = drag;
     drag = Drag::none;
+    if (finishedDrag == Drag::expressionPoint || finishedDrag == Drag::lanePoint)
+    {
+        repaint();  // Without the value
+        return;
+    }
+    if (! dragged && addOnTap != Add::none)
+    {
+        // Tap: a new point
+        if (addOnTap == Add::lanePoint)
+        {
+            if (const auto lane = owner.getShownLane())
+            {
+                auto curve = ClipExpression::parse (lane->points);
+                curve.push_back (lanePointAt (lane->controller, e.position));
+                std::stable_sort (curve.begin(), curve.end(), [] (const ClipExpression::Point& a, const ClipExpression::Point& b) { return a.time < b.time; });
+                owner.setLanePoints (lane->uuid, curve);
+            }
+        }
+        else if (const auto note = owner.getNote (owner.selectedNote))
+        {
+            auto curve = ClipExpression::parse (note->expression[(size_t) owner.expressionDimension]);
+            curve.push_back (expressionPointAt (*note, e.position));
+            std::stable_sort (curve.begin(), curve.end(), [] (const ClipExpression::Point& a, const ClipExpression::Point& b) { return a.time < b.time; });
+            owner.setNoteExpression (owner.selectedNote, owner.expressionDimension, curve);
+        }
+        addOnTap = Add::none;
+        repaint();
+        return;
+    }
+    addOnTap = Add::none;
     if (dragged)
     {
         // Moving a note beyond the end of the clip makes the clip longer
@@ -812,6 +1330,32 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 
 void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    // Double tap on a point of the lane or of the selected note's expression: delete it
+    if (const auto lane = owner.getShownLane(); lane.has_value() && laneArea().contains (e.position))
+    {
+        auto curve = ClipExpression::parse (lane->points);
+        const int index = handleAt (curve, e.position, [&] (const ClipExpression::Point& p) { return lanePosition (lane->controller, p); });
+        if (index >= 0)
+        {
+            curve.erase (curve.begin() + index);
+            owner.setLanePoints (lane->uuid, curve);
+        }
+        return;
+    }
+    if (editsExpression())
+    {
+        const auto note = owner.getNote (owner.selectedNote);
+        auto curve = ClipExpression::parse (note->expression[(size_t) owner.expressionDimension]);
+        const int index = handleAt (curve, e.position, [&] (const ClipExpression::Point& p) { return expressionPosition (*note, owner.expressionDimension, p); });
+        if (index >= 0)
+        {
+            curve.erase (curve.begin() + index);
+            owner.setNoteExpression (owner.selectedNote, owner.expressionDimension, curve);
+            return;
+        }
+        if (isInExpressionArea (*note, e.position))
+            return;
+    }
     // Double tap on a note: delete it
     if (const auto* note = noteAt (e.position))
         if (note->uuid != lastAddedNote)

@@ -267,10 +267,18 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   velocity; generator: algorithm and its parameters, tap the first knob to generate) and buttons (play, record,
   quantize, double, clear, undo, delete note, generate, grid). Piano roll: tap an empty cell to add a note, tap a
   note to select it (tap again to unselect), double tap to delete it, drag it to move it, drag its edges to change
-  its start and end; drag the empty area to scroll, pinch or scroll to zoom.
+  its start and end; drag the empty area to scroll, pinch or scroll to zoom. Notes show their recorded expression
+  (glide as a line following the pitch, pressure and slide as lines inside the note). Expression (button, or the 7th
+  knob of a selected note) picks pressure, slide or glide to edit on the selected note: its points get handles
+  (pressure and slide on a band above the note, glide in place, on the rows of the notes it bends to, snapping to whole
+  semitones unless the grid is off); drag a handle to move it, tap next to the note to add a point, double tap a
+  handle to delete it; its menu also clears the note's curves. Lanes shows an automation lane below the piano roll
+  (control changes, pitch bend, channel pressure), edited the same way, and adds and deletes lanes.
 - Track panel (slides up from the bottom), from left to right: the source, either the external device (its MIDI
   output and the audio inputs where its audio comes in; tap a CC knob's name to rename it in the device definition),
-  the Test Synth (a sine oscillator with an ADSR envelope, its four knobs below) or an instrument plugin (Audio Units, AUv3 on iPad, with a
+  the Test Synth (an oscillator, sine, triangle, saw or square, through a low-pass filter that the notes' pressure opens up
+  to 3 octaves, with an ADSR envelope and pitch bend; its knobs below, and an MPE button: MPE, per-note pitch bend and
+  pressure, or standard MIDI, the channel's pitch bend and polyphonic aftertouch as pressure) or an instrument plugin (Audio Units, AUv3 on iPad, with a
   button to show its UI and knobs for up to 8 of its parameters: the first 8, or the ones ticked in its "Parameters"
   menu); the effects (built-in filter, EQ, delay, reverb, drive and compressor, each with a visualization of what it
   does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a
@@ -330,10 +338,21 @@ decoded into notes and their per-note expression (pitch bend, scaled from the co
 timbre, CC74); the messages of the master channel apply to all the notes. The tracks carry that expression with their
 notes (as polyphonic aftertouch and private messages that never leave the app): MPE outputs get it in each note's
 channel, standard MIDI outputs only what can be adapted (the pressure, as polyphonic aftertouch; per-note pitch bend
-and timbre are dropped). Clips still record the notes (and the pressure, as aftertouch). The on-screen keyboard and pads
+and timbre are dropped). The on-screen keyboard and pads
 play expression too with their MPE button: Keys, drag a key up for pressure and left or right to bend it to the pitch
 of the key under the finger; 4x4, where the pad is touched sets the slide (timbre, bottom to top) and the pressure (left
 to right); Grid, drag left or right to bend to the pitch of the pad under the finger.
+
+Recording expression: clips store it independently of MIDI (see `Expression.h`). Each note keeps curves of its
+pressure (0 to 1), slide (0 to 1, 0.5 neutral) and glide (semitones), as points `time:value` (beats from the note's
+start) in its `pressure`, `slide` and `glide` properties; the curves are simplified when the note ends (a ramp is 2
+points). Control changes (with record automation on), pitch bend and channel pressure go to automation lanes:
+`SEQUENCE_EVENT`s of type 2 (`automation`) with a `controller` (`cc<number>`, `pitchBend`, `channelPressure`) and
+`points` (beats from the clip's start), one per controller; recording over a lane replaces what it had where new
+values came in. When the clip plays, curves are interpolated and sampled (every 1/64 beat, when the MIDI value
+changes): note curves become the track's per-note expression, so MPE outputs get pressure, slide and glide and
+standard outputs only the pressure (polyphonic aftertouch); lanes become control changes, pitch bend and channel
+pressure. `/clip/setSequence` and `/clip/editSequence` accept these properties too.
 
 The tracks' audio (source, effects, gain) is stored in the session, in a `TRACK_AUDIO` child at the end of each
 `TRACK` (plugin states are stored when the session is saved). The audio engine is `TrackAudioEngine`; the audio thread

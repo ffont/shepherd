@@ -74,7 +74,14 @@ struct NoteEvent
     int midiNote = 0;
     double timestamp = 0.0, duration = 0.0, uTime = 0.0;
     float velocity = 1.0f, chance = 1.0f;
+    std::array<juce::String, 3> expression;  // Curves of pressure, slide and glide (see Expression.h)
     double end() const { return timestamp + duration; }
+};
+
+/** An automation lane of a clip: the curve of a controller (see Expression.h). */
+struct AutomationLane
+{
+    juce::String uuid, controller, points;
 };
 
 struct ClipInfo
@@ -142,9 +149,22 @@ struct ClipInfo
             note.uTime = event.getProperty (ShepherdIDs::uTime, 0.0);
             note.velocity = event.getProperty (ShepherdIDs::midiVelocity, 1.0f);
             note.chance = event.getProperty (ShepherdIDs::chance, 1.0f);
+            note.expression = { event.getProperty (ShepherdIDs::pressure).toString(), event.getProperty (ShepherdIDs::slide).toString(),
+                                event.getProperty (ShepherdIDs::glide).toString() };
             notes.push_back (note);
         }
         return notes;
+    }
+
+    /** The automation lanes of a clip. */
+    static std::vector<AutomationLane> getAutomationLanes (const juce::ValueTree& clip)
+    {
+        std::vector<AutomationLane> lanes;
+        for (const auto& event : clip)
+            if (event.hasType (ShepherdIDs::SEQUENCE_EVENT) && (int) event.getProperty (ShepherdIDs::type, -1) == SequenceEventType::automation)
+                lanes.push_back ({ event.getProperty (ShepherdIDs::uuid).toString(), event.getProperty (ShepherdIDs::controller).toString(),
+                                   event.getProperty (ShepherdIDs::points).toString() });
+        return lanes;
     }
 };
 

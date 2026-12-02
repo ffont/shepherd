@@ -10,6 +10,39 @@
 
 #include "Sequencer.h"
 
+namespace
+{
+    // The expression of a note (pressure, slide, glide curves, see Expression.h) and the lanes (events of type
+    // "automation"), from the event data of the /clip/setSequence and /clip/editSequence actions
+    void setExpressionProperties (juce::ValueTree& sequenceEvent, const juce::var& eventData)
+    {
+        for (auto* id : { &ShepherdIDs::pressure, &ShepherdIDs::slide, &ShepherdIDs::glide, &ShepherdIDs::controller, &ShepherdIDs::points })
+        {
+            if (! eventData.hasProperty (*id))
+                continue;
+            const auto text = eventData[*id].toString();
+            if (text.isEmpty() && *id != ShepherdIDs::points)
+                sequenceEvent.removeProperty (*id, nullptr);
+            else
+                sequenceEvent.setProperty (*id, text, nullptr);
+        }
+    }
+
+    juce::ValueTree createAutomationEvent (const juce::var& eventData)
+    {
+        juce::ValueTree sequenceEvent {ShepherdIDs::SEQUENCE_EVENT};
+        ShepherdHelpers::createUuidProperty (sequenceEvent);
+        sequenceEvent.setProperty (ShepherdIDs::type, SequenceEventType::automation, nullptr);
+        sequenceEvent.setProperty (ShepherdIDs::timestamp, 0.0, nullptr);
+        sequenceEvent.setProperty (ShepherdIDs::uTime, 0.0, nullptr);
+        sequenceEvent.setProperty (ShepherdIDs::renderedStartTimestamp, -1.0, nullptr);
+        sequenceEvent.setProperty (ShepherdIDs::renderedEndTimestamp, -1.0, nullptr);
+        sequenceEvent.setProperty (ShepherdIDs::points, "", nullptr);
+        setExpressionProperties (sequenceEvent, eventData);
+        return sequenceEvent;
+    }
+}
+
 
 //==============================================================================
 Sequencer::Sequencer()
@@ -1338,6 +1371,8 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                          {"type": 1, "midiNote": 79, "midiVelocity": 1.0, "timestamp": 0.29, "duration": 0.65},  // type 1 = note event
                          {"type": 1, "midiNote": 73, "midiVelocity": 1.0, "timestamp": 2.99, "duration": 1.42},
                          {"type": 0, "eventMidiBytes": "73,21,56", "timestamp": 2.99},  // type 0 = generic midi message
+                         {"type": 1, "midiNote": 60, ..., "pressure": "0:0.2 0.5:0.9", "glide": "0:0 0.4:2"},  // optional expression curves (see Expression.h)
+                         {"type": 2, "controller": "cc74", "points": "0:0.5 2:1"},  // type 2 = automation lane of a controller
                          ...
                        ]
                     }*/
@@ -1353,11 +1388,15 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                             int midiNote = (int)eventData["midiNote"];
                             float midiVelocity = (float)eventData["midiVelocity"];
                             double duration = (double)eventData["duration"];
-                            clip->state.addChild(ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration), -1, nullptr);
+                            auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration);
+                            setExpressionProperties(event, eventData);
+                            clip->state.addChild(event, -1, nullptr);
                         } else if ((int)eventData["type"] == SequenceEventType::midi){
                             double timestamp = (double)eventData["timestamp"];
                             juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
                             clip->state.addChild(ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes), -1, nullptr);
+                        } else if ((int)eventData["type"] == SequenceEventType::automation){
+                            clip->state.addChild(createAutomationEvent(eventData), -1, nullptr);
                         }
                     }
                 } else if (action == ACTION_ADDRESS_CLIP_EDIT_SEQUENCE) {
@@ -1398,6 +1437,9 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                             if (eventData.hasProperty("duration")) {
                                 sequenceEvent.setProperty(ShepherdIDs::duration, (double)eventData["duration"], nullptr);
                             }
+                            setExpressionProperties(sequenceEvent, eventData);
+                        } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::automation){
+                            setExpressionProperties(sequenceEvent, editSequenceData["eventData"]);
                         } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::midi){
                             juce::var eventData = editSequenceData["eventData"];
                             if (eventData.hasProperty("timestamp")) {
@@ -1420,12 +1462,16 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                             double duration = (double)eventData["duration"];
                             double utime = (double)eventData["utime"];
                             float chance = (float)eventData["chance"];
-                            clip->state.addChild(ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration, utime, chance), -1, nullptr);
+                            auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration, utime, chance);
+                            setExpressionProperties(event, eventData);
+                            clip->state.addChild(event, -1, nullptr);
                         } else if ((int)eventData["type"] == SequenceEventType::midi){
                             double timestamp = (double)eventData["timestamp"];
                             juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
                             double utime = (double)eventData["utime"];
                             clip->state.addChild(ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes, utime), -1, nullptr);
+                        } else if ((int)eventData["type"] == SequenceEventType::automation){
+                            clip->state.addChild(createAutomationEvent(eventData), -1, nullptr);
                         }
                     }
                 }

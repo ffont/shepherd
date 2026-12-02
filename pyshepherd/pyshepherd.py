@@ -26,6 +26,7 @@ parameters_data = {
     'cliplengthinbeats': (float, "clip_length_in_beats"),
     'controlchangemapping': (str, "control_change_mapping"),
     'controlchangemessagesarerelative': (bool, "control_change_messages_are_relative"),
+    'controller': (str, "controller"),  # Automation lanes (type 2): "cc<number>", "pitchBend" or "channelPressure"
     'countinplayheadpositioninbeats': (float, "count_in_playhead_position_in_beats"),
     'currentquantizationstep': (float, "current_quantization_step"),
     'datalocation': (str, "data_location"),
@@ -34,6 +35,7 @@ parameters_data = {
     'eventmidibytes': (str, "_midi_bytes"),
     'fixedlengthrecordingbars': (int, "fixed_length_recording_bars"),
     'fixedvelocity': (bool, "fixed_velocity"),
+    'glide': (str, "glide"),  # Note expression curve: "time:value time:value ..." (beats from the note start, semitones)
     'outputhardwaredevicename': (str, "output_hardware_device_name"),
     'inputmonitoring': (bool, "input_monitoring"),
     'meter': (int, "meter"),
@@ -50,14 +52,17 @@ parameters_data = {
     'notesmonitoringdevicename': (str, "notes_monitoring_device_name"),
     'playheadpositioninbeats': (float, "playhead_position_in_beats"),
     'playing': (bool, "playing"),
+    'points': (str, "points"),  # Automation lane curve: "time:value time:value ..." (beats from the clip start)
+    'pressure': (str, "pressure"),  # Note expression curve (0.0-1.0)
     'recordautomationenabled': (bool, "record_automation_enabled"),
     'recording': (bool, "recording"),
     'renderedendtimestamp': (float, "rendered_end_timestamp"),
     'renderedstarttimestamp': (float, "rendered_start_timestamp"),
     'renderwithinternalsynth': (bool, "render_with_internal_synth"),
     'shortname': (str, "short_name"),
+    'slide': (str, "slide"),  # Note expression curve (0.0-1.0, 0.5 neutral)
     'timestamp': (float, "timestamp"),
-    'type': (int, "type"),  # SequenceEventType {midi=0, note=1} or HardwareDeviceType {input=0, output=1}
+    'type': (int, "type"),  # SequenceEventType {midi=0, note=1, automation=2} or HardwareDeviceType {input=0, output=1}
     'utime': (float, "utime"),
     'uuid': (str, "uuid"),
     'version': (str, "version"),
@@ -563,6 +568,9 @@ class SequenceEvent(BaseShepherdClass):
 
     def is_type_midi(self):
         return self.type == 0
+
+    def is_type_automation(self):
+        return self.type == 2
 
     def set_timestamp(self, timestamp):
         self.clip.edit_sequence_event(self.uuid, timestamp=timestamp)

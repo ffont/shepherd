@@ -17,6 +17,7 @@
 #include "HardwareDevice.h"
 #include "Fifo.h"
 #include "ReleasePool.h"
+#include "Expression.h"
 
 
 struct TrackSettingsStruct {
@@ -149,9 +150,23 @@ private:
     
     std::unique_ptr<Playhead> playhead;
     
-    // Keep notes while recording
-    Fifo<juce::MidiMessage, 100> recordedMidiMessages;
-    std::vector<juce::MidiMessage> recordedNoteOnMessagesPendingToAdd = {};
+    // Keep notes while recording (with their expression, see Expression.h), and the lanes of the controllers
+    Fifo<juce::MidiMessage, 4096> recordedMidiMessages;
+    struct RecordingNote {
+        juce::MidiMessage noteOn;
+        std::array<ClipExpression::Curve, ClipExpression::numDimensions> curves;
+    };
+    std::vector<RecordingNote> recordedNoteOnMessagesPendingToAdd = {};
+    struct PreNoteValue { double time = -1.0; float value = 0.0f; };
+    std::array<std::array<PreNoteValue, ClipExpression::numDimensions>, 128> preNoteExpression;  // Expression that came right before its note on
+    struct RecordingLane {
+        ClipExpression::Curve points;  // Recorded since the last time they were added to the lane
+        ClipExpression::Curve pass;    // Recorded since recording started or the clip looped (already in the lane)
+        ClipExpression::Curve lastPoint;   // The last point recorded (to hold its value until the next)
+    };
+    std::map<juce::String, RecordingLane> recordingLanes;
+    void addRecordedPointsToLane(const juce::String& controller, RecordingLane& lane);
+    double timeInNote(double time, double noteOnTime);
     double hasJustStoppedRecordingFlag = false;
     double preRecordingBeatsThreshold = 0.20;  // When starting to record, if notes are played up to this amount before the recording start position, quantize them to the recording start position
     void addRecordedNotesToSequence();
@@ -184,117 +199,7 @@ private:
     void timerCallback() override;
     
     // Real-time thread state sharing stuff
-    void recreateSequenceAndAddToFifo() {
-        
-        // Create sequence of MIDI messages by reading from SEQUENCE_EVENT elements in the state
-        double quantizationStep = currentQuantizationStep;
-        
-        juce::MidiMessageSequence midiSequence;
-        std::vector<std::pair<juce::MidiMessage, SequenceEventAnnotations*>> rawAnnotations;
-        for (int i=0; i<state.getNumChildren(); i++){
-            auto sequenceEvent = state.getChild(i);
-            if (sequenceEvent.hasType (ShepherdIDs::SEQUENCE_EVENT)){
-                bool shouldRenderEvent = true;
-                
-                if ((double)sequenceEvent.getProperty(ShepherdIDs::timestamp) < clipLengthInBeats) {
-                    // If event starts before clip length, this will be rendered as MIDI message in the sequence
-                    
-                    // Quantize the start time (add uTime to the start time)
-                    double originalStartTimestamp = (double)sequenceEvent.getProperty(ShepherdIDs::timestamp) + (double)sequenceEvent.getProperty(ShepherdIDs::uTime);
-                    if (originalStartTimestamp < 0.0){
-                        // If start time become negative because of uTime, make start of the event wrap
-                        originalStartTimestamp += clipLengthInBeats;
-                    }
-                    double quantizedStartTimestamp = findNearestQuantizedBeatPosition(originalStartTimestamp, quantizationStep);
-                    double quantizedEndTimestamp = -1.0;
-                    
-                    // If message is of type "note", we also need to calculate the quantized end time (note off)
-                    // Note that we wrap the end position to be inside the clip length because we are sure that the
-                    // start time of the event was already inside clip length. Another option would be to set the
-                    // timestamp to the clip length itself, but then we would not be able to have notes that start
-                    // in the middle of the clip and finish after the clip has looped
-                    if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note) {
-                        double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
-                        if (wrapEventsAcrossClipLoop) {
-                            quantizedEndTimestamp = std::fmod(quantizedStartTimestamp + duration, clipLengthInBeats);
-                        } else {
-                            quantizedEndTimestamp = quantizedStartTimestamp + duration;
-                        }
-                        if (quantizedEndTimestamp >= clipLengthInBeats){
-                            // If end timestamp is beyond clip length and wrapEventsAcrossClipLoop is false, do not render event
-                            shouldRenderEvent = false;
-                        }
-                    }
-                    if (shouldRenderEvent){
-                        // Set computed properties, create annotation objects and render MIDI messages
-                        sequenceEvent.setProperty(ShepherdIDs::renderedStartTimestamp, quantizedStartTimestamp, nullptr);
-                        sequenceEvent.setProperty(ShepherdIDs::renderedEndTimestamp, quantizedEndTimestamp, nullptr);
-                        
-                        SequenceEventAnnotations* eventAnnotations = new SequenceEventAnnotations();
-                        eventAnnotations->sequenceEventUUID = sequenceEvent.getProperty(ShepherdIDs::uuid);
-                        if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note) {
-                            eventAnnotations->chance = sequenceEvent.getProperty(ShepherdIDs::chance);
-                        }
-                        for (auto msg: ShepherdHelpers::eventValueTreeToMidiMessages(sequenceEvent)) {
-                            midiSequence.addEvent(msg);
-                            // Add the corresponding eventAnnotations object to the annotations list
-                            // We also need to add the event timestamp as this will be used to sort
-                            // the annotations vector and make sure it is aligned with the midi message
-                            // sequence
-                            rawAnnotations.push_back(std::make_pair(msg, eventAnnotations));
-                        }
-                    }
-                } else {
-                    shouldRenderEvent = false;
-                }
-                
-                if (!shouldRenderEvent){
-                    // If sequence event has timestamp above clip length, don't even render it as MIDI message
-                    sequenceEvent.setProperty(ShepherdIDs::renderedStartTimestamp, -1.0, nullptr);
-                    sequenceEvent.setProperty(ShepherdIDs::renderedEndTimestamp, -1.0, nullptr);
-                }
-            }
-        }
-        
-        // Pre-process de MIDI sequence (update quantization, etc)
-        preProcessSequence(midiSequence);
-        
-        // Now re-create annotations vector to make sure event annotations are perfectly aligned with
-        // sequence contents after preProcessSequence (and because MidiMessageSequence automatically sorts
-        // MIDI messages). We do that by creating a new vector in which we sequentially add elements
-        // from the old vector that correspond to the exact same midi message of the midi sequence.
-        std::vector<SequenceEventAnnotations*> annotations;
-        for (int i=0; i<midiSequence.getNumEvents(); i++){
-            juce::MidiMessage targetMessage = midiSequence.getEventPointer(i)->message;
-            bool messageFound = false;
-            for (int j=0; j<rawAnnotations.size(); j++){
-                juce::MidiMessage checkedMessage = rawAnnotations[j].first;
-                if (ShepherdHelpers::sameMidiMessageWithSameTimestamp(targetMessage, checkedMessage)) {
-                    annotations.push_back(rawAnnotations[j].second);
-                    messageFound = true;
-                    break;
-                }
-            }
-            if (!messageFound){
-                annotations.push_back(nullptr); // If no matching message was found, add nullptr for "no annotations"
-            }
-        }
-        jassert(midiSequence.getNumEvents() == annotations.size());
-        
-        // Creat ClipSequence::Ptr object to share with the RT thread
-        ClipSequence::Ptr clipSequenceObject = new ClipSequence();
-        clipSequenceObject->lengthInBeats = clipLengthInBeats;
-        clipSequenceObject->midiSequence = midiSequence;
-        clipSequenceObject->annotations = annotations;
-
-        clipSequenceObjectsReleasePool.add(clipSequenceObject);  // Add object to release pool so it is never deleted in the audio thread
-        clipSequenceObjectsFifo.push(clipSequenceObject);  // Add object to the fifo si it can be pulled from the audio thread (when MIDI messages are added to buffers)
-        
-        if (clipSequenceObjectsFifo.getAvailableSpace() < 10){
-            DBG("WARNING, fifo for clip " << getName() << " getting close to full or full");
-            DBG("- Available space: " << clipSequenceObjectsFifo.getAvailableSpace() << ", available for reading: " << clipSequenceObjectsFifo.getNumAvailableForReading());
-        }
-    }
+    void recreateSequenceAndAddToFifo();
     Fifo<ClipSequence::Ptr, 20> clipSequenceObjectsFifo;
     ReleasePool<ClipSequence> clipSequenceObjectsReleasePool; // ReleasePool<ClipSequence::Ptr> ?
     ClipSequence::Ptr clipSequenceForRTThread = new ClipSequence();

@@ -408,7 +408,16 @@ void Clip::doubleSequence()
     int numChildrenBeforeDoubling = state.getNumChildren();
     for (int i=0; i<numChildrenBeforeDoubling; i++){
         auto child = state.getChild(i);
-        if (child.hasType (ShepherdIDs::SEQUENCE_EVENT)){
+        if (child.hasType (ShepherdIDs::SEQUENCE_EVENT) && (int)child.getProperty(ShepherdIDs::type) == SequenceEventType::automation){
+            // Lanes: their points (in the clip's length) repeated in the second half
+            auto curve = ClipExpression::parse(child.getProperty(ShepherdIDs::points).toString());
+            curve.erase(std::remove_if(curve.begin(), curve.end(), [this](const ClipExpression::Point& p){ return p.time >= clipLengthInBeats; }), curve.end());
+            const auto size = curve.size();
+            for (size_t p=0; p<size; p++){
+                curve.push_back({curve[p].time + clipLengthInBeats, curve[p].value});
+            }
+            child.setProperty(ShepherdIDs::points, ClipExpression::toString(curve), nullptr);
+        } else if (child.hasType (ShepherdIDs::SEQUENCE_EVENT)){
             auto childAtDoubleTime = child.createCopy();
             childAtDoubleTime.setProperty(ShepherdIDs::timestamp, (double)child.getProperty(ShepherdIDs::timestamp) + clipLengthInBeats, nullptr);
             state.addChild(childAtDoubleTime, -1, nullptr);
@@ -855,43 +864,348 @@ void Clip::addRecordedNotesToSequence()
     // Note that corresponding note on/off messages can arrive in different calls to
     // addRecordedNotesToSequence. We only add a SEQUENCE_EVENT child when we receive
     // a note off message for a corresponding note on which was stored in
-    // "recordedNoteOnMessagesPendingToAdd"
+    // "recordedNoteOnMessagesPendingToAdd". Meanwhile, the note's expression (pressure,
+    // slide and glide, see Expression.h) is kept with it. Controllers (control changes,
+    // pitch bend and channel pressure) are added to their lanes (events of type
+    // "automation"), replacing what the lane had where new values were recorded.
     
     juce::MidiMessage msg;
     while (recordedMidiMessages.pull(msg)) {
+        ClipExpression::Dimension dimension;
+        int expressionNote = 0;
+        float value = 0.0f;
+        juce::String controller;
         if (msg.isNoteOn()){
             // Save the message to the "recordedNoteOnMessagesPendingToAdd" of pending note on messages
-            // that will persist consecutive calls to addRecordedNotesToSequence
-            recordedNoteOnMessagesPendingToAdd.push_back(msg);
+            // that will persist consecutive calls to addRecordedNotesToSequence. The expression that came
+            // right before it (MPE controllers send it before the note on) is its initial value.
+            RecordingNote note;
+            note.noteOn = msg;
+            auto& preNote = preNoteExpression[(size_t)msg.getNoteNumber()];
+            for (int d=0; d<ClipExpression::numDimensions; d++){
+                if (preNote[(size_t)d].time >= 0.0 && std::abs(msg.getTimeStamp() - preNote[(size_t)d].time) < 0.01){
+                    note.curves[(size_t)d].push_back({0.0, preNote[(size_t)d].value});
+                }
+                preNote[(size_t)d].time = -1.0;
+            }
+            recordedNoteOnMessagesPendingToAdd.push_back(note);
         } else if (msg.isNoteOff()){
             // Find the corresponding pending note on message from "recordedNoteOnMessagesPendingToAdd"
             // and create a new SEQUENCE_EVENT of type "note"
             for (int i=0; i<recordedNoteOnMessagesPendingToAdd.size(); i++){
-                if (recordedNoteOnMessagesPendingToAdd[i].getNoteNumber() == msg.getNoteNumber()){
+                auto& pending = recordedNoteOnMessagesPendingToAdd[(size_t)i];
+                if (pending.noteOn.getNoteNumber() == msg.getNoteNumber()){
                     // Found corresponding note on message, create SEQUENCE_EVENT event and remove the note on message from "recordedNoteOnMessagesPendingToAdd"
                     int midiNote = msg.getNoteNumber();
-                    float midiVelocity = recordedNoteOnMessagesPendingToAdd[i].getFloatVelocity();
-                    double timestamp = recordedNoteOnMessagesPendingToAdd[i].getTimeStamp();
-                    // TODO: is it a problem if we obtain negative durations?
-                    double duration = msg.getTimeStamp() - recordedNoteOnMessagesPendingToAdd[i].getTimeStamp();
-                    if (duration < 0.0){
-                        // If duration is negative, add clip length as playhead will have wrapped
-                        duration += clipLengthInBeats;
+                    float midiVelocity = pending.noteOn.getFloatVelocity();
+                    double timestamp = pending.noteOn.getTimeStamp();
+                    double duration = timeInNote(msg.getTimeStamp(), timestamp);
+                    auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration);
+                    for (int d=0; d<ClipExpression::numDimensions; d++){
+                        auto dim = (ClipExpression::Dimension)d;
+                        auto& curve = pending.curves[(size_t)d];
+                        curve.erase(std::remove_if(curve.begin(), curve.end(), [duration](const ClipExpression::Point& p){ return p.time >= duration; }), curve.end());
+                        if (ClipExpression::isMeaningful(dim, curve)){
+                            event.setProperty(ClipExpression::identifier(dim), ClipExpression::toString(ClipExpression::simplify(curve, ClipExpression::tolerance(dim))), nullptr);
+                        }
                     }
-                    state.addChild(ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration), -1, nullptr);
+                    state.addChild(event, -1, nullptr);
                     recordedNoteOnMessagesPendingToAdd.erase(recordedNoteOnMessagesPendingToAdd.begin() + i);
                     break;
                 }
             }
-        } else if (msg.isAftertouch() || msg.isController() || msg.isChannelPressure() || msg.isPitchWheel() ){
-            // Save the message as SEQUENCE_EVENT of type "midi"
-            state.addChild(ShepherdHelpers::createSequenceEventFromMidiMessage(msg), -1, nullptr);
+        } else if (ClipExpression::fromMessage(msg, dimension, expressionNote, value)){
+            // Per-note expression: added to the curve of its note (the last one of that number), or kept as
+            // the initial value of the note on that should follow
+            bool found = false;
+            for (int i=(int)recordedNoteOnMessagesPendingToAdd.size() - 1; i>=0; i--){
+                auto& pending = recordedNoteOnMessagesPendingToAdd[(size_t)i];
+                if (pending.noteOn.getNoteNumber() == expressionNote){
+                    ClipExpression::addRecordedValue(pending.curves[(size_t)dimension], timeInNote(msg.getTimeStamp(), pending.noteOn.getTimeStamp()), value);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found && juce::isPositiveAndBelow(expressionNote, 128)){
+                preNoteExpression[(size_t)expressionNote][(size_t)dimension] = {msg.getTimeStamp(), value};
+            }
+        } else if (ClipExpression::controllerFromMessage(msg, controller, value)){
+            double time = msg.getTimeStamp();
+            if (clipLengthInBeats > 0.0){
+                time = std::fmod(time, (double)clipLengthInBeats);
+            }
+            auto& lane = recordingLanes[controller];
+            if (!lane.lastPoint.empty() && std::abs(lane.lastPoint.back().value - value) < 1.0e-4f){
+                continue;
+            }
+            if (!lane.lastPoint.empty() && time > lane.lastPoint.back().time && time - lane.lastPoint.back().time > 1.0 / 12.0){
+                // Hold the previous value until right before the new one (otherwise it would be a ramp)
+                lane.points.push_back({time - 1.0 / 48.0, lane.lastPoint.back().value});
+            }
+            lane.points.push_back({time, value});
+            lane.lastPoint = {{time, value}};
         }
     }
     
-    if (!isRecording() && recordedNoteOnMessagesPendingToAdd.size() > 0){
+    for (auto& [controller, lane] : recordingLanes){
+        if (!lane.points.empty()){
+            addRecordedPointsToLane(controller, lane);
+        }
+    }
+    
+    if (!isRecording()){
         // If clip is no longer recording and there are still elements in recordedNoteOnMessagesPendingToAdd, clear them
         recordedNoteOnMessagesPendingToAdd.clear();
+        recordingLanes.clear();
+        for (auto& note: preNoteExpression){
+            for (auto& value: note){
+                value.time = -1.0;
+            }
+        }
+    }
+}
+
+double Clip::timeInNote(double time, double noteOnTime)
+{
+    double relative = time - noteOnTime;
+    if (relative < 0.0){
+        // If negative, add clip length as playhead will have wrapped
+        relative += clipLengthInBeats;
+    }
+    return juce::jmax(0.0, relative);
+}
+
+void Clip::addRecordedPointsToLane(const juce::String& controller, RecordingLane& lane)
+{
+    // The lane (event of type "automation") of the controller, created if there is none
+    juce::ValueTree event;
+    for (auto child: state){
+        if (child.hasType(ShepherdIDs::SEQUENCE_EVENT) && (int)child.getProperty(ShepherdIDs::type) == SequenceEventType::automation
+            && child.getProperty(ShepherdIDs::controller).toString() == controller){
+            event = child;
+            break;
+        }
+    }
+    ClipExpression::Curve curve;
+    if (event.isValid()){
+        curve = ClipExpression::parse(event.getProperty(ShepherdIDs::points).toString());
+    }
+    
+    // The points recorded in this pass (since recording started, or since the clip looped) replace what the
+    // lane had in the time range they cover. They are simplified all together (simplifying each part on its
+    // own would keep more points).
+    auto writePass = [&](){
+        if (lane.pass.empty()){
+            return;
+        }
+        const double from = lane.pass.front().time, to = lane.pass.back().time;
+        curve.erase(std::remove_if(curve.begin(), curve.end(), [&](const ClipExpression::Point& p){
+            return p.time >= from - 1.0e-4 && p.time <= to + 1.0e-4;  // Times are stored with 4 decimals
+        }), curve.end());
+        for (const auto& point: ClipExpression::simplify(lane.pass, ClipExpression::controllerTolerance(controller))){
+            curve.push_back(point);
+        }
+        std::stable_sort(curve.begin(), curve.end(), [](const ClipExpression::Point& a, const ClipExpression::Point& b){ return a.time < b.time; });
+    };
+    for (const auto& point: lane.points){
+        if (!lane.pass.empty() && point.time < lane.pass.back().time){
+            // The clip looped: a new pass
+            writePass();
+            lane.pass.clear();
+        }
+        lane.pass.push_back(point);
+    }
+    writePass();
+    lane.points.clear();
+    
+    if (!event.isValid()){
+        event = juce::ValueTree(ShepherdIDs::SEQUENCE_EVENT);
+        ShepherdHelpers::createUuidProperty(event);
+        event.setProperty(ShepherdIDs::type, SequenceEventType::automation, nullptr);
+        event.setProperty(ShepherdIDs::timestamp, 0.0, nullptr);
+        event.setProperty(ShepherdIDs::uTime, 0.0, nullptr);
+        event.setProperty(ShepherdIDs::renderedStartTimestamp, -1.0, nullptr);
+        event.setProperty(ShepherdIDs::renderedEndTimestamp, -1.0, nullptr);
+        event.setProperty(ShepherdIDs::controller, controller, nullptr);
+        event.setProperty(ShepherdIDs::points, ClipExpression::toString(curve), nullptr);
+        state.addChild(event, -1, nullptr);
+    } else {
+        event.setProperty(ShepherdIDs::points, ClipExpression::toString(curve), nullptr);
+    }
+}
+
+void Clip::recreateSequenceAndAddToFifo()
+{
+    // Create sequence of MIDI messages by reading from SEQUENCE_EVENT elements in the state
+    double quantizationStep = currentQuantizationStep;
+    
+    juce::MidiMessageSequence midiSequence;
+    std::vector<std::pair<juce::MidiMessage, SequenceEventAnnotations*>> rawAnnotations;
+    auto addMessage = [&](juce::MidiMessage msg, double timestamp, SequenceEventAnnotations* eventAnnotations){
+        msg.setTimeStamp(timestamp);
+        midiSequence.addEvent(msg);
+        // Add the corresponding eventAnnotations object to the annotations list
+        // We also need to add the event timestamp as this will be used to sort
+        // the annotations vector and make sure it is aligned with the midi message
+        // sequence
+        rawAnnotations.push_back(std::make_pair(msg, eventAnnotations));
+    };
+    std::vector<juce::ValueTree> lanes;
+    
+    for (int i=0; i<state.getNumChildren(); i++){
+        auto sequenceEvent = state.getChild(i);
+        if (sequenceEvent.hasType (ShepherdIDs::SEQUENCE_EVENT)){
+            if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::automation){
+                // Lanes are rendered after the rest (see below)
+                lanes.push_back(sequenceEvent);
+                continue;
+            }
+            bool shouldRenderEvent = true;
+            
+            if ((double)sequenceEvent.getProperty(ShepherdIDs::timestamp) < clipLengthInBeats) {
+                // If event starts before clip length, this will be rendered as MIDI message in the sequence
+                
+                // Quantize the start time (add uTime to the start time)
+                double originalStartTimestamp = (double)sequenceEvent.getProperty(ShepherdIDs::timestamp) + (double)sequenceEvent.getProperty(ShepherdIDs::uTime);
+                if (originalStartTimestamp < 0.0){
+                    // If start time become negative because of uTime, make start of the event wrap
+                    originalStartTimestamp += clipLengthInBeats;
+                }
+                double quantizedStartTimestamp = findNearestQuantizedBeatPosition(originalStartTimestamp, quantizationStep);
+                double quantizedEndTimestamp = -1.0;
+                
+                // If message is of type "note", we also need to calculate the quantized end time (note off)
+                // Note that we wrap the end position to be inside the clip length because we are sure that the
+                // start time of the event was already inside clip length. Another option would be to set the
+                // timestamp to the clip length itself, but then we would not be able to have notes that start
+                // in the middle of the clip and finish after the clip has looped
+                if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note) {
+                    double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
+                    if (wrapEventsAcrossClipLoop) {
+                        quantizedEndTimestamp = std::fmod(quantizedStartTimestamp + duration, clipLengthInBeats);
+                    } else {
+                        quantizedEndTimestamp = quantizedStartTimestamp + duration;
+                    }
+                    if (quantizedEndTimestamp >= clipLengthInBeats){
+                        // If end timestamp is beyond clip length and wrapEventsAcrossClipLoop is false, do not render event
+                        shouldRenderEvent = false;
+                    }
+                }
+                if (shouldRenderEvent){
+                    // Set computed properties, create annotation objects and render MIDI messages
+                    sequenceEvent.setProperty(ShepherdIDs::renderedStartTimestamp, quantizedStartTimestamp, nullptr);
+                    sequenceEvent.setProperty(ShepherdIDs::renderedEndTimestamp, quantizedEndTimestamp, nullptr);
+                    
+                    SequenceEventAnnotations* eventAnnotations = new SequenceEventAnnotations();
+                    eventAnnotations->sequenceEventUUID = sequenceEvent.getProperty(ShepherdIDs::uuid);
+                    auto messages = ShepherdHelpers::eventValueTreeToMidiMessages(sequenceEvent);
+                    if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note && messages.size() == 2) {
+                        eventAnnotations->chance = sequenceEvent.getProperty(ShepherdIDs::chance);
+                        
+                        // The note's expression: its curves sampled from the note on to the note off. The initial
+                        // glide and slide go before the note on (so that the note starts with them), the rest after.
+                        const int midiNote = sequenceEvent.getProperty(ShepherdIDs::midiNote);
+                        const double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
+                        std::vector<std::pair<double, juce::MidiMessage>> beforeNoteOn, afterNoteOn;
+                        for (auto dimension: {ClipExpression::glide, ClipExpression::slide, ClipExpression::pressure}){
+                            const auto curve = ClipExpression::parse(sequenceEvent.getProperty(ClipExpression::identifier(dimension)).toString());
+                            ClipExpression::render(curve, ClipExpression::neutral(dimension), 0.0, duration,
+                                               [dimension](float value){ return ClipExpression::midiValue(dimension, value); },
+                                               [&](double time, int value){
+                                double timestamp = quantizedStartTimestamp + time;
+                                if (wrapEventsAcrossClipLoop && clipLengthInBeats > 0.0){
+                                    timestamp = std::fmod(timestamp, (double)clipLengthInBeats);
+                                }
+                                auto& list = (time == 0.0 && dimension != ClipExpression::pressure) ? beforeNoteOn : afterNoteOn;
+                                list.push_back({timestamp, ClipExpression::toMessage(dimension, midiNote, value)});
+                            });
+                        }
+                        for (auto& [timestamp, msg]: beforeNoteOn) addMessage(msg, timestamp, eventAnnotations);
+                        addMessage(messages[0], messages[0].getTimeStamp(), eventAnnotations);
+                        for (auto& [timestamp, msg]: afterNoteOn) addMessage(msg, timestamp, eventAnnotations);
+                        addMessage(messages[1], messages[1].getTimeStamp(), eventAnnotations);
+                    } else {
+                        for (auto msg: messages) {
+                            addMessage(msg, msg.getTimeStamp(), eventAnnotations);
+                        }
+                    }
+                }
+            } else {
+                shouldRenderEvent = false;
+            }
+            
+            if (!shouldRenderEvent){
+                // If sequence event has timestamp above clip length, don't even render it as MIDI message
+                sequenceEvent.setProperty(ShepherdIDs::renderedStartTimestamp, -1.0, nullptr);
+                sequenceEvent.setProperty(ShepherdIDs::renderedEndTimestamp, -1.0, nullptr);
+            }
+        }
+    }
+    
+    // Pre-process de MIDI sequence (update quantization, etc)
+    preProcessSequence(midiSequence);
+    
+    // The lanes: their curves sampled along the whole clip (after the pre-processing, as a pitch bend lane
+    // already sets the pitch bend from the start of the clip)
+    for (auto& lane: lanes){
+        int ccNumber = 0;
+        const auto kind = ClipExpression::controllerKind(lane.getProperty(ShepherdIDs::controller).toString(), &ccNumber);
+        if (kind == ClipExpression::ControllerKind::none || clipLengthInBeats <= 0.0){
+            continue;
+        }
+        const auto curve = ClipExpression::parse(lane.getProperty(ShepherdIDs::points).toString());
+        ClipExpression::render(curve, 0.0f, 0.0, (double)clipLengthInBeats,
+                           [kind](float value){ return ClipExpression::controllerMidiValue(kind, value); },
+                           [&](double time, int value){
+            auto msg = ClipExpression::controllerMessage(kind, ccNumber, value);
+            msg.setTimeStamp(time);
+            midiSequence.addEvent(msg);
+        });
+    }
+    
+    // Now re-create annotations vector to make sure event annotations are perfectly aligned with
+    // sequence contents after preProcessSequence (and because MidiMessageSequence automatically sorts
+    // MIDI messages). Each message of the sequence gets the annotations of the event that rendered the
+    // same message at the same time (nullptr if none: messages added by the pre-processing and lanes).
+    auto messageKey = [](const juce::MidiMessage& m){
+        juce::uint64 bytes = 0;
+        const int size = juce::jmin(8, m.getRawDataSize());
+        for (int b=0; b<size; b++){
+            bytes |= ((juce::uint64)m.getRawData()[b]) << (8 * b);
+        }
+        return std::make_tuple(m.getTimeStamp(), bytes, m.getRawDataSize());
+    };
+    std::map<std::tuple<double, juce::uint64, int>, std::deque<SequenceEventAnnotations*>> annotationsByMessage;
+    for (auto& [msg, eventAnnotations]: rawAnnotations){
+        annotationsByMessage[messageKey(msg)].push_back(eventAnnotations);
+    }
+    std::vector<SequenceEventAnnotations*> annotations;
+    annotations.reserve((size_t)midiSequence.getNumEvents());
+    for (int i=0; i<midiSequence.getNumEvents(); i++){
+        auto found = annotationsByMessage.find(messageKey(midiSequence.getEventPointer(i)->message));
+        if (found == annotationsByMessage.end() || found->second.empty()){
+            annotations.push_back(nullptr); // If no matching message was found, add nullptr for "no annotations"
+        } else {
+            annotations.push_back(found->second.front());
+            if (found->second.size() > 1){
+                found->second.pop_front();
+            }
+        }
+    }
+    jassert(midiSequence.getNumEvents() == annotations.size());
+    
+    // Creat ClipSequence::Ptr object to share with the RT thread
+    ClipSequence::Ptr clipSequenceObject = new ClipSequence();
+    clipSequenceObject->lengthInBeats = clipLengthInBeats;
+    clipSequenceObject->midiSequence = midiSequence;
+    clipSequenceObject->annotations = annotations;
+
+    clipSequenceObjectsReleasePool.add(clipSequenceObject);  // Add object to release pool so it is never deleted in the audio thread
+    clipSequenceObjectsFifo.push(clipSequenceObject);  // Add object to the fifo si it can be pulled from the audio thread (when MIDI messages are added to buffers)
+    
+    if (clipSequenceObjectsFifo.getAvailableSpace() < 10){
+        DBG("WARNING, fifo for clip " << getName() << " getting close to full or full");
+        DBG("- Available space: " << clipSequenceObjectsFifo.getAvailableSpace() << ", available for reading: " << clipSequenceObjectsFifo.getNumAvailableForReading());
     }
 }
 
@@ -1116,6 +1430,11 @@ void Clip::valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChange
         (property == ShepherdIDs::midiNote) ||
         (property == ShepherdIDs::duration) ||
         (property == ShepherdIDs::eventMidiBytes) ||
+        (property == ShepherdIDs::pressure) ||
+        (property == ShepherdIDs::slide) ||
+        (property == ShepherdIDs::glide) ||
+        (property == ShepherdIDs::controller) ||
+        (property == ShepherdIDs::points) ||
         (property == ShepherdIDs::midiVelocity)){
         sequenceNeedsUpdate = true;
     }

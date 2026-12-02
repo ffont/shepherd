@@ -217,11 +217,16 @@ DECLARE_ID (allowChannelPressureMessages)
 DECLARE_ID (controlChangeMapping)
 DECLARE_ID (notesMapping)
 DECLARE_ID (controlChangeMessagesAreRelative)
+DECLARE_ID (pressure)
+DECLARE_ID (slide)
+DECLARE_ID (glide)
+DECLARE_ID (controller)
+DECLARE_ID (points)
 
 #undef DECLARE_ID
 }
 
-enum SequenceEventType { midi, note };
+enum SequenceEventType { midi, note, automation };  // automation: a lane of a controller (see Expression.h)
 
 enum HardwareDeviceType { input, output };
 

@@ -32,6 +32,16 @@
     Drag the empty area or the keyboard (or scroll) to move the view, pinch to
     zoom.
 
+    Expression: the notes show their recorded expression (see Expression.h):
+    glide as a line following the pitch, pressure and slide as lines inside
+    the note. The selected note can be edited: the Expression button picks
+    pressure, slide or glide, whose points get handles (pressure and slide on
+    a band above the note, glide in place, on the rows of the notes it goes
+    to). Drag a handle to move it, tap next to the note to add a point, double
+    tap a handle to delete it. The Lanes button shows an automation lane
+    (control changes, pitch bend, channel pressure) below the piano roll, to
+    edit the same way; it also adds and deletes lanes.
+
     All the changes are actions on the sequencer (/clip/editSequence, ...).
 
   ==============================================================================
@@ -42,6 +52,7 @@
 #include <JuceHeader.h>
 #include "Sequencer.h"
 #include "ShepherdWidgets.h"
+#include "Expression.h"
 
 
 class ClipEditor : public BottomSheet
@@ -89,11 +100,32 @@ private:
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
         void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
 
-        static constexpr float keyboardWidth = 46.0f, rowHeight = 18.0f, edgeWidth = 10.0f;
-        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil ((float) getHeight() / rowHeight)); }
+        static constexpr float keyboardWidth = 46.0f, rowHeight = 18.0f, edgeWidth = 10.0f, laneHeight = 96.0f, handleRadius = 5.0f;
+        static constexpr int expressionBandRows = 4;
+        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil (notesHeight() / rowHeight)); }
 
     private:
-        juce::Rectangle<float> rollArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth); }
+        float notesHeight() const { return (float) getHeight() - (owner.getShownLane().has_value() ? laneHeight : 0.0f); }
+        juce::Rectangle<float> rollArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth).withHeight (notesHeight()); }
+        juce::Rectangle<float> laneArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth).withTrimmedTop (notesHeight()); }
+
+        // Expression of the selected note: where its points are, and the point for a position
+        bool editsExpression() const;
+        juce::Rectangle<float> expressionBand (const NoteEvent& note) const;  // Pressure and slide: above the note
+        juce::Point<float> expressionPosition (const NoteEvent& note, ClipExpression::Dimension dimension, const ClipExpression::Point& point) const;
+        ClipExpression::Point expressionPointAt (const NoteEvent& note, juce::Point<float> position) const;
+        bool isInExpressionArea (const NoteEvent& note, juce::Point<float> position) const;
+        void drawExpression (juce::Graphics& g, const NoteEvent& note, bool selected) const;
+        // Automation lane
+        juce::Point<float> lanePosition (const juce::String& controller, const ClipExpression::Point& point) const;
+        ClipExpression::Point lanePointAt (const juce::String& controller, juce::Point<float> position) const;
+        void drawLane (juce::Graphics& g) const;
+        // The point of a curve under a position (-1 if none)
+        template <typename PositionOf>
+        int handleAt (const ClipExpression::Curve& curve, juce::Point<float> position, PositionOf positionOf) const;
+        void movePoint (juce::Point<float> position);
+        juce::String valueText (float value) const;
+
         float xForBeat (double beat) const;
         double beatForX (float x) const;
         float yForNote (int note) const;  // Top of the row
@@ -102,8 +134,14 @@ private:
         const NoteEvent* noteAt (juce::Point<float> position) const;
 
         ClipEditor& owner;
-        enum class Drag { none, scroll, move, resizeStart, resizeEnd };
+        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint };
         Drag drag = Drag::none;
+        enum class Add { none, expressionPoint, lanePoint };
+        Add addOnTap = Add::none;           // A tap adds a point (next to the selected note, or on the lane)
+        int dragPoint = -1;                 // The point of the curve being moved
+        ClipExpression::Curve dragCurve;    // The curve when the drag started
+        juce::String dragText;              // The value of the point being moved
+        juce::Point<float> dragTextPosition;
         NoteEvent dragNote;   // The note when the drag started
         bool dragged = false;
         double dragViewStart = 0.0;
@@ -125,6 +163,16 @@ private:
     void selectNote (const juce::String& uuid);
     void setLength (double newLength);
     void generateSequence();
+
+    // Expression of the notes and automation lanes
+    void setNoteExpression (const juce::String& uuid, ClipExpression::Dimension dimension, const ClipExpression::Curve& curve);
+    std::optional<AutomationLane> getShownLane() const;
+    void setLanePoints (const juce::String& uuid, const ClipExpression::Curve& curve);
+    void addLane (const juce::String& controller);
+    void showExpressionMenu();
+    void showLanesMenu();
+    ClipExpression::Dimension expressionDimension = ClipExpression::pressure;
+    juce::String shownLane;  // The controller of the lane shown (none: empty)
 
     // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
@@ -159,7 +207,7 @@ private:
 
     LedButton playButton { "Play" }, recordButton { "Rec" }, quantizeButton { "Quantize" }, doubleButton { "Double" };
     LedButton clearButton { "Clear" }, undoButton { "Undo" }, deleteNoteButton { "Delete note" }, generateButton { "Generate" };
-    LedButton gridButton { "Grid" }, closeButton { "Close" };
+    LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     PianoRoll roll { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClipEditor)
