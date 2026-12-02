@@ -74,7 +74,8 @@ target_sources(Shepherd PRIVATE
     Source/ui/PushDisplay.cpp
     Source/ui/ShepherdWidgets.cpp
     Source/ui/ClipEditor.cpp
-    Source/ui/KeyboardPanel.cpp)
+    Source/ui/KeyboardPanel.cpp
+    Source/ui/MixerPanel.cpp)
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui)
 

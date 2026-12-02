@@ -22,9 +22,11 @@
       tap a clip: record on/off in that clip; tap while recording: stop
       recording), Metronome, Fixed length, Setup, and Delete, Double,
       Quantize and Undo (tap to latch, or hold, then tap a clip), Duplicate
-      (scene), and Keys (on-screen keyboard).
-    - Panels that slide up from the bottom: the clip editor and the track
-      panel (output, instrument plugin, effects, gain and level).
+      (scene), Keys (on-screen keyboard) and Mixer.
+    - Panels that slide up from the bottom: the clip editor, the track
+      panel (output, instrument plugin, effects, gain and level) and the
+      mixer (volume, pan, mute, solo and level of each track, and the master
+      volume and level).
 
     The UI reads the sequencer's state on the message thread and changes it
     with Sequencer::performAction (the same actions as the Push2 controller).
@@ -42,6 +44,7 @@
 #include "ClipEditor.h"
 #include "TrackPanel.h"
 #include "KeyboardPanel.h"
+#include "MixerPanel.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -112,6 +115,8 @@ private:
     // Panels from the bottom
     void openClipEditor (int track, int scene);
     void openTrackPanel (int track);
+    void toggleMixer();
+    bool isMixerOpen() const { return dynamic_cast<MixerPanel*> (sheet.get()) != nullptr; }
     void showSheet (std::unique_ptr<BottomSheet> newSheet);
     void closeSheet();
     juce::Rectangle<int> sheetBounds() const;
@@ -149,7 +154,7 @@ private:
     std::array<LedButton, 8> sceneButtons;
     LedButton playButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Metro" }, fixedLengthButton { "Fixed" };
     LedButton setupButton { "Setup" }, clearButton { "Delete" }, doubleButton { "Double" }, quantizeButton { "Quantize" };
-    LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" }, keysButton { "Keys" };
+    LedButton undoButton { "Undo" }, duplicateButton { "Duplicate" }, keysButton { "Keys" }, mixerButton { "Mixer" };
     juce::Label tempoLabel, positionLabel;
 
     std::unique_ptr<BottomSheet> sheet;

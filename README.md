@@ -247,7 +247,7 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   its notes, a playhead and its length. Long press a clip to open the clip editor. Scene buttons on the right.
 - Play, Rec (tap to latch, or hold, then tap a clip: record on/off in that clip, whose track gets selected so that it
   plays the input; tap while clips record: stop recording), Metro, Fixed (cycles fixed lengths of 1 to 8 bars; long
-  press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene) and Keys.
+  press: off), Delete, Double, Quantize and Undo (hold, or tap to latch, then tap a clip), Duplicate (scene), Keys and Mixer.
 - Keys shows an on-screen keyboard at the bottom (multitouch, velocity from where the key is touched, octave
   buttons). It is the "On-screen keyboard" MIDI input device: the selected track (which monitors its input) plays it,
   and clips recording record it.
@@ -259,9 +259,14 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   its start and end; drag the empty area to scroll, pinch or scroll to zoom.
 - Track panel (slides up from the bottom), from left to right: the source, either the external device (its MIDI
   output and the audio inputs where its audio comes in) or an instrument plugin (Audio Units, AUv3 on iPad, with a
-  button to show its UI); the effects (built-in filter, delay, reverb, drive and compressor, and effect plugins;
-  bypass, move, remove), scrolling horizontally when there are many; and the gain and a level meter. "Audio
-  settings" chooses the audio device and its inputs and outputs.
+  button to show its UI and knobs for up to 8 of its parameters: the first 8, or the ones ticked in its "Parameters"
+  menu); the effects (built-in filter, EQ, delay, reverb, drive and compressor, each with a visualization of what it
+  does, and effect plugins; bypass, move, remove), scrolling horizontally when there are many; and the gain and a
+  level meter. "Audio settings" chooses the audio device and its inputs and outputs. The EQ has 4 bands (low shelf,
+  two peaks, high shelf): drag their handles on the curve to set frequency and gain, scroll or pinch for the Q.
+  Plugin UIs float over the app; drag their corner to resize them.
+- Mixer (slides up from the bottom): a strip per track (pan, mute, solo, volume fader and level meter; tap its name to
+  open the track panel) and the master volume and output level. While it is open the knobs set the track volumes.
 
 The metronome (Metro button, and the count in) clicks in the app's audio output (higher on the first beat of the bar),
 besides sending its MIDI notes to the `metronomeMidiDevice` of the settings file, if any.
@@ -300,7 +305,8 @@ Debug hooks (environment variables): `SHEPHERD_DEBUG_DEMO=1` adds some clips wit
 (after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms, default 3000, and `SHEPHERD_DEBUG_SNAPSHOT_SCALE`),
 `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` opens the clip editor, `SHEPHERD_DEBUG_TRACK_PANEL=<track>` opens the track
 panel (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>` and `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`),
-`SHEPHERD_DEBUG_STRESS=1` performs random actions every 20 ms (clips, notes, tempo, effects, Apple's instrument
+`SHEPHERD_DEBUG_MIXER=1` opens the mixer, `SHEPHERD_DEBUG_PLUGIN_UI=1` (with the track panel) shows the instrument's plugin UI
+(sized with `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`), `SHEPHERD_DEBUG_STRESS=1` performs random actions every 20 ms (clips, notes, tempo, effects, Apple's instrument
 plugins, session loads; `SHEPHERD_DEBUG_STRESS_SEED` sets the seed).
 
 ThreadSanitizer build (run it after threading changes, with the stress hook):

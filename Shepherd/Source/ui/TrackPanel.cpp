@@ -7,9 +7,37 @@
 */
 
 #include "TrackPanel.h"
+#include "FxVisualizations.h"
 
 //==============================================================================
 // FloatingPanel
+
+/** The bottom-right corner of a floating panel: drag it to resize the panel (mouse or touch). */
+class FloatingPanel::ResizeCorner : public juce::Component
+{
+public:
+    explicit ResizeCorner (FloatingPanel& ownerToUse) : owner (ownerToUse) { setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor); }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (ShepherdColours::grayLight.withAlpha (0.8f));
+        const auto b = getLocalBounds().toFloat().reduced (4.0f);
+        for (float i = 0.0f; i < 3.0f; i += 1.0f)
+        {
+            const float offset = i * b.getWidth() / 3.0f;
+            g.drawLine (b.getX() + offset, b.getBottom(), b.getRight(), b.getY() + offset, 1.5f);
+        }
+    }
+    void mouseDown (const juce::MouseEvent&) override { startSize = owner.getBounds().getBottomRight() - owner.getPosition(); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        owner.resizeByUser (startSize.x + e.getDistanceFromDragStartX(), startSize.y + e.getDistanceFromDragStartY());
+    }
+
+private:
+    FloatingPanel& owner;
+    juce::Point<int> startSize;
+};
 
 FloatingPanel::FloatingPanel (const juce::String& titleToUse, std::unique_ptr<juce::Component> contentToUse, std::shared_ptr<PluginSlot> slotToKeep)
     : title (titleToUse), slot (std::move (slotToKeep)), content (std::move (contentToUse))
@@ -20,6 +48,8 @@ FloatingPanel::FloatingPanel (const juce::String& titleToUse, std::unique_ptr<ju
     addAndMakeVisible (viewport);
     closeButton.onTap = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
+    resizeCorner = std::make_unique<ResizeCorner> (*this);
+    addAndMakeVisible (*resizeCorner);
 }
 
 FloatingPanel::~FloatingPanel()
@@ -37,7 +67,9 @@ void FloatingPanel::fitToContent (bool centre)
         return;
     fitting = true;
     const auto limits = parent->getLocalBounds().reduced (10);
-    const auto maximum = parent->getLocalBounds().toFloat().getProportion (juce::Rectangle<float> (0.0f, 0.0f, 0.8f, 0.8f)).toNearestInt();
+    // Opened at most at 80% of the window; resized by the user, up to all of it
+    const auto maximum = sizedByUser ? limits.withZeroOrigin()
+                                     : parent->getLocalBounds().toFloat().getProportion (juce::Rectangle<float> (0.0f, 0.0f, 0.8f, 0.8f)).toNearestInt();
     if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (content.get()))
         // Plugin UIs are native views that a viewport does not clip: make them fit (AUv3 views adapt to their size)
         if (editor->getWidth() > maximum.getWidth() - 12 || editor->getHeight() > maximum.getHeight() - titleHeight - 12)
@@ -72,6 +104,31 @@ void FloatingPanel::resized()
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 1));
     b.removeFromTop (6);
     viewport.setBounds (b);
+    resizeCorner->setBounds (getLocalBounds().removeFromBottom (22).removeFromRight (22));
+    resizeCorner->toFront (false);
+}
+
+void FloatingPanel::resizeByUser (int width, int height)
+{
+    auto* parent = getParentComponent();
+    if (parent == nullptr || content == nullptr)
+        return;
+    sizedByUser = true;
+    const auto limits = parent->getLocalBounds().reduced (10);
+    width = juce::jlimit (200, juce::jmax (200, limits.getRight() - getX()), width);
+    height = juce::jlimit (120, juce::jmax (120, limits.getBottom() - getY()), height);
+    int contentWidth = width - 12, contentHeight = height - titleHeight - 12;
+    if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (content.get()))
+    {
+        if (auto* constrainer = editor->getConstrainer())
+        {
+            contentWidth = juce::jlimit (constrainer->getMinimumWidth(), juce::jmax (constrainer->getMinimumWidth(), constrainer->getMaximumWidth()), contentWidth);
+            contentHeight = juce::jlimit (constrainer->getMinimumHeight(), juce::jmax (constrainer->getMinimumHeight(), constrainer->getMaximumHeight()), contentHeight);
+        }
+    }
+    // Plugin UIs (native views) take the new size, or keep theirs if they can't change it: the panel fits what they take
+    content->setSize (juce::jmax (40, contentWidth), juce::jmax (40, contentHeight));
+    fitToContent (false);
 }
 
 void FloatingPanel::mouseDown (const juce::MouseEvent& e)
@@ -112,6 +169,7 @@ public:
     }
 
     std::function<void (juce::Rectangle<int> body, juce::Rectangle<int> header)> layout;
+    std::function<void()> refresh;  // Called at 30 Hz (values changed elsewhere, levels)
     int width = 200;
     bool dimmed = false;
 
@@ -142,56 +200,6 @@ private:
     juce::OwnedArray<juce::Component> items;
 };
 
-/** A stereo level meter (dB scale, -60 to +6 dB). */
-class TrackPanel::Meter : public juce::Component
-{
-public:
-    void setLevels (float left, float right)
-    {
-        levels[0] = juce::jmax (left, levels[0] * 0.8f);
-        levels[1] = juce::jmax (right, levels[1] * 0.8f);
-        for (int c = 0; c < 2; ++c)
-        {
-            if (levels[(size_t) c] >= holds[(size_t) c]) { holds[(size_t) c] = levels[(size_t) c]; holdTicks[(size_t) c] = 30; }
-            else if (--holdTicks[(size_t) c] <= 0) holds[(size_t) c] *= 0.9f;
-        }
-        repaint();
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        auto b = getLocalBounds().toFloat();
-        const float barWidth = (b.getWidth() - 4.0f) / 2.0f;
-        auto proportion = [] (float level)
-        {
-            const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-            return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f);
-        };
-        for (int c = 0; c < 2; ++c)
-        {
-            const auto bar = juce::Rectangle<float> (b.getX() + (float) c * (barWidth + 4.0f), b.getY(), barWidth, b.getHeight());
-            g.setColour (ShepherdColours::black);
-            g.fillRoundedRectangle (bar, 2.0f);
-            const float h = bar.getHeight() * proportion (levels[(size_t) c]);
-            juce::ColourGradient gradient (ShepherdColours::green, bar.getX(), bar.getBottom(), ShepherdColours::red, bar.getX(), bar.getY(), false);
-            gradient.addColour (0.75, ShepherdColours::yellow);
-            g.setGradientFill (gradient);
-            g.fillRect (bar.withTop (bar.getBottom() - h));
-            const float holdY = bar.getBottom() - bar.getHeight() * proportion (holds[(size_t) c]);
-            g.setColour (holds[(size_t) c] >= 1.0f ? ShepherdColours::red : ShepherdColours::white);
-            g.fillRect (bar.getX(), holdY, bar.getWidth(), 2.0f);
-        }
-        // 0 dB mark
-        g.setColour (ShepherdColours::white.withAlpha (0.5f));
-        const float zeroY = b.getBottom() - b.getHeight() * (60.0f / 66.0f);
-        g.drawHorizontalLine ((int) zeroY, b.getX(), b.getRight());
-    }
-
-private:
-    std::array<float, 2> levels { 0.0f, 0.0f }, holds { 0.0f, 0.0f };
-    std::array<int, 2> holdTicks { 0, 0 };
-};
-
 namespace
 {
     juce::String pluginLabel (const juce::PluginDescription& description)
@@ -209,6 +217,49 @@ namespace
         label->setInterceptsMouseClicks (false, false);
         return label;
     }
+
+    /** A menu item with a tick box that toggles without closing the menu. onToggle returns whether it changed. */
+    class ParameterToggleItem : public juce::PopupMenu::CustomComponent
+    {
+    public:
+        ParameterToggleItem (const juce::String& nameToUse, bool isOn, std::function<bool (bool)> onToggleToUse)
+            : juce::PopupMenu::CustomComponent (false), name (nameToUse), on (isOn), onToggle (std::move (onToggleToUse)) {}
+
+        void getIdealSize (int& idealWidth, int& idealHeight) override { idealWidth = 260; idealHeight = 30; }
+
+        void paint (juce::Graphics& g) override
+        {
+            if (isItemHighlighted())
+            {
+                g.setColour (ShepherdColours::control);
+                g.fillRect (getLocalBounds());
+            }
+            auto b = getLocalBounds().reduced (10, 0);
+            const auto box = b.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat();
+            g.setColour (on ? ShepherdColours::white : ShepherdColours::dimText);
+            g.drawRoundedRectangle (box, 3.0f, 1.5f);
+            if (on)
+                g.fillRoundedRectangle (box.reduced (4.0f), 1.5f);
+            b.removeFromLeft (10);
+            g.setColour (ShepherdColours::white);
+            g.setFont (juce::Font (juce::FontOptions (14.0f)));
+            g.drawText (name, b, juce::Justification::centredLeft, true);
+        }
+
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (getLocalBounds().contains (e.getPosition()) && onToggle && onToggle (! on))
+            {
+                on = ! on;
+                repaint();
+            }
+        }
+
+    private:
+        juce::String name;
+        bool on = false;
+        std::function<bool (bool)> onToggle;
+    };
 
     std::unique_ptr<LedButton> makeButton (const juce::String& text, std::function<void()> onTap)
     {
@@ -265,7 +316,7 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     gainLabel.setColour (juce::Label::textColourId, ShepherdColours::white);
     gainLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
     addAndMakeVisible (gainLabel);
-    meter = std::make_unique<Meter>();
+    meter = std::make_unique<LevelMeter>();
     addAndMakeVisible (*meter);
 
     rebuildCards();
@@ -318,6 +369,8 @@ void TrackPanel::rebuildCards()
     // Source ------------------------------------------------------------------------------------------------------
     {
         auto* card = cards.add (new Card ("SOURCE", colour, 310));
+        std::vector<std::pair<juce::Slider*, juce::Label*>> parameterKnobs;  // Instrument plugin parameters
+        LedButton* parametersButton = nullptr;
         auto* deviceButton = card->add (makeButton ("External device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Instrument plugin", [this] { engine.setSource (track, "plugin"); }));
         deviceButton->setLed (usePlugin ? ShepherdColours::control : colour.darker (0.2f));
@@ -419,10 +472,82 @@ void TrackPanel::rebuildCards()
                               : slot->loading ? juce::String ("Loading...") : "Error: " + slot->error;
             rows.push_back (card->add (makeLabel (status, 13.0f, slot != nullptr && slot->instance != nullptr ? ShepherdColours::green : ShepherdColours::dimText)));
             if (slot != nullptr && slot->instance != nullptr)
+            {
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
+
+                // Up to 8 of its parameters (chosen with the "Parameters" menu; by default the first 8)
+                const auto& parameters = slot->instance->getParameters();
+                for (auto index : engine.getShownInstrumentParameters (track))
+                {
+                    if (! juce::isPositiveAndBelow (index, parameters.size()) || parameterKnobs.size() >= 8)
+                        continue;
+                    auto* parameter = parameters[index];
+                    auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+                    slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                    slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+                    slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
+                    slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
+                    slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+                    slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
+                    slider->setRange (0.0, 1.0);
+                    slider->getProperties().set ("index", index);
+                    slider->textFromValueFunction = [parameter] (double value)
+                    {
+                        const auto label = parameter->getLabel();
+                        return parameter->getText ((float) value, 10) + (label.isNotEmpty() ? " " + label : juce::String());
+                    };
+                    slider->valueFromTextFunction = [parameter] (const juce::String& text) { return (double) parameter->getValueForText (text); };
+                    slider->setValue (parameter->getValue(), juce::dontSendNotification);
+                    slider->updateText();
+                    slider->setDoubleClickReturnValue (true, parameter->getDefaultValue());
+                    slider->onDragStart = [parameter] { parameter->beginChangeGesture(); };
+                    slider->onDragEnd = [parameter] { parameter->endChangeGesture(); };
+                    slider->onValueChange = [parameter, slider] { parameter->setValueNotifyingHost ((float) slider->getValue()); };
+                    auto* label = card->add (makeLabel (parameter->getName (20), 11.0f));
+                    label->setJustificationType (juce::Justification::centred);
+                    parameterKnobs.push_back ({ slider, label });
+                }
+                if (! parameters.isEmpty())
+                {
+                    parametersButton = card->add (makeButton ("Parameters", {}));
+                    parametersButton->onTap = [this, slot, parametersButton] { showParametersMenu (slot, parametersButton); };
+                }
+                card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * juce::jmin (4, (int) parameterKnobs.size()) + 6);
+                card->refresh = [parameterKnobs, slot]
+                {
+                    // The plugin's own UI (or automation) changes them too
+                    const auto& all = slot->instance->getParameters();
+                    for (const auto& [slider, label] : parameterKnobs)
+                    {
+                        juce::ignoreUnused (label);
+                        auto* parameter = all[(int) slider->getProperties().getWithDefault ("index", -1)];
+                        if (parameter == nullptr || slider->isMouseButtonDown())
+                            continue;
+                        const double value = parameter->getValue();
+                        if (std::abs (value - slider->getValue()) > 1.0e-5)
+                            slider->setValue (value, juce::dontSendNotification);
+                    }
+                };
+            }
         }
-        card->layout = [deviceButton, pluginButton, rows] (juce::Rectangle<int> body, juce::Rectangle<int>)
+        card->layout = [deviceButton, pluginButton, rows, parameterKnobs, parametersButton] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
+            if (parametersButton != nullptr)
+                parametersButton->setBounds (header.removeFromRight (100));
+            if (! parameterKnobs.empty())
+            {
+                // The parameters on the right, in up to 4 columns and 2 rows
+                const int columns = juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
+                auto area = body.removeFromRight (84 * columns);
+                body.removeFromRight (6);
+                const int rowHeight = juce::jmin (130, area.getHeight() / numRows);
+                for (int i = 0; i < (int) parameterKnobs.size(); ++i)
+                {
+                    auto cell = juce::Rectangle<int> (area.getX() + 84 * (i % columns), area.getY() + rowHeight * (i / columns), 84, rowHeight).reduced (2, 2);
+                    parameterKnobs[(size_t) i].second->setBounds (cell.removeFromTop (16));
+                    parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 100)));
+                }
+            }
             auto toggles = body.removeFromTop (38);
             deviceButton->setBounds (toggles.removeFromLeft (toggles.getWidth() / 2).reduced (2, 0));
             pluginButton->setBounds (toggles.reduced (2, 0));
@@ -452,7 +577,7 @@ void TrackPanel::rebuildCards()
             slot = engine.getEffectPluginSlot (track, uuid);
             name = slot != nullptr ? slot->description.name : juce::String ("Plugin");
         }
-        const int width = type == "plugin" ? 230 : juce::jmax (230, 20 + 80 * (int) specs.size());
+        const int width = type == "plugin" ? 230 : type == "eq" ? 400 : juce::jmax (270, 20 + 84 * (int) specs.size());
         auto* card = cards.add (new Card (name.toUpperCase(), colour, width));
         card->dimmed = bypassed;
         auto* left = card->add (makeButton ("<", [this, uuid] { engine.moveEffect (track, uuid, -1); }));
@@ -471,6 +596,43 @@ void TrackPanel::rebuildCards()
         }));
         std::vector<std::pair<juce::Component*, juce::Label*>> controls;
         std::vector<juce::Component*> rows;
+        std::vector<juce::Slider*> sliders;  // Synchronised with the state (changed elsewhere: visualization, knobs)
+        FxVisualization* visualization = nullptr;
+        std::function<void()> refreshVisualization;
+        auto get = [effect] (const char* id, float defaultValue) { return (float) effect.getProperty (id, defaultValue); };
+
+        auto configureSlider = [colour] (juce::Slider& slider, const EffectParameterSpec& spec)
+        {
+            slider.setSkewFactor (1.0);
+            slider.setRange (spec.minimum, spec.maximum);
+            if (spec.isSkewed())
+                slider.setSkewFactorFromMidPoint (spec.centre);
+            slider.setDoubleClickReturnValue (true, spec.defaultValue);
+            slider.setNumDecimalPlacesToDisplay (spec.maximum - spec.minimum > 50.0f ? 0 : 2);
+            slider.setTextValueSuffix (spec.suffix);
+            slider.getProperties().set ("parameter", spec.id);
+            juce::ignoreUnused (colour);
+        };
+        auto makeSlider = [&] (const EffectParameterSpec& spec, const juce::String& label)
+        {
+            auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+            // The text box is created before the slider is in the panel (with its look and feel)
+            slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
+            slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
+            slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+            slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
+            configureSlider (*slider, spec);
+            slider->setValue (effect.getProperty (spec.id, spec.defaultValue), juce::dontSendNotification);
+            slider->getProperties().set ("effect", uuid);
+            slider->addListener (this);
+            sliders.push_back (slider);
+            controls.push_back ({ slider, card->add (makeLabel (label, 12.0f)) });
+            controls.back().second->setJustificationType (juce::Justification::centred);
+            return slider;
+        };
+
         if (type == "plugin")
         {
             const auto status = slot == nullptr ? juce::String ("Not found") : slot->instance != nullptr ? juce::String ("Loaded")
@@ -480,47 +642,130 @@ void TrackPanel::rebuildCards()
             if (slot != nullptr && slot->instance != nullptr)
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
         }
+        else if (type == "eq")
+        {
+            // The response with a handle per band, a band selector and the selected band's frequency, gain and Q
+            auto* bandBox = card->add (std::make_unique<juce::ComboBox>());
+            for (int b = 0; b < BuiltInEffects::numEqBands; ++b)
+                bandBox->addItem (juce::String (b + 1) + " " + BuiltInEffects::getEqBandName (b), b + 1);
+            controls.push_back ({ bandBox, card->add (makeLabel ("Band", 12.0f)) });
+            controls.back().second->setJustificationType (juce::Justification::centred);
+            const int band = juce::jlimit (0, BuiltInEffects::numEqBands - 1, eqSelectedBands[uuid]);
+            std::array<juce::Slider*, 3> bandSliders {};
+            const char* labels[] = { "Freq", "Gain", "Q" };
+            for (int k = 0; k < 3; ++k)
+                bandSliders[(size_t) k] = makeSlider (specs[(size_t) (band * 3 + k)], labels[k]);
+            auto* eq = card->add (std::make_unique<EqVisualization> (colour));
+            visualization = eq;
+            auto selectBand = [this, uuid, bandBox, bandSliders, eq, specs, effect, configureSlider] (int b)
+            {
+                b = juce::jlimit (0, BuiltInEffects::numEqBands - 1, b);
+                eqSelectedBands[uuid] = b;
+                bandBox->setSelectedId (b + 1, juce::dontSendNotification);
+                eq->setSelectedBand (b);
+                for (int k = 0; k < 3; ++k)
+                {
+                    const auto& spec = specs[(size_t) (b * 3 + k)];
+                    configureSlider (*bandSliders[(size_t) k], spec);
+                    bandSliders[(size_t) k]->setValue (effect.getProperty (spec.id, spec.defaultValue), juce::dontSendNotification);
+                }
+            };
+            selectBand (band);
+            bandBox->onChange = [selectBand, bandBox] { selectBand (bandBox->getSelectedId() - 1); };
+            eq->onBandSelected = selectBand;
+            eq->onBandChanged = [this, uuid, specs] (int b, EqVisualization::Band values)
+            {
+                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3)].id, values.frequency);
+                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3 + 1)].id, values.gain);
+                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3 + 2)].id, values.q);
+            };
+            refreshVisualization = [eq, effect, specs]
+            {
+                EqVisualization::Bands bands;
+                for (int b = 0; b < BuiltInEffects::numEqBands; ++b)
+                {
+                    auto value = [&] (int k) { const auto& spec = specs[(size_t) (b * 3 + k)]; return (float) effect.getProperty (spec.id, spec.defaultValue); };
+                    bands[(size_t) b] = { value (0), value (1), value (2) };
+                }
+                eq->setBands (bands);
+            };
+        }
         else
         {
             for (const auto& spec : specs)
             {
                 const float value = effect.getProperty (spec.id, spec.defaultValue);
-                juce::Component* control = nullptr;
                 if (! spec.choices.isEmpty())
                 {
                     auto* box = card->add (std::make_unique<juce::ComboBox>());
                     box->addItemList (spec.choices, 1);
                     box->setSelectedId (juce::roundToInt (value) + 1, juce::dontSendNotification);
                     box->onChange = [this, box, uuid, id = spec.id] { engine.setEffectParameter (track, uuid, id, (float) (box->getSelectedId() - 1)); };
-                    control = box;
+                    controls.push_back ({ box, card->add (makeLabel (spec.name, 12.0f)) });
+                    controls.back().second->setJustificationType (juce::Justification::centred);
                 }
                 else
                 {
-                    auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
-                    slider->setRange (spec.minimum, spec.maximum);
-                    if (spec.centre > spec.minimum)
-                        slider->setSkewFactorFromMidPoint (spec.centre);
-                    slider->setValue (value, juce::dontSendNotification);
-                    slider->setDoubleClickReturnValue (true, spec.defaultValue);
-                    // The text box is created before the slider is in the panel (with its look and feel)
-                    slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-                    slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-                    slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
-                    slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
-                    slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
-                    slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
-                    slider->setNumDecimalPlacesToDisplay (spec.maximum - spec.minimum > 50.0f ? 0 : 2);
-                    slider->setTextValueSuffix (spec.suffix);
-                    slider->getProperties().set ("effect", uuid);
-                    slider->getProperties().set ("parameter", spec.id);
-                    slider->addListener (this);
-                    control = slider;
+                    makeSlider (spec, spec.name);
                 }
-                controls.push_back ({ control, card->add (makeLabel (spec.name, 12.0f)) });
-                controls.back().second->setJustificationType (juce::Justification::centred);
+            }
+            // The visualization of the effect
+            if (type == "filter")
+            {
+                auto* v = card->add (std::make_unique<FilterVisualization> (colour));
+                refreshVisualization = [v, get] { v->setValues (juce::roundToInt (get ("mode", 0.0f)), get ("cutoff", 2000.0f), get ("resonance", 0.707f)); };
+                visualization = v;
+            }
+            else if (type == "delay")
+            {
+                auto* v = card->add (std::make_unique<DelayVisualization> (colour));
+                refreshVisualization = [v, get] { v->setValues (get ("time", 375.0f), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f); };
+                visualization = v;
+            }
+            else if (type == "reverb")
+            {
+                auto* v = card->add (std::make_unique<ReverbVisualization> (colour));
+                refreshVisualization = [v, get] { v->setValues (get ("size", 50.0f) * 0.01f, get ("damping", 50.0f) * 0.01f, get ("width", 100.0f) * 0.01f, get ("mix", 25.0f) * 0.01f); };
+                visualization = v;
+            }
+            else if (type == "drive")
+            {
+                auto* v = card->add (std::make_unique<DriveVisualization> (colour));
+                refreshVisualization = [this, v, get, uuid]
+                {
+                    v->setValues (get ("drive", 12.0f), get ("tone", 8000.0f), get ("mix", 100.0f) * 0.01f);
+                    v->setInputLevel (engine.getEffectInputLevel (uuid));
+                };
+                visualization = v;
+            }
+            else if (type == "compressor")
+            {
+                auto* v = card->add (std::make_unique<CompressorVisualization> (colour));
+                refreshVisualization = [this, v, get, uuid]
+                {
+                    v->setValues (get ("threshold", -18.0f), get ("ratio", 4.0f), get ("makeup", 0.0f));
+                    v->setInputLevel (engine.getEffectInputLevel (uuid));
+                };
+                visualization = v;
             }
         }
-        card->layout = [left, right, bypass, remove, controls, rows] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        if (visualization != nullptr)
+            visualization->setEffectOn (! bypassed);
+        card->refresh = [sliders, effect, refreshVisualization]
+        {
+            // Values changed elsewhere (the visualization, the stress test...): the sliders follow, unless being dragged
+            for (auto* slider : sliders)
+            {
+                const auto id = slider->getProperties()["parameter"].toString();
+                const double value = (double) effect.getProperty (id, slider->getValue());
+                if (! slider->isMouseButtonDown() && std::abs (value - slider->getValue()) > 1.0e-6)
+                    slider->setValue (value, juce::dontSendNotification);
+            }
+            if (refreshVisualization)
+                refreshVisualization();
+        };
+        card->refresh();
+        card->layout = [left, right, bypass, remove, controls, rows, visualization] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             remove->setBounds (header.removeFromRight (30));
             header.removeFromRight (4);
@@ -535,6 +780,14 @@ void TrackPanel::rebuildCards()
                 const bool isLabel = dynamic_cast<juce::Label*> (row) != nullptr;
                 row->setBounds (body.removeFromTop (isLabel ? 22 : 36).reduced (2, 0));
                 body.removeFromTop (isLabel ? 0 : 6);
+            }
+            if (visualization != nullptr)
+            {
+                // The visualization on top, the controls below (the visualization is hidden when there is no room)
+                const int controlsHeight = juce::jlimit (70, 118, body.getHeight() * 45 / 100);
+                const auto area = body.removeFromTop (body.getHeight() - controlsHeight).reduced (2, 0).withTrimmedBottom (6);
+                visualization->setVisible (area.getHeight() >= 40);
+                visualization->setBounds (area);
             }
             if (controls.empty())
                 return;
@@ -600,6 +853,49 @@ void TrackPanel::rebuildCards()
     viewport.setViewPosition (scroll);
 }
 
+void TrackPanel::showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target)
+{
+    if (slot == nullptr || slot->instance == nullptr)
+        return;
+    // A tick box per parameter: the menu stays open while ticking them (at most 8), the cards are rebuilt when it closes
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (lookAndFeel.get());
+    auto selection = std::make_shared<juce::Array<int>> (engine.getShownInstrumentParameters (track));
+    selection->removeIf ([numParameters = slot->instance->getParameters().size()] (int index) { return ! juce::isPositiveAndBelow (index, numParameters); });
+    menu.addSectionHeader ("Parameters shown (up to 8)");
+    const auto& parameters = slot->instance->getParameters();
+    for (int i = 0; i < parameters.size(); ++i)
+    {
+        const auto name = parameters[i]->getName (60);
+        menu.addCustomItem (i + 1, std::make_unique<ParameterToggleItem> (name.isNotEmpty() ? name : "Parameter " + juce::String (i + 1), selection->contains (i),
+            [this, safe = juce::Component::SafePointer<TrackPanel> (this), selection, i] (bool on)
+            {
+                if (safe == nullptr)
+                    return false;
+                if (on && selection->size() >= 8)
+                {
+                    if (notify)
+                        notify ("Up to 8 parameters: untick one first");
+                    return false;
+                }
+                if (on)
+                    selection->add (i);
+                else
+                    selection->removeFirstMatchingValue (i);
+                juce::Array<int> sorted (*selection);
+                sorted.sort();
+                engine.setShownInstrumentParameters (track, sorted);
+                return true;
+            }), nullptr);
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (3),
+                        [safe = juce::Component::SafePointer<TrackPanel> (this)] (int)
+                        {
+                            if (safe != nullptr)
+                                safe->rebuildCards();
+                        });
+}
+
 void TrackPanel::layoutCards()
 {
     const int height = viewport.getHeight() - (viewport.getHorizontalScrollBar().isVisible() ? 8 : 0);
@@ -616,8 +912,13 @@ void TrackPanel::update()
 {
     if (getStructureSignature() != structureSignature)
         rebuildCards();
+    for (auto* card : cards)
+        if (card->refresh)
+            card->refresh();
     const auto [left, right] = engine.getAndResetPeakLevels (track);
     meter->setLevels (left, right);
+    if (! gainSlider.isMouseButtonDown())
+        gainSlider.setValue ((float) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::gain, 0.0f), juce::dontSendNotification);
     const auto db = gainSlider.getValue();
     gainLabel.setText (db <= -59.9 ? juce::String ("-inf dB") : juce::String (db, 1) + " dB", juce::dontSendNotification);
 }

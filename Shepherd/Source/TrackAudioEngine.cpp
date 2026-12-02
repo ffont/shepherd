@@ -15,6 +15,7 @@
 juce::String BuiltInEffects::getName (const juce::String& type)
 {
     if (type == "filter") return "Filter";
+    if (type == "eq") return "EQ";
     if (type == "delay") return "Delay";
     if (type == "reverb") return "Reverb";
     if (type == "drive") return "Drive";
@@ -28,6 +29,21 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
         return { { "mode", "Mode", "", 0.0f, 2.0f, 0.0f, -1.0f, { "LP", "HP", "BP" } },
                  { "cutoff", "Cutoff", " Hz", 20.0f, 20000.0f, 2000.0f, 1000.0f },
                  { "resonance", "Reso", "", 0.3f, 10.0f, 0.707f, 1.5f } };
+    if (type == "eq")
+    {
+        // Per band: frequency, gain and Q (see getEqBandCoefficients)
+        std::vector<EffectParameterSpec> specs;
+        const std::array<std::pair<const char*, float>, numEqBands> bands {{ { "low", 100.0f }, { "mid1", 500.0f }, { "mid2", 2500.0f }, { "high", 8000.0f } }};
+        for (int b = 0; b < numEqBands; ++b)
+        {
+            const juce::String id (bands[(size_t) b].first), name = getEqBandName (b);
+            const bool shelf = b == 0 || b == numEqBands - 1;
+            specs.push_back ({ id + "Freq", name + " Freq", " Hz", 20.0f, 20000.0f, bands[(size_t) b].second, 1000.0f });
+            specs.push_back ({ id + "Gain", name + " Gain", " dB", -18.0f, 18.0f, 0.0f });
+            specs.push_back ({ id + "Q", name + " Q", "", 0.1f, 10.0f, shelf ? 0.71f : 1.0f, 1.0f });
+        }
+        return specs;
+    }
     if (type == "delay")
         return { { "time", "Time", " ms", 10.0f, 2000.0f, 375.0f, 400.0f },
                  { "feedback", "Feedback", " %", 0.0f, 95.0f, 35.0f },
@@ -48,6 +64,33 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
                  { "release", "Release", " ms", 10.0f, 1000.0f, 150.0f, 150.0f },
                  { "makeup", "Makeup", " dB", 0.0f, 24.0f, 0.0f } };
     return {};
+}
+
+juce::String BuiltInEffects::getEqBandName (int band)
+{
+    static const juce::StringArray names { "Low", "Mid 1", "Mid 2", "High" };
+    return names[band];
+}
+
+std::array<float, 6> BuiltInEffects::getEqBandCoefficients (int band, double sampleRate, float frequency, float q, float gainDb)
+{
+    using Coefficients = juce::dsp::IIR::ArrayCoefficients<float>;
+    const float f = juce::jlimit (10.0f, (float) sampleRate * 0.49f, frequency);
+    const float gain = juce::Decibels::decibelsToGain (gainDb);
+    const float safeQ = juce::jmax (0.05f, q);
+    if (band == 0)
+        return Coefficients::makeLowShelf (sampleRate, f, safeQ, gain);
+    if (band == numEqBands - 1)
+        return Coefficients::makeHighShelf (sampleRate, f, safeQ, gain);
+    return Coefficients::makePeakFilter (sampleRate, f, safeQ, gain);
+}
+
+double BuiltInEffects::getBiquadMagnitude (const std::array<float, 6>& c, double frequency, double sampleRate)
+{
+    const std::complex<double> z = std::polar (1.0, -juce::MathConstants<double>::twoPi * frequency / sampleRate);
+    const auto numerator = (double) c[0] + (double) c[1] * z + (double) c[2] * z * z;
+    const auto denominator = (double) c[3] + (double) c[4] * z + (double) c[5] * z * z;
+    return std::abs (numerator / denominator);
 }
 
 namespace
@@ -80,6 +123,46 @@ namespace
         void reset() override { filter.reset(); }
     private:
         juce::dsp::StateVariableTPTFilter<float> filter;
+    };
+
+    /** 4-band parametric EQ (BuiltInEffects::getEqBandCoefficients). The coefficients are recomputed when the
+        parameters change (no allocation: the coefficient objects keep their size). */
+    class EqEffect : public AudioEffectModule
+    {
+    public:
+        EqEffect()
+        {
+            for (auto& filter : filters)
+                filter.state = new juce::dsp::IIR::Coefficients<float> (1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+        }
+        void prepare (double newSampleRate, int maximumBlockSize) override
+        {
+            sampleRate = newSampleRate;
+            for (auto& filter : filters)
+                filter.prepare ({ sampleRate, (juce::uint32) maximumBlockSize, 2 });
+            lastValues.fill ({ -1.0f, -1.0f, -1.0f });
+            reset();
+        }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            for (int b = 0; b < BuiltInEffects::numEqBands; ++b)
+            {
+                const std::array<float, 3> values { getParameter (b * 3), getParameter (b * 3 + 1), getParameter (b * 3 + 2) };
+                if (values == lastValues[(size_t) b])
+                    continue;
+                lastValues[(size_t) b] = values;
+                *filters[(size_t) b].state = BuiltInEffects::getEqBandCoefficients (b, sampleRate, values[0], values[2], values[1]);
+            }
+            auto block = stereoBlock (buffer, numSamples);
+            for (auto& filter : filters)
+                filter.process (juce::dsp::ProcessContextReplacing<float> (block));
+        }
+        void reset() override { for (auto& filter : filters) filter.reset(); }
+    private:
+        using Filter = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
+        double sampleRate = 44100.0;
+        std::array<Filter, BuiltInEffects::numEqBands> filters;
+        std::array<std::array<float, 3>, BuiltInEffects::numEqBands> lastValues {};
     };
 
     class DelayEffect : public AudioEffectModule
@@ -203,6 +286,7 @@ namespace
     std::unique_ptr<AudioEffectModule> createBuiltInEffect (const juce::String& type)
     {
         if (type == "filter") return std::make_unique<FilterEffect>();
+        if (type == "eq") return std::make_unique<EqEffect>();
         if (type == "delay") return std::make_unique<DelayEffect>();
         if (type == "reverb") return std::make_unique<ReverbEffect>();
         if (type == "drive") return std::make_unique<DriveEffect>();
@@ -267,8 +351,9 @@ struct TrackAudioEngine::TrackRender
     std::pair<int, int> inputChannels { -1, -1 };
     std::unique_ptr<SineSynth> synth;
 
-    std::atomic<float> gain { 1.0f };
-    juce::SmoothedValue<float> smoothedGain { 1.0f };
+    std::atomic<float> gain { 1.0f }, pan { 0.0f };
+    std::atomic<bool> mute { false }, solo { false };
+    juce::SmoothedValue<float> smoothedLeft { 1.0f }, smoothedRight { 1.0f };  // Gain, pan and mute of each channel
     std::atomic<float> peakLeft { 0.0f }, peakRight { 0.0f };
 };
 
@@ -345,11 +430,13 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     currentBlockSize = juce::jmax (samplesPerBlockExpected, 2048);
     inputCopy.setSize (32, currentBlockSize, false, true, false);
     trackBuffer.setSize (2, currentBlockSize, false, true, false);
+    smoothedMasterGain.reset (sampleRate, 0.05);
     for (auto& track : renderTracks)
     {
         if (track->synth != nullptr)
             track->synth->setCurrentPlaybackSampleRate (sampleRate);
-        track->smoothedGain.reset (sampleRate, 0.05);
+        track->smoothedLeft.reset (sampleRate, 0.05);
+        track->smoothedRight.reset (sampleRate, 0.05);
         if (track->instrument != nullptr && track->instrument->instance != nullptr)
             preparePlugin (*track->instrument, sampleRate, currentBlockSize);
         for (auto& effect : track->effects)
@@ -383,6 +470,9 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         inputCopy.copyFrom (c, 0, buffer, c, startSample, numSamples);
     buffer.clear (startSample, numSamples);
     const int outputs = juce::jmin (2, buffer.getNumChannels());
+    bool anySolo = false;
+    for (auto& track : renderTracks)
+        anySolo = anySolo || track->solo.load();
 
     for (auto& track : renderTracks)
     {
@@ -419,6 +509,8 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         {
             if (effect.builtIn != nullptr)
             {
+                const float rms = juce::jmax (trackBuffer.getRMSLevel (0, 0, numSamples), trackBuffer.getRMSLevel (1, 0, numSamples));
+                effect.builtIn->inputLevelDb.store (juce::Decibels::gainToDecibels (rms, -100.0f));
                 if (! effect.builtIn->bypassed)
                     effect.builtIn->process (trackBuffer, numSamples);
             }
@@ -438,20 +530,19 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             }
         }
 
-        // Gain, level and mix
-        track->smoothedGain.setTargetValue (track->gain.load());
-        if (track->smoothedGain.isSmoothing())
+        // Gain, pan (balance), mute and solo, level and mix
+        const bool audible = ! track->mute.load() && (! anySolo || track->solo.load());
+        const float gain = audible ? track->gain.load() : 0.0f, pan = juce::jlimit (-1.0f, 1.0f, track->pan.load());
+        track->smoothedLeft.setTargetValue (gain * (pan > 0.0f ? 1.0f - pan : 1.0f));
+        track->smoothedRight.setTargetValue (gain * (pan < 0.0f ? 1.0f + pan : 1.0f));
+        int c = 0;
+        for (auto* smoothed : { &track->smoothedLeft, &track->smoothedRight })
         {
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const float g = track->smoothedGain.getNextValue();
-                trackBuffer.getWritePointer (0)[i] *= g;
-                trackBuffer.getWritePointer (1)[i] *= g;
-            }
-        }
-        else
-        {
-            trackBuffer.applyGain (0, numSamples, track->smoothedGain.getTargetValue());
+            if (smoothed->isSmoothing())
+                smoothed->applyGain (trackBuffer.getWritePointer (c), numSamples);
+            else
+                trackBuffer.applyGain (c, 0, numSamples, smoothed->getTargetValue());
+            ++c;
         }
         const float left = trackBuffer.getMagnitude (0, 0, numSamples), right = trackBuffer.getMagnitude (1, 0, numSamples);
         if (left > track->peakLeft.load()) track->peakLeft.store (left);
@@ -473,6 +564,27 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         metronomeClick.start (message.getNoteNumber() > 72, currentSampleRate);
     }
     metronomeClick.render (buffer, startSample + position, numSamples - position, outputs);
+
+    // Master volume and level
+    smoothedMasterGain.setTargetValue (masterGain.load());
+    if (smoothedMasterGain.isSmoothing())
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float g = smoothedMasterGain.getNextValue();
+            for (int ch = 0; ch < outputs; ++ch)
+                buffer.getWritePointer (ch, startSample)[i] *= g;
+        }
+    }
+    else
+    {
+        for (int ch = 0; ch < outputs; ++ch)
+            buffer.applyGain (ch, startSample, numSamples, smoothedMasterGain.getTargetValue());
+    }
+    const float masterLeft = buffer.getMagnitude (0, startSample, numSamples);
+    const float masterRight = buffer.getMagnitude (outputs > 1 ? 1 : 0, startSample, numSamples);
+    if (masterLeft > masterPeakLeft.load()) masterPeakLeft.store (masterLeft);
+    if (masterRight > masterPeakRight.load()) masterPeakRight.store (masterRight);
 }
 
 void TrackAudioEngine::MetronomeClick::start (bool high, double sampleRate)
@@ -616,7 +728,8 @@ void TrackAudioEngine::rebuild()
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
         std::pair<int, int> inputChannels { -1, -1 };
-        float gain = 1.0f;
+        float gain = 1.0f, pan = 0.0f;
+        bool mute = false, solo = false;
         bool sendMidiToDevice = true;
     };
     std::vector<Config> configs;
@@ -634,6 +747,9 @@ void TrackAudioEngine::rebuild()
         const auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
         config.usePlugin = audio.getProperty (TrackAudioIDs::source, "device").toString() == "plugin";
         config.gain = juce::Decibels::decibelsToGain ((float) audio.getProperty (TrackAudioIDs::gain, 0.0f), -80.0f);
+        config.pan = audio.getProperty (TrackAudioIDs::pan, 0.0f);
+        config.mute = audio.getProperty (TrackAudioIDs::mute, false);
+        config.solo = audio.getProperty (TrackAudioIDs::solo, false);
         if (config.usePlugin)
         {
             config.sendMidiToDevice = false;
@@ -719,9 +835,15 @@ void TrackAudioEngine::rebuild()
             render.effects = configs[i].effects;
             render.inputChannels = configs[i].inputChannels;
             render.gain = configs[i].gain;
-            if (isNew)
-                render.smoothedGain.setCurrentAndTargetValue (configs[i].gain);
-            render.smoothedGain.reset (currentSampleRate > 0.0 ? currentSampleRate : 44100.0, 0.05);
+            render.pan = configs[i].pan;
+            render.mute = configs[i].mute;
+            render.solo = configs[i].solo;
+            for (auto* smoothed : { &render.smoothedLeft, &render.smoothedRight })
+            {
+                if (isNew)
+                    smoothed->setCurrentAndTargetValue (configs[i].mute ? 0.0f : configs[i].gain);
+                smoothed->reset (currentSampleRate > 0.0 ? currentSampleRate : 44100.0, 0.05);
+            }
             if (newSynths[i] != nullptr)
                 render.synth = std::move (newSynths[i]);
         }
@@ -729,6 +851,7 @@ void TrackAudioEngine::rebuild()
         renderTracks = newRenderTracks;
     }
     oldRenderTracks.clear();
+    masterGain = juce::Decibels::decibelsToGain (getMasterGain(), -80.0f);
     renderTracksByUuid = std::move (newByUuid);
     pluginSlots = std::move (usedSlots);
     builtInEffects = std::move (usedEffects);
@@ -798,6 +921,7 @@ void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescript
     if (auto xml = description.createXml())
         audio.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
     audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
+    audio.removeProperty (TrackAudioIDs::shownParameters, nullptr);  // The first 8 of the new plugin
     audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
     pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
     rebuild();
@@ -820,6 +944,88 @@ void TrackAudioEngine::setGain (int trackIndex, float decibels)
     audio.setProperty (TrackAudioIDs::gain, decibels, nullptr);
     if (juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
         renderTracks[(size_t) trackIndex]->gain = juce::Decibels::decibelsToGain (decibels, -80.0f);
+}
+
+void TrackAudioEngine::setPan (int trackIndex, float pan)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    pan = juce::jlimit (-1.0f, 1.0f, pan);
+    audio.setProperty (TrackAudioIDs::pan, pan, nullptr);
+    if (juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        renderTracks[(size_t) trackIndex]->pan = pan;
+}
+
+void TrackAudioEngine::setMute (int trackIndex, bool shouldBeMuted)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::mute, shouldBeMuted, nullptr);
+    if (juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        renderTracks[(size_t) trackIndex]->mute = shouldBeMuted;
+}
+
+void TrackAudioEngine::setSolo (int trackIndex, bool shouldBeSoloed)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::solo, shouldBeSoloed, nullptr);
+    if (juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        renderTracks[(size_t) trackIndex]->solo = shouldBeSoloed;
+}
+
+void TrackAudioEngine::setMasterGain (float decibels)
+{
+    auto session = sequencer.getState().getChildWithName (ShepherdIDs::SESSION);
+    if (session.isValid())
+        session.setProperty (TrackAudioIDs::masterGain, decibels, nullptr);
+    masterGain = juce::Decibels::decibelsToGain (decibels, -80.0f);
+}
+
+float TrackAudioEngine::getMasterGain() const
+{
+    return sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (TrackAudioIDs::masterGain, 0.0f);
+}
+
+std::pair<float, float> TrackAudioEngine::getAndResetMasterPeakLevels()
+{
+    return { masterPeakLeft.exchange (0.0f), masterPeakRight.exchange (0.0f) };
+}
+
+juce::Array<int> TrackAudioEngine::getShownInstrumentParameters (int trackIndex)
+{
+    const auto audio = getTrackAudioState (trackIndex, false);
+    juce::Array<int> indices;
+    if (audio.hasProperty (TrackAudioIDs::shownParameters))
+    {
+        for (const auto& token : juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::shownParameters).toString(), ",", ""))
+            if (token.trim().isNotEmpty())
+                indices.addIfNotAlreadyThere (token.getIntValue());
+        return indices;
+    }
+    for (int i = 0; i < 8; ++i)
+        indices.add (i);
+    return indices;
+}
+
+void TrackAudioEngine::setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    juce::StringArray tokens;
+    for (auto index : parameterIndices)
+        tokens.add (juce::String (index));
+    audio.setProperty (TrackAudioIDs::shownParameters, tokens.joinIntoString (","), nullptr);
+}
+
+float TrackAudioEngine::getEffectInputLevel (const juce::String& effectUuid) const
+{
+    const auto it = builtInEffects.find (effectUuid);
+    return it != builtInEffects.end() ? it->second->inputLevelDb.load() : -100.0f;
 }
 
 juce::String TrackAudioEngine::addEffect (int trackIndex, const juce::String& type, const juce::PluginDescription* plugin)

@@ -256,8 +256,9 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         };
     }
     keysButton.onTap = [this] { showKeyboard (keyboardPanel == nullptr); };
+    mixerButton.onTap = [this] { toggleMixer(); };
     for (auto* button : { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton, &clearButton,
-                          &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton })
+                          &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton })
         addAndMakeVisible (button);
 
     for (auto* label : { &tempoLabel, &positionLabel })
@@ -340,9 +341,10 @@ void ShepherdUI::resized()
     for (int i = 0; i < 8; ++i)
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
-    // Left column: 11 buttons
-    std::array<LedButton*, 11> leftButtons { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton,
-                                             &clearButton, &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton };
+    // Left column: 12 buttons
+    std::array<LedButton*, 12> leftButtons { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton,
+                                             &clearButton, &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton,
+                                             &mixerButton };
     const int buttonHeight = (left.getHeight() - gap * ((int) leftButtons.size() - 1)) / (int) leftButtons.size();
     for (auto* button : leftButtons)
     {
@@ -545,6 +547,7 @@ void ShepherdUI::update()
     const bool recordLatched = latchedModifier == Modifier::record && ! recordButton.isPressed();
     recordButton.setLed (anyRecording || recordButton.isPressed() || recordLatched ? ShepherdColours::red : ShepherdColours::control, recordLatched);
     keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
+    mixerButton.setLed (isMixerOpen() ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     metronomeButton.setLed ((bool) sess.getProperty (ShepherdIDs::metronomeOn, true) ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     const int fixedLength = sess.getProperty (ShepherdIDs::fixedLengthRecordingBars, 0);
     fixedLengthButton.setLabel (fixedLength > 0 ? "Fixed\n" + juce::String (fixedLength) + (fixedLength == 1 ? " bar" : " bars") : "Fixed");
@@ -857,6 +860,25 @@ void ShepherdUI::openTrackPanel (int track)
     trackPanelTrack = track;
 }
 
+void ShepherdUI::toggleMixer()
+{
+    if (isMixerOpen())
+    {
+        closeSheet();
+        return;
+    }
+    if (audioEngine == nullptr)
+        return;
+    auto mixer = std::make_unique<MixerPanel> (sequencer, *audioEngine);
+    mixer->onTrackTapped = [this] (int track)
+    {
+        selectTrack (track);
+        openTrackPanel (track);
+    };
+    trackPanelTrack = -1;
+    showSheet (std::move (mixer));
+}
+
 void ShepherdUI::showFloatingPanel (const juce::String& title, std::unique_ptr<juce::Component> content, std::shared_ptr<PluginSlot> slot)
 {
     auto panel = std::make_unique<FloatingPanel> (title, std::move (content), std::move (slot));
@@ -1020,6 +1042,9 @@ void ShepherdUI::setUpDebugHooks()
     //                                  with SHEPHERD_DEBUG_SNAPSHOT_SCALE (default 1) and quits
     //  SHEPHERD_DEBUG_EDIT_CLIP=<t>,<s>  opens the clip editor (track and scene, from 1)
     //  SHEPHERD_DEBUG_TRACK_PANEL=<t>    opens the track panel (track, from 1)
+    //  SHEPHERD_DEBUG_MIXER=1            opens the mixer
+    //  SHEPHERD_DEBUG_PLUGIN_UI=1        also shows the plugin UI of the track's instrument (with the track panel),
+    //                                    sized SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h> (resized as with its corner)
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
         page = Page::setup;
     const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");
@@ -1055,6 +1080,18 @@ void ShepherdUI::setUpDebugHooks()
             }
             safe->selectTrack (trackPanel - 1);
             safe->openTrackPanel (trackPanel - 1);
+        });
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MIXER", {}) == "1")
+        juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleMixer(); });
+    if (trackPanel > 0 && juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PLUGIN_UI", {}) == "1")
+        juce::Timer::callAfterDelay (2000, [safe = juce::Component::SafePointer<ShepherdUI> (this), trackPanel]
+        {
+            if (safe == nullptr || safe->audioEngine == nullptr)
+                return;
+            safe->showPluginEditor (safe->audioEngine->getInstrumentSlot (trackPanel - 1), "Plugin UI");
+            const auto size = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PLUGIN_UI_SIZE", {}), "x", "");
+            if (size.size() == 2 && ! safe->floatingPanels.empty())
+                safe->floatingPanels.back()->resizeByUser (size[0].getIntValue(), size[1].getIntValue());
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEMO", {}) == "1")
     {

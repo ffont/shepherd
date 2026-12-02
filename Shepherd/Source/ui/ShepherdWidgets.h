@@ -140,3 +140,54 @@ public:
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (-8.0f), 10.0f, 1.0f);
     }
 };
+
+
+/** A stereo level meter (dB scale, -60 to +6 dB). */
+class LevelMeter : public juce::Component
+{
+public:
+    void setLevels (float left, float right)
+    {
+        levels[0] = juce::jmax (left, levels[0] * 0.8f);
+        levels[1] = juce::jmax (right, levels[1] * 0.8f);
+        for (int c = 0; c < 2; ++c)
+        {
+            if (levels[(size_t) c] >= holds[(size_t) c]) { holds[(size_t) c] = levels[(size_t) c]; holdTicks[(size_t) c] = 30; }
+            else if (--holdTicks[(size_t) c] <= 0) holds[(size_t) c] *= 0.9f;
+        }
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        const float barWidth = (b.getWidth() - 4.0f) / 2.0f;
+        auto proportion = [] (float level)
+        {
+            const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+            return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f);
+        };
+        for (int c = 0; c < 2; ++c)
+        {
+            const auto bar = juce::Rectangle<float> (b.getX() + (float) c * (barWidth + 4.0f), b.getY(), barWidth, b.getHeight());
+            g.setColour (ShepherdColours::black);
+            g.fillRoundedRectangle (bar, 2.0f);
+            const float h = bar.getHeight() * proportion (levels[(size_t) c]);
+            juce::ColourGradient gradient (ShepherdColours::green, bar.getX(), bar.getBottom(), ShepherdColours::red, bar.getX(), bar.getY(), false);
+            gradient.addColour (0.75, ShepherdColours::yellow);
+            g.setGradientFill (gradient);
+            g.fillRect (bar.withTop (bar.getBottom() - h));
+            const float holdY = bar.getBottom() - bar.getHeight() * proportion (holds[(size_t) c]);
+            g.setColour (holds[(size_t) c] >= 1.0f ? ShepherdColours::red : ShepherdColours::white);
+            g.fillRect (bar.getX(), holdY, bar.getWidth(), 2.0f);
+        }
+        // 0 dB mark
+        g.setColour (ShepherdColours::white.withAlpha (0.5f));
+        const float zeroY = b.getBottom() - b.getHeight() * (60.0f / 66.0f);
+        g.drawHorizontalLine ((int) zeroY, b.getX(), b.getRight());
+    }
+
+private:
+    std::array<float, 2> levels { 0.0f, 0.0f }, holds { 0.0f, 0.0f };
+    std::array<int, 2> holdTicks { 0, 0 };
+};

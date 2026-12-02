@@ -10,9 +10,10 @@
       device or the track; the internal test devices play a sine synth), or
       a hosted instrument plugin (AUv3 / Audio Unit) that plays the track's
       MIDI.
-    - A chain of audio effects: built-in ones (filter, delay, reverb, drive,
-      compressor) and effect plugins.
-    - A gain and a level meter. The tracks are mixed to the audio output.
+    - A chain of audio effects: built-in ones (filter, EQ, delay, reverb,
+      drive, compressor) and effect plugins.
+    - A gain, pan (balance), mute and solo, and a level meter. The tracks are
+      mixed to the audio output, through the master volume (with its meter).
 
     The settings are stored in the session, in a TRACK_AUDIO child at the end
     of each TRACK (with an AUDIO_EFFECT child per effect), so they are saved
@@ -41,7 +42,12 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
     DECLARE_TRACK_AUDIO_ID (audioInput)         // "" (the device's), "none", "1", "1-2"...
     DECLARE_TRACK_AUDIO_ID (gain)               // dB
-    DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "delay", "reverb", "drive", "compressor", "plugin"
+    DECLARE_TRACK_AUDIO_ID (pan)                // -1 (left) .. 1 (right)
+    DECLARE_TRACK_AUDIO_ID (mute)
+    DECLARE_TRACK_AUDIO_ID (solo)
+    DECLARE_TRACK_AUDIO_ID (shownParameters)    // Instrument plugin parameters shown in the track panel ("0,1,5"; none: the first 8)
+    DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
+    DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "eq", "delay", "reverb", "drive", "compressor", "plugin"
     DECLARE_TRACK_AUDIO_ID (bypassed)
     DECLARE_TRACK_AUDIO_ID (uuid)
     #undef DECLARE_TRACK_AUDIO_ID
@@ -54,14 +60,25 @@ struct EffectParameterSpec
     juce::String id, name, suffix;
     float minimum = 0.0f, maximum = 1.0f, defaultValue = 0.0f, centre = -1.0f;  // centre: skew (-1: linear)
     juce::StringArray choices;  // For choice parameters (the value is the index)
+
+    /** Whether the control is skewed around the centre (-1 means linear, even if it is in the range). */
+    bool isSkewed() const { return centre != -1.0f && centre > minimum && centre < maximum; }
 };
 
 /** The built-in effects and their parameters. */
 struct BuiltInEffects
 {
-    static juce::StringArray getTypes() { return { "filter", "delay", "reverb", "drive", "compressor" }; }
+    static juce::StringArray getTypes() { return { "filter", "eq", "delay", "reverb", "drive", "compressor" }; }
     static juce::String getName (const juce::String& type);
     static std::vector<EffectParameterSpec> getParameters (const juce::String& type);
+
+    // EQ: 4 bands (low shelf, two peaks, high shelf), each with 3 parameters (frequency, gain and Q, in this order)
+    static constexpr int numEqBands = 4;
+    static juce::String getEqBandName (int band);
+    /** Biquad coefficients of a band ({ b0, b1, b2, a0, a1, a2 }, no allocation). */
+    static std::array<float, 6> getEqBandCoefficients (int band, double sampleRate, float frequency, float q, float gainDb);
+    /** Magnitude response (linear) of biquad coefficients at a frequency. */
+    static double getBiquadMagnitude (const std::array<float, 6>& coefficients, double frequency, double sampleRate);
 };
 
 
@@ -79,9 +96,10 @@ public:
     float getParameter (int index) const { return parameters[(size_t) index].load(); }
 
     std::atomic<bool> bypassed { false };
+    std::atomic<float> inputLevelDb { -100.0f };  // RMS level at the input of the effect (last block), for the UI
 
 protected:
-    std::array<std::atomic<float>, 8> parameters {};
+    std::array<std::atomic<float>, 16> parameters {};
 };
 
 
@@ -120,6 +138,11 @@ public:
     void setInstrument (int trackIndex, const juce::PluginDescription& description);
     void setAudioInput (int trackIndex, const juce::String& channels);
     void setGain (int trackIndex, float decibels);
+    void setPan (int trackIndex, float pan);  // -1..1
+    void setMute (int trackIndex, bool shouldBeMuted);
+    void setSolo (int trackIndex, bool shouldBeSoloed);
+    void setMasterGain (float decibels);
+    float getMasterGain() const;  // dB
     juce::String addEffect (int trackIndex, const juce::String& type, const juce::PluginDescription* plugin = nullptr);
     void removeEffect (int trackIndex, const juce::String& effectUuid);
     void moveEffect (int trackIndex, const juce::String& effectUuid, int delta);
@@ -130,11 +153,19 @@ public:
     std::shared_ptr<PluginSlot> getInstrumentSlot (int trackIndex) const;
     std::shared_ptr<PluginSlot> getEffectPluginSlot (int trackIndex, const juce::String& effectUuid) const;
 
+    /** The instrument plugin parameters shown in the track panel (indices; by default the first 8). */
+    juce::Array<int> getShownInstrumentParameters (int trackIndex);
+    void setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices);
+
+    /** Input level (RMS dBFS of the last block) of a built-in effect, -100 if none. */
+    float getEffectInputLevel (const juce::String& effectUuid) const;
+
     /** Stores the state of the plugins in the session (call it before saving the session). */
     void storePluginStates();
 
     /** Peak levels (0..1) since the last call, for the meters (left, right). */
     std::pair<float, float> getAndResetPeakLevels (int trackIndex);
+    std::pair<float, float> getAndResetMasterPeakLevels();
 
     /** Audio inputs of the current audio device, its names and the effective inputs of a track ("" if none). */
     juce::StringArray getInputChannelNames() const;
@@ -182,6 +213,11 @@ private:
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
     bool needsRebuild = false;
+
+    // Master bus
+    std::atomic<float> masterGain { 1.0f };
+    juce::SmoothedValue<float> smoothedMasterGain { 1.0f };
+    std::atomic<float> masterPeakLeft { 0.0f }, masterPeakRight { 0.0f };
     juce::String lastDeviceSignature;
 
     /** The metronome's sound: a short sine "click" per tick (higher on the first beat of the bar). Audio thread. */
