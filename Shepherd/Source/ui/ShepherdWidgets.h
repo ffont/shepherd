@@ -51,7 +51,7 @@ private:
     void step (int increment);
     float lastY = 0.0f, accumulated = 0.0f;
     bool dragged = false;
-    float angle = 0.0f;  // Visual feedback of the rotation when there is no position
+    float turned = 0.5f;  // Visual feedback of the rotation when there is no position (0..1, from the middle)
     float position = -1.0f;
     juce::Colour colour = ShepherdColours::white;
     bool active = true;

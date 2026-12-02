@@ -37,14 +37,8 @@ void EncoderKnob::paint (juce::Graphics& g)
     const auto fill = ! active ? ShepherdColours::control : colour == ShepherdColours::white ? ShepherdColours::orange : colour;
     style.setColour (juce::Slider::rotarySliderFillColourId, position >= 0.0f ? fill : juce::Colours::transparentBlack);
     style.setColour (juce::Slider::thumbColourId, active ? ShepherdColours::white : ShepherdColours::grayDark);
-    float drawnPosition = position;
-    if (drawnPosition < 0.0f)
-    {
-        // Endless: the thumb turns with the increments
-        drawnPosition = std::fmod (angle / (endAngle - startAngle), 1.0f);
-        if (drawnPosition < 0.0f)
-            drawnPosition += 1.0f;
-    }
+    // Endless (no position): the thumb turns with the increments, stopping at the ends (it doesn't wrap around)
+    const float drawnPosition = position >= 0.0f ? position : turned;
     getLookAndFeel().drawRotarySlider (g, bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
                                        juce::jlimit (0.0f, 1.0f, drawnPosition), startAngle, endAngle, style);
 }
@@ -91,7 +85,7 @@ void EncoderKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWhee
 
 void EncoderKnob::step (int increment)
 {
-    angle += (float) increment * 0.15f;
+    turned = juce::jlimit (0.0f, 1.0f, turned + (float) increment / 32.0f);
     repaint();
     if (onIncrement)
         onIncrement (increment);
