@@ -317,6 +317,14 @@ in the app's Documents folder on iPad, which is visible in the Files app) adds r
 have an `"audioInputChannels"` property (e.g. `"1-2"` or `"3"`): the audio interface inputs where their audio comes
 in, mixed in the tracks that play them (a track can also choose its own inputs).
 
+MPE: output devices (`"mpe": true` in `hardwareDevices.json`, or the MPE button next to the MIDI output device in the
+track panel, which saves it there) and instrument plugins (the MPE button next to the plugin, saved with the session)
+can receive the tracks' notes as MPE instead of standard MIDI. Each note then plays in a MIDI channel of its own (the
+lower zone: master channel 1, notes in channels 2 to 16; the upper zone if the device's MIDI channel is 16, with
+`"mpeMemberChannels"` to use fewer channels), with its pitch bend, timbre (CC74) and pressure reset before it starts;
+polyphonic aftertouch becomes the pressure of the note's channel and the other messages (CCs, pitch bend) go to the
+master channel. Switching MPE on sends the MPE Configuration Message (and switching it off ends the zone).
+
 The tracks' audio (source, effects, gain) is stored in the session, in a `TRACK_AUDIO` child at the end of each
 `TRACK` (plugin states are stored when the session is saved). The audio engine is `TrackAudioEngine`; the audio thread
 and the message thread share the engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it

@@ -815,6 +815,9 @@ void Sequencer::initializeHardwareDevices()
                         // Optional: the audio interface inputs where the device's audio comes in (e.g. "1-2" or "3"),
                         // used to mix it in the native app
                         device.setProperty(ShepherdIDs::audioInputChannels, deviceInfo.getProperty("audioInputChannels", "").toString(), nullptr);
+                        // Optional: MPE ("mpe": true), and its number of member channels (default 15)
+                        device.setProperty(ShepherdIDs::mpe, (bool) deviceInfo.getProperty("mpe", false), nullptr);
+                        device.setProperty(ShepherdIDs::mpeMemberChannels, (int) deviceInfo.getProperty("mpeMemberChannels", MpeConverter::maxMemberChannels), nullptr);
                         hardwareDevicesState.addChild(device, -1, nullptr);
                     } else if (type == "input"){
                         juce::String midiInDeviceName = deviceInfo.getProperty("midiInputDeviceName", "NoMIDIInDevice").toString();
@@ -903,6 +906,43 @@ HardwareDevice* Sequencer::getHardwareDeviceByName(juce::String name, HardwareDe
     }
     // If no hardware device is available with that name and for that type, simply return null pointer
     return nullptr;
+}
+
+bool Sequencer::isOutputDeviceMpe(const juce::String& deviceName)
+{
+    auto* device = getHardwareDeviceByName(deviceName, HardwareDeviceType::output);
+    return device != nullptr && device->isMpe();
+}
+
+bool Sequencer::setOutputDeviceMpe(const juce::String& deviceName, bool shouldBeMpe)
+{
+    auto* device = getHardwareDeviceByName(deviceName, HardwareDeviceType::output);
+    if (device == nullptr){
+        return false;
+    }
+    device->setMpe(shouldBeMpe);  // The sequencer sends the MPE configuration message with the next slice
+    // Kept in the devices file (the device's entry, by name)
+    auto file = getDataLocation().getChildFile("hardwareDevices").withFileExtension("json");
+    auto json = juce::JSON::parse(file);
+    auto* entries = json.getArray();
+    if (entries == nullptr){
+        return false;
+    }
+    bool found = false;
+    for (auto& entry: *entries){
+        if (auto* object = entry.getDynamicObject()){
+            if (entry.getProperty("type", "output").toString() == "output"
+                && (entry.getProperty("name", "").toString() == device->getName() || entry.getProperty("shortName", "").toString() == device->getShortName())){
+                if (shouldBeMpe){
+                    object->setProperty("mpe", true);
+                } else {
+                    object->removeProperty("mpe");
+                }
+                found = true;
+            }
+        }
+    }
+    return found && file.replaceWithText(juce::JSON::toString(json));
 }
 
 Track* Sequencer::getTrackWithUUID(juce::String trackUUID)

@@ -14,6 +14,7 @@
 #include "helpers_shepherd.h"
 #include "Fifo.h"
 #include "MusicalContext.h"
+#include "MpeConverter.h"
 
 class HardwareDevice
 {
@@ -55,6 +56,13 @@ public:
     void setMidiCCParameterValue(int index, int value);
     void addMidiMessageToRenderInBufferFifo(juce::MidiMessage msg);
     void renderPendingMidiMessagesToRenderInBuffer();
+    /** Adds the MIDI of a track to the device's output buffer (converted to MPE if the device takes MPE). Sequencer thread. */
+    void renderMidiToOutputBuffer(const juce::MidiBuffer& midi);
+    /** MPE: the device receives each note in a member channel of its own (lower zone, master channel 1; upper zone if
+        its MIDI channel is 16), see MpeConverter. Set from the "mpe" property of hardwareDevices.json, or the UI. */
+    bool isMpe() const { return mpeEnabled.load(); }
+    void setMpe(bool shouldBeMpe);
+    int getMpeMemberChannels() const { return mpeMemberChannels.load(); }
     
     // Relevant for input devices
     juce::String getMidiInputDeviceName(){ return midiInputDeviceName.get();}
@@ -73,6 +81,11 @@ private:
     juce::CachedValue<juce::String> midiOutputDeviceName;
     juce::CachedValue<int> midiOutputChannel;
     std::array<int, 128> midiCCParameterValues = {0};
+    std::atomic<bool> mpeEnabled { false };
+    std::atomic<int> mpeMemberChannels { MpeConverter::maxMemberChannels };
+    MpeConverter mpeConverter;          // Sequencer thread
+    juce::MidiBuffer pendingMidiScratch;
+    bool updateMpe(juce::MidiBuffer& buffer);
     juce::CachedValue<juce::String> stateMidiCCParameterValues;
     
     std::function<MidiOutputDeviceData*(juce::String deviceName)> getMidiOutputDeviceData;

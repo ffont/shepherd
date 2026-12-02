@@ -58,6 +58,8 @@ void HardwareDevice::bindState()
     
     midiOutputDeviceName.referTo(state, ShepherdIDs::midiOutputDeviceName, nullptr, ShepherdDefaults::emptyString);
     midiOutputChannel.referTo(state, ShepherdIDs::midiChannel, nullptr, -1);
+    mpeEnabled = (bool) state.getProperty(ShepherdIDs::mpe, false);
+    mpeMemberChannels = juce::jlimit(1, MpeConverter::maxMemberChannels, (int) state.getProperty(ShepherdIDs::mpeMemberChannels, MpeConverter::maxMemberChannels));
     
     midiInputDeviceName.referTo(state, ShepherdIDs::midiInputDeviceName, nullptr, ShepherdDefaults::emptyString);
     allowedMidiInputChannel.referTo(state, ShepherdIDs::allowedMidiInputChannel, nullptr, ShepherdDefaults::allowedMidiInputChannel);
@@ -135,6 +137,28 @@ void HardwareDevice::addMidiMessageToRenderInBufferFifo(juce::MidiMessage msg)
     }
 }
 
+void HardwareDevice::setMpe(bool shouldBeMpe)
+{
+    state.setProperty(ShepherdIDs::mpe, shouldBeMpe, nullptr);
+    mpeEnabled = shouldBeMpe;
+}
+
+bool HardwareDevice::updateMpe(juce::MidiBuffer& buffer)
+{
+    // The MPE configuration message when MPE is switched on (or off); returns whether to convert
+    mpeConverter.update(mpeEnabled.load(), MpeConverter::isUpperZoneForChannel(getMidiOutputChannel()), mpeMemberChannels.load(), buffer);
+    return mpeConverter.isEnabled();
+}
+
+void HardwareDevice::renderMidiToOutputBuffer(const juce::MidiBuffer& midi)
+{
+    auto midiOutputDeviceData = getMidiOutputDeviceData(getMidiOutputDeviceName());
+    if (midiOutputDeviceData == nullptr) { return; }
+    juce::MidiBuffer& buffer = midiOutputDeviceData->buffer;
+    updateMpe(buffer);
+    mpeConverter.convert(midi, buffer);
+}
+
 void HardwareDevice::renderPendingMidiMessagesToRenderInBuffer()
 {
     // If there are pending MIDI messages to be rendered in the hardware device buffer buffer, send them
@@ -142,11 +166,16 @@ void HardwareDevice::renderPendingMidiMessagesToRenderInBuffer()
     auto midiOutputDeviceData = getMidiOutputDeviceData(getMidiOutputDeviceName());
     if (midiOutputDeviceData == nullptr) { return; }
     juce::MidiBuffer* buffer = &midiOutputDeviceData->buffer;
+    const bool mpe = updateMpe(*buffer);
     while (midiMessagesToRenderInBuffer.pull(msg)) {
         int deviceMidiOutputChannel = getMidiOutputChannel();
         if ((buffer != nullptr) && (deviceMidiOutputChannel > -1)){
             msg.setChannel(deviceMidiOutputChannel);
-            buffer->addEvent(msg, 0);
+            if (mpe){
+                mpeConverter.convertMessage(msg, 0, *buffer);  // Notes to their channels, the rest to the master channel
+            } else {
+                buffer->addEvent(msg, 0);
+            }
         }
     }
 }

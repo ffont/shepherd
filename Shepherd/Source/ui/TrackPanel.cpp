@@ -379,6 +379,14 @@ void TrackPanel::rebuildCards()
         std::vector<juce::Component*> definitionRow;  // External device: its definition (above its CC knobs)
         juce::Component* sectionBox = nullptr;
         bool knobsBelow = false;  // Test Synth: its knobs below the rows (the card isn't wider)
+        std::vector<std::pair<juce::Component*, juce::Component*>> rowButtons;  // A button at the right of a row (MPE)
+        auto makeMpeButton = [&] (bool on, std::function<void()> toggle)
+        {
+            auto* button = card->add (makeButton ("MPE", std::move (toggle)));
+            button->setLed (on ? colour.darker (0.2f) : ShepherdColours::control);
+            button->setLabelColour (on ? ShepherdColours::black : ShepherdColours::white);
+            return button;
+        };
         auto* deviceButton = card->add (makeButton ("External device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Instrument plugin", [this] { engine.setSource (track, "plugin"); }));
         auto* synthButton = card->add (makeButton ("Test Synth", [this] { engine.setSource (track, "synth"); }));
@@ -445,7 +453,24 @@ void TrackPanel::rebuildCards()
                 });
             };
             rows.push_back (devices);
-            rows.push_back (card->add (makeLabel (midiChannel > 0 ? "MIDI channel " + juce::String (midiChannel) : juce::String())));
+            // MPE or standard MIDI (a setting of the device, for all the tracks that play it; kept in hardwareDevices.json)
+            if (current.isNotEmpty())
+            {
+                const bool mpe = sequencer.isOutputDeviceMpe (current);
+                rowButtons.push_back ({ devices, makeMpeButton (mpe, [this, current, mpe]
+                {
+                    const bool saved = sequencer.setOutputDeviceMpe (current, ! mpe);
+                    if (notify)
+                        notify (current + ": " + (mpe ? "standard MIDI" : "MPE") + (saved ? juce::String() : juce::String (" (not saved in hardwareDevices.json)")));
+                    rebuildCards();
+                }) });
+            }
+            juce::String channelText;
+            if (midiChannel > 0)
+                channelText = sequencer.isOutputDeviceMpe (current)
+                    ? (midiChannel == 16 ? "MPE upper zone (master channel 16, notes in 15 to 1)" : "MPE lower zone (master channel 1, notes in 2 to 16)")
+                    : "MIDI channel " + juce::String (midiChannel);
+            rows.push_back (card->add (makeLabel (channelText)));
             rows.push_back (card->add (makeLabel ("Audio input")));
             auto* inputs = card->add (std::make_unique<juce::ComboBox>());
             juce::StringArray values;
@@ -620,6 +645,17 @@ void TrackPanel::rebuildCards()
                 });
             };
             rows.push_back (plugins);
+            {
+                // MPE or standard MIDI for the plugin
+                const bool mpe = engine.getInstrumentMpe (track);
+                rowButtons.push_back ({ plugins, makeMpeButton (mpe, [this, mpe]
+                {
+                    engine.setInstrumentMpe (track, ! mpe);
+                    if (notify)
+                        notify (juce::String ("Instrument: ") + (mpe ? "standard MIDI" : "MPE"));
+                    rebuildCards();
+                }) });
+            }
             const auto slot = engine.getInstrumentSlot (track);
             const auto status = slot == nullptr ? juce::String ("No instrument") : slot->instance != nullptr ? juce::String ("Loaded")
                               : slot->loading ? juce::String ("Loading...") : "Error: " + slot->error;
@@ -683,7 +719,7 @@ void TrackPanel::rebuildCards()
                 };
             }
         }
-        card->layout = [deviceButton, pluginButton, synthButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox, knobsBelow] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [deviceButton, pluginButton, synthButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
                 parametersButton->setBounds (header.removeFromRight (100));
@@ -734,7 +770,11 @@ void TrackPanel::rebuildCards()
             for (auto* row : rows)
             {
                 const bool isLabel = dynamic_cast<juce::Label*> (row) != nullptr;
-                row->setBounds (body.removeFromTop (isLabel ? 20 : 34).reduced (2, 0));
+                auto r = body.removeFromTop (isLabel ? 20 : 34);
+                for (const auto& [rowComponent, button] : rowButtons)
+                    if (rowComponent == row)
+                        button->setBounds (r.removeFromRight (64).reduced (2, 0));
+                row->setBounds (r.reduced (2, 0));
                 body.removeFromTop (isLabel ? 0 : 6);
             }
             if (knobsBelow && ! parameterKnobs.empty())

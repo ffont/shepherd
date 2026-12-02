@@ -430,6 +430,14 @@ struct TrackAudioEngine::TrackRender
     std::pair<int, int> inputChannels { -1, -1 };
     std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
 
+    // MPE for the instrument plugin (audio thread, but instrumentMpe)
+    std::atomic<bool> instrumentMpe { false };
+    MpeConverter mpe;
+    juce::MidiBuffer mpeMidi;
+    PluginSlot* mpeInstrument = nullptr;  // The plugin that got the MPE configuration (a new one gets it again)
+
+    TrackRender() { mpeMidi.ensureSize (8192); }
+
     std::atomic<float> gain { 1.0f }, pan { 0.0f };
     std::atomic<bool> mute { false }, solo { false };
     juce::SmoothedValue<float> smoothedLeft { 1.0f }, smoothedRight { 1.0f };  // Gain, pan and mute of each channel
@@ -566,7 +574,23 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             {
                 auto scratch = viewOf (slot->scratch, numSamples);
                 scratch.clear();
-                slot->instance->processBlock (scratch, *midi);
+                // The notes as MPE, if the plugin takes MPE (and the MPE configuration when it changes)
+                track->mpeMidi.clear();
+                if (slot != track->mpeInstrument)
+                {
+                    track->mpe.forceReconfiguration();
+                    track->mpeInstrument = slot;
+                }
+                track->mpe.update (track->instrumentMpe.load(), false, MpeConverter::maxMemberChannels, track->mpeMidi);
+                if (track->mpe.isEnabled() || ! track->mpeMidi.isEmpty())
+                {
+                    track->mpe.convert (*midi, track->mpeMidi);
+                    slot->instance->processBlock (scratch, track->mpeMidi);
+                }
+                else
+                {
+                    slot->instance->processBlock (scratch, *midi);
+                }
                 const int pluginOutputs = juce::jmax (1, slot->instance->getTotalNumOutputChannels());
                 trackBuffer.copyFrom (0, 0, scratch, 0, 0, numSamples);
                 trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);
@@ -814,6 +838,7 @@ void TrackAudioEngine::rebuild()
         float gain = 1.0f, pan = 0.0f;
         bool mute = false, solo = false;
         bool sendMidiToDevice = true;
+        bool instrumentMpe = false;
     };
     std::vector<Config> configs;
     std::map<juce::String, std::shared_ptr<PluginSlot>> usedSlots;
@@ -829,6 +854,7 @@ void TrackAudioEngine::rebuild()
         const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
         config.usePlugin = source == "plugin";
         config.useTestSynth = source == "synth";
+        config.instrumentMpe = audio.getProperty (TrackAudioIDs::instrumentMpe, false);
         if (config.useTestSynth)
         {
             config.sendMidiToDevice = false;
@@ -920,6 +946,7 @@ void TrackAudioEngine::rebuild()
             render.trackIndex = (int) i;
             render.usePlugin = configs[i].usePlugin;
             render.useTestSynth = configs[i].useTestSynth;
+            render.instrumentMpe = configs[i].instrumentMpe;
             if (newTestSynths[i] != nullptr)
                 render.testSynth = std::move (newTestSynths[i]);
             if (render.testSynth != nullptr)
@@ -1018,6 +1045,23 @@ void TrackAudioEngine::setTestSynthParameter (int trackIndex, const juce::String
     for (size_t i = 0; i < specs.size(); ++i)
         if (specs[i].id == parameterId)
             it->second->testSynth->parameters[i] = value;
+}
+
+void TrackAudioEngine::setInstrumentMpe (int trackIndex, bool shouldBeMpe)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    audio.setProperty (TrackAudioIDs::instrumentMpe, shouldBeMpe, nullptr);
+    // Straight to the renderer (no rebuild): it sends the MPE configuration with the next block
+    const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
+    if (it != renderTracksByUuid.end())
+        it->second->instrumentMpe = shouldBeMpe;
+}
+
+bool TrackAudioEngine::getInstrumentMpe (int trackIndex)
+{
+    return getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::instrumentMpe, false);
 }
 
 float TrackAudioEngine::getTestSynthParameter (int trackIndex, const juce::String& parameterId)

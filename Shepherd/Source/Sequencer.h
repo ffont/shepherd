@@ -93,6 +93,10 @@ public:
     /** For the audio engine of the native app (audio thread, holding the engine lock): the metronome ticks of the last
         slice (note ons, the high note on the first beat of the bar), also during the count in. */
     const juce::MidiBuffer& getLastSliceMetronomeMidiBuffer() const { return midiMetronomeMessages; }
+    /** Whether an output hardware device (by name or short name) receives MPE (see MpeConverter). Setting it also
+        saves it in hardwareDevices.json (returns false if it couldn't). Message thread. */
+    bool isOutputDeviceMpe (const juce::String& deviceName);
+    bool setOutputDeviceMpe (const juce::String& deviceName, bool shouldBeMpe);
     /** Whether a track's MIDI goes to its output hardware device (message thread). */
     void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
     /** MIDI from the native UI's on-screen keyboard (message thread). It comes in as the MIDI of the "On-screen

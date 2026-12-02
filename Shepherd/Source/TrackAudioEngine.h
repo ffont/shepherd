@@ -45,6 +45,7 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (pan)                // -1 (left) .. 1 (right)
     DECLARE_TRACK_AUDIO_ID (mute)
     DECLARE_TRACK_AUDIO_ID (solo)
+    DECLARE_TRACK_AUDIO_ID (instrumentMpe)      // Whether the instrument plugin receives MPE (see MpeConverter)
     DECLARE_TRACK_AUDIO_ID (shownParameters)    // Instrument plugin parameters shown in the track panel ("0,1,5"; none: the first 8)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
     DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "eq", "delay", "reverb", "drive", "compressor", "plugin"
@@ -152,6 +153,10 @@ public:
     /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
     void setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value);
     float getTestSynthParameter (int trackIndex, const juce::String& parameterId);
+    /** Whether the track's instrument plugin receives the notes as MPE (each in a channel of its own, lower zone) or
+        as standard MIDI. */
+    void setInstrumentMpe (int trackIndex, bool shouldBeMpe);
+    bool getInstrumentMpe (int trackIndex);
     void setInstrument (int trackIndex, const juce::PluginDescription& description);
     void setAudioInput (int trackIndex, const juce::String& channels);
     void setGain (int trackIndex, float decibels);
