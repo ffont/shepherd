@@ -15,6 +15,16 @@
     - Generator (knobs, "Generate" button): algorithm (Rnd, Rnd+) and its
       parameters; tap the first knob to replace the sequence with a new one.
 
+    With a Push 2, its pads are a step editor of the clip (as the Python
+    controller's clip edit mode): 8 notes (rows) by 8 steps of the grid
+    (columns). Tap an empty pad to add a note, tap a note to remove it, long
+    press a note to select it (tap again to unselect); Up/Down move the notes
+    shown by 7 (Shift: 1), Left/Right by a step. The note's first pad is in the
+    track colour and the rest darker, the selected note white (pulsing), and
+    the playhead a white column. The piano roll shows the pads' area. Double,
+    Quantize, Delete (clear) and Record act on the clip, Clip toggles the
+    generator.
+
     And a piano roll: tap an empty cell to add a note (of the grid's length),
     tap a note to select it, double tap it to delete it, drag it to move it
     (time and pitch), drag its left or right edge to change its start or end;
@@ -48,6 +58,18 @@ public:
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTapped (int knob) override;
+    /** Push 2 upper row: Play and Quantize where the Python controller had them (1 and 3), then the other buttons. */
+    std::array<LedButton*, 8> getUpperRowButtons() override
+    {
+        return { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton, &deleteNoteButton, &generateButton };
+    }
+
+    // Push 2 step editor
+    bool usesPads() const override { return true; }
+    std::array<std::array<PadLed, 8>, 8> getPads() override;
+    void padPressed (int column, int row, int velocity, bool longPress) override;
+    bool arrowPressed (int dx, int dy, bool shift) override;
+    LedButton* getPushActionButton (const juce::String& name) override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -103,6 +125,13 @@ private:
     void selectNote (const juce::String& uuid);
     void setLength (double newLength);
     void generateSequence();
+
+    // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
+    double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
+    std::vector<NoteEvent> notesInPad (int column, int row) const;
+    void fitPadsToNotes();
+    int padsLowestNote = 64;
+    double padsBeatOffset = 0.0;
 
     double snapStep() const { return snaps[(size_t) snapIndex]; }
     double snap (double beats) const { return snapStep() > 0.0 ? std::round (beats / snapStep()) * snapStep() : beats; }

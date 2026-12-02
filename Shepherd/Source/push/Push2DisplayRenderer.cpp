@@ -76,8 +76,11 @@ namespace
     }
 }
 
-void Push2DisplayRenderer::update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs)
+void Push2DisplayRenderer::update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
+                                   const std::array<juce::String, 8>& newUpperRowLabels, const juce::String& newPadModeText)
 {
+    upperRowLabels = newUpperRowLabels;
+    padModeText = newPadModeText;
     state = newState;
     showClips = newShowClips;
     selectedTrack = newSelectedTrack;
@@ -105,6 +108,13 @@ void Push2DisplayRenderer::draw (juce::Graphics& g)
         drawSessionPage (g);
     else
         drawKnobs (g);
+    if (padModeText.isNotEmpty())
+    {
+        // The note mode of the pads, above the track labels
+        g.setColour (ShepherdColours::grayLight);
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawText (padModeText, juce::Rectangle<float> (6.0f, (float) height - 38.0f, (float) width - 12.0f, 16.0f), juce::Justification::centredRight, true);
+    }
     drawTrackLabels (g);
     drawNotification (g);
 }
@@ -139,13 +149,29 @@ void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
 
 void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
 {
-    // A title (utils.show_title) and a value (utils.show_value) for each encoder, and a bar with its position
+    // What the upper row buttons do (they are above the display), then a title (utils.show_title) and a value
+    // (utils.show_value) for each encoder, and a bar with its position
+    const bool hasUpperRow = std::any_of (upperRowLabels.begin(), upperRowLabels.end(), [] (const auto& label) { return label.isNotEmpty(); });
+    const float top = hasUpperRow ? 18.0f : 0.0f;
+    for (int i = 0; i < 8 && hasUpperRow; ++i)
+    {
+        if (upperRowLabels[(size_t) i].isEmpty())
+            continue;
+        const auto area = juce::Rectangle<float> (partWidth * (float) i + 2.0f, 0.0f, partWidth - 4.0f, 15.0f);
+        g.setColour (ShepherdColours::grayDark);
+        g.fillRect (area);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText (upperRowLabels[(size_t) i], area, juce::Justification::centred, true);
+    }
     for (int i = 0; i < 8; ++i)
     {
         const auto& knob = knobs[(size_t) i];
         if (knob.title.isEmpty())
             continue;
         const float x = partWidth * (float) i;
+        juce::Graphics::ScopedSaveState saved (g);
+        g.addTransform (juce::AffineTransform::translation (0.0f, top));
         g.setColour (ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions ((float) height / 12.0f)));
         g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 6.0f, partWidth - 6.0f, 18.0f), juce::Justification::centredLeft, true);

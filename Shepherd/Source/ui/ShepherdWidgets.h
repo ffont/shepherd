@@ -71,6 +71,7 @@ public:
     std::function<void (bool)> onPressedChanged;
 
     void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
+    const juce::String& getLabel() const { return label; }
     void setLed (juce::Colour newColour, bool shouldPulse = false);
     void setLabelColour (juce::Colour colour) { if (colour != labelColour) { labelColour = colour; repaint(); } }
     void setEnabledLook (bool enabled) { if (enabled != enabledLook) { enabledLook = enabled; repaint(); } }
@@ -145,6 +146,22 @@ public:
     virtual void knobIncrement (int /*knob*/, int /*increment*/) {}
     virtual void knobTapped (int /*knob*/) {}
 
+    /** The buttons of the sheet that a Push 2's upper row presses (below the encoders; nullptr: none). */
+    virtual std::array<LedButton*, 8> getUpperRowButtons() { return {}; }
+
+    /** A sheet can use a Push 2's pads (e.g. the clip editor's step editor). Rows from the top. */
+    struct PadLed { juce::Colour colour = ShepherdColours::black; bool pulse = false; };
+    virtual bool usesPads() const { return false; }
+    virtual std::array<std::array<PadLed, 8>, 8> getPads() { return {}; }  // [row][column]
+    virtual void padPressed (int /*column*/, int /*row*/, int /*velocity*/, bool /*longPress*/) {}
+    /** Up/Down/Left/Right (dx, dy: -1, 0 or 1). Returns false if the sheet doesn't use them. */
+    virtual bool arrowPressed (int /*dx*/, int /*dy*/, bool /*shift*/) { return false; }
+    /** A sheet's button for one of a Push 2's buttons ("double", "quantize", "delete", "record", "clip"), if any. */
+    virtual LedButton* getPushActionButton (const juce::String& /*name*/) { return nullptr; }
+
+    /** Whether a Push 2 is connected (e.g. to show what its pads show). */
+    void setPushConnected (bool connected) { if (connected != pushConnected) { pushConnected = connected; repaint(); } }
+
     void paint (juce::Graphics& g) override
     {
         g.setColour (ShepherdColours::panel.darker (0.3f));
@@ -152,6 +169,9 @@ public:
         g.setColour (ShepherdColours::control);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (-8.0f), 10.0f, 1.0f);
     }
+
+protected:
+    bool pushConnected = false;
 };
 
 

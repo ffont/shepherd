@@ -269,9 +269,19 @@ controller sends). It does not need the Push2Controller or the WebSocket server.
   open the track panel) and the master volume and output level. While it is open the knobs set the track volumes.
 - Push 2 (for now, the Push 2 simulator: View > Push 2 Simulator, macOS only): the app is also controlled from a Push 2,
   as with the Python controller. Its buttons do what the window's buttons do (Play, Record, Metronome, Fixed Length,
-  Setup, Delete, Double Loop, Quantize, Undo, Duplicate, Note: Keys, Mix: Mixer; the lower row selects tracks; the scene
-  buttons play scenes; Tap Tempo), its pads trigger and edit clips (long press), its encoders are the knobs (Shift +
-  touch taps a knob), the tempo encoder sets the tempo (Shift: meter) and the master encoder the master volume. Its pads
+  Setup, Delete, Double Loop, Quantize, Undo, Duplicate, Mix: Mixer; the lower row selects tracks; the scene buttons play
+  scenes; Tap Tempo), its pads trigger and edit clips (long press), its encoders are the knobs (Shift + touch taps a
+  knob), the tempo encoder sets the tempo (Shift: meter) and the master encoder the master volume. The upper row are the
+  buttons of what is open (clip editor: play, record, quantize, double, clear, undo, delete note, generate; mixer: mute;
+  setup page: save and load; otherwise: play/stop the clips of the selected scene), labelled on the display. Note plays
+  notes with the pads (the selected track plays them, clips recording record them), cycling the modes of the Python
+  controller: melodic (rows a fourth apart, the root note in the track colour and the scale's notes in white; Octave
+  up/down, Shift: semitones; Scale changes the scale), rhythmic (a 4x4 drum grid and three more banks) and slices
+  (groups of 16 notes; Octave moves them); Session goes back to the clips. Accent: fixed velocity on/off. While the clip
+  editor is open, the pads are a step editor of the clip (as the Python controller's clip edit mode): 8 notes by 8 grid
+  steps (shown on the piano roll); tap an empty pad to add a note, tap a note to remove it, long press it to edit it
+  with the knobs; Up/Down and Left/Right move the pads over the clip; Double, Quantize, Delete, Record act on the clip
+  and Clip opens the generator. Its pads
   and buttons show the same colours, and its display shows the full Push 2 display of the Python controller (the clips
   playing with their notes and position, the knobs' values in the other pages, and the track names), which has more
   than the slim display of the window. The simulator (adapted from push2-python's) runs in a window of the app and speaks

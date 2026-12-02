@@ -99,6 +99,8 @@ public:
         update();
     }
 
+    LedButton* getMuteButton() { return track >= 0 ? &muteButton : nullptr; }
+
     void update()
     {
         float db = 0.0f;
@@ -264,6 +266,14 @@ void MixerPanel::knobIncrement (int knob, int increment)
     const float db = juce::jmax (minimumDb, (float) engine.getTrackAudioState (knob, false).getProperty (TrackAudioIDs::gain, 0.0f));
     const float newDb = dbForPosition (positionForDb (db) + 0.01f * (float) increment);
     engine.setGain (knob, newDb <= minimumDb + 0.05f ? -100.0f : std::round (newDb * 10.0f) / 10.0f);
+}
+
+std::array<LedButton*, 8> MixerPanel::getUpperRowButtons()
+{
+    std::array<LedButton*, 8> buttons {};
+    for (int t = 0; t < juce::jmin (8, strips.size() - 1); ++t)
+        buttons[(size_t) t] = strips[t]->getMuteButton();
+    return buttons;
 }
 
 void MixerPanel::knobTapped (int knob)

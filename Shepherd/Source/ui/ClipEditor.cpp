@@ -81,8 +81,129 @@ void ClipEditor::setClip (int trackIndex, int sceneIndex)
         viewScale = 0.0;
         needsCentring = true;
         centreViewOnNotes();
+        fitPadsToNotes();
     }
     update();
+}
+
+//==============================================================================
+// Push 2 step editor (Push2Controller's ClipEditMode)
+
+void ClipEditor::fitPadsToNotes()
+{
+    // The lowest note of the clip at the bottom, from its start
+    const auto notes = ClipInfo::getNoteEvents (clipState());
+    padsLowestNote = 64;
+    if (! notes.empty())
+    {
+        padsLowestNote = 127;
+        for (const auto& note : notes)
+            padsLowestNote = juce::jmin (padsLowestNote, note.midiNote);
+    }
+    padsLowestNote = juce::jlimit (0, 120, padsLowestNote);
+    padsBeatOffset = 0.0;
+}
+
+std::vector<NoteEvent> ClipEditor::notesInPad (int column, int row) const
+{
+    const int midiNote = padsLowestNote + (7 - row);
+    const double start = padsBeatOffset + column * padStep(), end = start + padStep();
+    std::vector<NoteEvent> found;
+    for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+        if (note.midiNote == midiNote && note.timestamp >= start - 1.0e-6 && note.timestamp < end - 1.0e-6)
+            found.push_back (note);
+    return found;
+}
+
+std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getPads()
+{
+    std::array<std::array<PadLed, 8>, 8> pads {};
+    const auto info = clipInfo();
+    const auto trackColour = ShepherdColours::trackColour (track);
+    const double step = padStep();
+    struct Shown { int row, column, numPads; bool selected; };
+    std::vector<Shown> shown;
+    for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+    {
+        if (note.midiNote < padsLowestNote || note.midiNote >= padsLowestNote + 8)
+            continue;
+        double duration = note.duration;
+        if (duration < 0.0)
+            duration += info.length;
+        shown.push_back ({ 7 - (note.midiNote - padsLowestNote), (int) std::floor ((note.timestamp - padsBeatOffset) / step + 1.0e-6),
+                           juce::jmax (1, (int) std::ceil (duration / step - 1.0e-6)), note.uuid == selectedNote });
+    }
+    // The rest of each note first (darker), then the first pads on top (so that overlapping notes show where they start)
+    for (const auto& note : shown)
+        for (int i = 1; i < note.numPads; ++i)
+            if (juce::isPositiveAndBelow (note.column + i, 8))
+                pads[(size_t) note.row][(size_t) (note.column + i)] = { note.selected ? ShepherdColours::grayDark : ShepherdColours::darker1 (trackColour), false };
+    for (const auto& note : shown)
+        if (juce::isPositiveAndBelow (note.column, 8))
+            pads[(size_t) note.row][(size_t) note.column] = { note.selected ? ShepherdColours::white : trackColour, note.selected };
+    // The playhead
+    if (info.playing && info.length > 0.0)
+    {
+        const int column = (int) std::floor ((info.playhead - padsBeatOffset) / step);
+        if (juce::isPositiveAndBelow (column, 8))
+            for (auto& row : pads)
+                row[(size_t) column] = { ShepherdColours::white, false };
+    }
+    return pads;
+}
+
+void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
+{
+    const auto notes = notesInPad (column, row);
+    if (! notes.empty())
+    {
+        if (longPress)
+            selectNote (selectedNote == notes.front().uuid ? juce::String() : notes.front().uuid);  // Edit the note (knobs)
+        else if (mode == Mode::note)
+            selectNote ({});  // Leave the note's edition
+        else
+            for (const auto& note : notes)
+                removeNote (note.uuid);
+    }
+    else if (mode == Mode::note)
+    {
+        selectNote ({});
+    }
+    else
+    {
+        const int midiNote = padsLowestNote + (7 - row);
+        addNote (midiNote, padsBeatOffset + column * padStep(), padStep(), (float) juce::jlimit (1, 127, velocity) / 127.0f);
+    }
+    update();
+}
+
+bool ClipEditor::arrowPressed (int dx, int dy, bool shift)
+{
+    if (dy != 0)
+    {
+        padsLowestNote = juce::jlimit (0, 120, padsLowestNote + dy * (shift ? 1 : 7));
+        if (notify)
+            notify ("Pads: notes " + noteName (padsLowestNote) + " to " + noteName (padsLowestNote + 7));
+    }
+    if (dx != 0)
+    {
+        const double maximum = juce::jmax (0.0, length() - padStep());
+        padsBeatOffset = juce::jlimit (0.0, maximum, padsBeatOffset + dx * padStep());
+        if (notify)
+            notify ("Pads: beats " + juce::String (padsBeatOffset, 2) + " to " + juce::String (padsBeatOffset + 8 * padStep(), 2));
+    }
+    roll.repaint();
+    return true;
+}
+
+LedButton* ClipEditor::getPushActionButton (const juce::String& name)
+{
+    if (name == "double") return &doubleButton;
+    if (name == "quantize") return &quantizeButton;
+    if (name == "delete") return &clearButton;
+    if (name == "record") return &recordButton;
+    if (name == "clip") return &generateButton;
+    return nullptr;
 }
 
 juce::ValueTree ClipEditor::clipState() const
@@ -230,6 +351,7 @@ void ClipEditor::generateSequence()
     clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, { juce::JSON::toString (juce::var (sequence), true) });
     selectNote ({});
     centreViewOnNotes();
+    fitPadsToNotes();
     if (notify)
         notify ("Generated a new sequence");
 }
@@ -560,6 +682,21 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             g.setColour (ShepherdColours::white);
             g.fillRect (x - 1.0f, area.getY(), 2.0f, area.getHeight());
         }
+    }
+
+    // With a Push 2: the area its pads show (8 notes by 8 grid steps)
+    if (owner.pushConnected)
+    {
+        const float x1 = xForBeat (owner.padsBeatOffset), x2 = xForBeat (owner.padsBeatOffset + 8.0 * owner.padStep());
+        const float y1 = yForNote (owner.padsLowestNote + 7), y2 = yForNote (owner.padsLowestNote - 1);
+        const auto area = juce::Rectangle<float>::leftTopRightBottom (juce::jmax (x1, rollArea().getX()), y1, x2, y2);
+        g.setColour (ShepherdColours::white.withAlpha (0.06f));
+        g.fillRect (area);
+        g.setColour (ShepherdColours::white.withAlpha (0.5f));
+        const float dashes[] = { 4.0f, 3.0f };
+        for (const auto& line : { juce::Line<float> (area.getTopLeft(), area.getTopRight()), juce::Line<float> (area.getTopRight(), area.getBottomRight()),
+                                  juce::Line<float> (area.getBottomRight(), area.getBottomLeft()), juce::Line<float> (area.getBottomLeft(), area.getTopLeft()) })
+            g.drawDashedLine (line, dashes, 2, 1.0f);
     }
 }
 

@@ -11,6 +11,33 @@
 
 using namespace ShepherdUIHelpers;
 
+namespace MidiNoteNames
+{
+    /** Note 60 is C3 (as the Python controller and the clip editor). */
+    inline juce::String name (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 3); }
+    inline juce::String pitchClass (int note) { return juce::MidiMessage::getMidiNoteName (note, true, false, 3); }
+}
+
+/** The scales of the Push 2 melodic mode (the notes in the scale are white, the others off). The Python controller had
+    the major scale only; Scale cycles them. */
+struct PushScales
+{
+    juce::String name;
+    std::vector<int> intervals;
+    bool contains (int relativeNote) const { return std::find (intervals.begin(), intervals.end(), relativeNote) != intervals.end(); }
+
+    static const std::vector<PushScales>& all()
+    {
+        static const std::vector<PushScales> scales {
+            { "Major", { 0, 2, 4, 5, 7, 9, 11 } }, { "Minor", { 0, 2, 3, 5, 7, 8, 10 } },
+            { "Dorian", { 0, 2, 3, 5, 7, 9, 10 } }, { "Mixolydian", { 0, 2, 4, 5, 7, 9, 10 } },
+            { "Harmonic minor", { 0, 2, 3, 5, 7, 8, 11 } }, { "Major pentatonic", { 0, 2, 4, 7, 9 } },
+            { "Minor pentatonic", { 0, 3, 5, 7, 10 } }, { "Blues", { 0, 3, 5, 6, 7, 10 } },
+            { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } } };
+        return scales;
+    }
+};
+
 //==============================================================================
 // ClipGrid
 
@@ -469,6 +496,7 @@ void ShepherdUI::openClipEditor (int track, int scene)
 void ShepherdUI::timerCallback()
 {
     grid.checkLongPresses();
+    checkPushPadLongPresses();
     if (sheet != nullptr)
         sheet->update();
     update();
@@ -603,8 +631,51 @@ void ShepherdUI::update()
 
 void ShepherdUI::setUpPush()
 {
-    push.onPadPressed = [this] (int track, int scene, int) { grid.padDown (track, scene, 10000 + track + 8 * scene); };
-    push.onPadReleased = [this] (int track, int scene) { grid.padUp (10000 + track + 8 * scene); };
+    push.onPadPressed = [this] (int track, int scene, int velocity)
+    {
+        const int pad = track + 8 * scene;
+        if (getPadsSheet() != nullptr)
+        {
+            // The sheet's pads: a tap when released, or a long press (checkPushPadLongPresses)
+            sheetPadPresses[pad] = { nowSeconds(), velocity, false };
+            return;
+        }
+        if (pushPadMode == PushPadMode::clips)
+        {
+            grid.padDown (track, scene, 10000 + pad);
+            return;
+        }
+        // A note, played as the on-screen keyboard's (the selected track plays it, clips recording record it)
+        const int note = pushPadNote (track, scene);
+        if (! juce::isPositiveAndBelow (note, 128))
+            return;
+        pushPadNotesPlaying[pad] = note;
+        sequencer.addOnScreenKeyboardMessage (juce::MidiMessage::noteOn (1, note, (juce::uint8) juce::jlimit (1, 127, velocity)));
+        update();
+    };
+    push.onPadReleased = [this] (int track, int scene)
+    {
+        const int pad = track + 8 * scene;
+        if (const auto it = pushPadNotesPlaying.find (pad); it != pushPadNotesPlaying.end())
+        {
+            // Released after the mode changed too: its note off
+            sequencer.addOnScreenKeyboardMessage (juce::MidiMessage::noteOff (1, it->second));
+            pushPadNotesPlaying.erase (it);
+            update();
+            return;
+        }
+        if (const auto it = sheetPadPresses.find (pad); it != sheetPadPresses.end())
+        {
+            const auto press = it->second;
+            sheetPadPresses.erase (it);
+            if (! press.longPressed)
+                if (auto* padsSheet = getPadsSheet())
+                    padsSheet->padPressed (track, scene, press.velocity, false);
+            update();
+            return;
+        }
+        grid.padUp (10000 + pad);
+    };
     push.onButtonPressed = [this] (int cc) { pushButtonPressed (cc); };
     push.onButtonReleased = [this] (int cc) { pushButtonReleased (cc); };
     push.onEncoderRotated = [this] (int encoder, int increment) { pushEncoderRotated (encoder, increment); };
@@ -630,7 +701,6 @@ LedButton* ShepherdUI::ledButtonForPushButton (int cc)
         case Push2::quantize:     return &quantizeButton;
         case Push2::undo:         return &undoButton;
         case Push2::duplicate:    return &duplicateButton;
-        case Push2::note:         return &keysButton;
         case Push2::mix:          return &mixerButton;
         default: break;
     }
@@ -641,8 +711,78 @@ LedButton* ShepherdUI::ledButtonForPushButton (int cc)
 
 void ShepherdUI::pushButtonPressed (int cc)
 {
-    // The same as pressing the button of the window
-    if (auto* button = ledButtonForPushButton (cc))
+    const bool shift = push.isButtonPressed (Push2::shift);
+    if (cc >= Push2::upperRow1 && cc < Push2::upperRow1 + 8)
+    {
+        pushUpperRowPressed (cc - Push2::upperRow1, true);
+        update();
+        return;
+    }
+    switch (cc)
+    {
+        case Push2::note:
+            // Melodic -> rhythmic -> slices -> melodic (from the clips: the last note mode)
+            setPushPadMode (pushPadMode == PushPadMode::clips ? lastPushNoteMode
+                          : pushPadMode == PushPadMode::melodic ? PushPadMode::rhythmic
+                          : pushPadMode == PushPadMode::rhythmic ? PushPadMode::slices : PushPadMode::melodic);
+            update();
+            return;
+        case Push2::session:
+            setPushPadMode (pushPadMode == PushPadMode::clips ? lastPushNoteMode : PushPadMode::clips);
+            update();
+            return;
+        case Push2::octaveUp:
+        case Push2::octaveDown:
+        {
+            const int direction = cc == Push2::octaveUp ? 1 : -1;
+            if (pushPadMode == PushPadMode::melodic)
+            {
+                // Octaves (Shift: semitones)
+                melodicRootNote = juce::jlimit (0, 127 - 39, melodicRootNote + direction * (shift ? 1 : 12));
+                notify ((shift ? "Root note: " : juce::String (direction > 0 ? "Octave up: " : "Octave down: "))
+                        + MidiNoteNames::name (pushPadNote (0, 7)) + " to " + MidiNoteNames::name (pushPadNote (7, 0)));
+            }
+            else if (pushPadMode == PushPadMode::slices)
+            {
+                sliceStartNote = juce::jlimit (0, 128 - 64, sliceStartNote + direction * 16);
+                notify ("MIDI notes range: " + juce::String (pushPadNote (0, 7)) + " to " + juce::String (pushPadNote (7, 0)));
+            }
+            update();
+            return;
+        }
+        case Push2::up:
+        case Push2::down:
+        case Push2::left:
+        case Push2::right:
+            if (auto* padsSheet = getPadsSheet())
+            {
+                padsSheet->arrowPressed (cc == Push2::left ? -1 : cc == Push2::right ? 1 : 0, cc == Push2::up ? 1 : cc == Push2::down ? -1 : 0, shift);
+                update();
+            }
+            return;
+        case Push2::accent:
+        {
+            // Fixed velocity (127) on/off
+            const bool on = (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0;
+            sequencer.performAction (ACTION_ADDRESS_SETTINGS_FIXED_VELOCITY, { on ? "-1" : "127" });
+            notify (juce::String ("Fixed velocity: ") + (on ? "Off" : "On"));
+            update();
+            return;
+        }
+        case Push2::scale:
+            if (pushPadMode == PushPadMode::melodic)
+            {
+                scaleIndex = (scaleIndex + (shift ? (int) PushScales::all().size() - 1 : 1)) % (int) PushScales::all().size();
+                notify ("Scale: " + MidiNoteNames::pitchClass (melodicRootNote) + " " + PushScales::all()[(size_t) scaleIndex].name);
+                update();
+            }
+            return;
+        default: break;
+    }
+    // The same as pressing the button of the window (or of the open sheet, e.g. the clip editor's Double)
+    if (auto* sheetButton = sheetButtonForPushButton (cc))
+        sheetButton->press();
+    else if (auto* button = ledButtonForPushButton (cc))
         button->press();
     else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8)
         trackButtons[(size_t) (cc - Push2::lowerRow1)].press();
@@ -668,7 +808,15 @@ void ShepherdUI::pushButtonPressed (int cc)
 
 void ShepherdUI::pushButtonReleased (int cc)
 {
-    if (auto* button = ledButtonForPushButton (cc))
+    if (cc >= Push2::upperRow1 && cc < Push2::upperRow1 + 8)
+    {
+        pushUpperRowPressed (cc - Push2::upperRow1, false);
+        update();
+        return;
+    }
+    if (auto* sheetButton = sheetButtonForPushButton (cc))
+        sheetButton->release();
+    else if (auto* button = ledButtonForPushButton (cc))
         button->release();
     else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8)
         trackButtons[(size_t) (cc - Push2::lowerRow1)].release();
@@ -709,12 +857,184 @@ void ShepherdUI::pushEncoderRotated (int encoder, int increment)
 
 void ShepherdUI::updatePushPads (const std::array<std::array<ClipGrid::Pad, 8>, 8>& pads)
 {
+    std::optional<std::array<std::array<BottomSheet::PadLed, 8>, 8>> sheetPads;
+    if (auto* padsSheet = getPadsSheet())
+        sheetPads = padsSheet->getPads();
     for (int scene = 0; scene < 8; ++scene)
         for (int track = 0; track < 8; ++track)
         {
+            if (pushPadMode != PushPadMode::clips)
+            {
+                push.setPadColour (track, scene, pushNotePadColour (track, scene));
+                continue;
+            }
+            if (sheetPads.has_value())
+            {
+                const auto& led = (*sheetPads)[(size_t) scene][(size_t) track];
+                push.setPadColour (track, scene, led.colour, led.pulse);
+                continue;
+            }
             const auto& pad = pads[(size_t) scene][(size_t) track];
             push.setPadColour (track, scene, pad.colour, pad.pulse);
         }
+}
+
+BottomSheet* ShepherdUI::getPadsSheet() const
+{
+    if (pushPadMode == PushPadMode::clips && page == Page::session && sheet != nullptr && sheet->usesPads())
+        return sheet.get();
+    return nullptr;
+}
+
+void ShepherdUI::checkPushPadLongPresses()
+{
+    auto* padsSheet = getPadsSheet();
+    for (auto& [pad, press] : sheetPadPresses)
+    {
+        if (padsSheet != nullptr && ! press.longPressed && nowSeconds() - press.time >= LedButton::longPressSeconds)
+        {
+            press.longPressed = true;
+            padsSheet->padPressed (pad % 8, pad / 8, press.velocity, true);
+            update();
+        }
+    }
+}
+
+LedButton* ShepherdUI::sheetButtonForPushButton (int cc) const
+{
+    if (sheet == nullptr || page != Page::session)
+        return nullptr;
+    switch (cc)
+    {
+        case Push2::doubleLoop:   return sheet->getPushActionButton ("double");
+        case Push2::quantize:     return sheet->getPushActionButton ("quantize");
+        case Push2::deleteButton: return sheet->getPushActionButton ("delete");
+        case Push2::record:       return sheet->getPushActionButton ("record");
+        case Push2::clip:         return sheet->getPushActionButton ("clip");
+        default: break;
+    }
+    return nullptr;
+}
+
+void ShepherdUI::setPushPadMode (PushPadMode newMode)
+{
+    if (newMode == pushPadMode)
+        return;
+    pushPadMode = newMode;
+    if (newMode != PushPadMode::clips)
+        lastPushNoteMode = newMode;
+    notify (pushPadModeText());
+}
+
+int ShepherdUI::pushPadNote (int track, int scene) const
+{
+    // As MelodicMode, RhythmicMode and SliceNotesMode (pad_ij: row i from the top, column j)
+    const int i = scene, j = track;
+    switch (pushPadMode)
+    {
+        case PushPadMode::melodic: return melodicRootNote + (7 - i) * 5 + j;  // Rows a fourth apart
+        case PushPadMode::rhythmic:
+        {
+            // The 4x4 grid at the bottom left (36..51, as drum racks), then 3 more banks of 16
+            static const int matrix[8][8] = {
+                { 64, 65, 66, 67, 96, 97, 98, 99 }, { 60, 61, 62, 63, 92, 93, 94, 95 },
+                { 56, 57, 58, 59, 88, 89, 90, 91 }, { 52, 53, 54, 55, 84, 85, 86, 87 },
+                { 48, 49, 50, 51, 80, 81, 82, 83 }, { 44, 45, 46, 47, 76, 77, 78, 79 },
+                { 40, 41, 42, 43, 72, 73, 74, 75 }, { 36, 37, 38, 39, 68, 69, 70, 71 } };
+            return matrix[i][j];
+        }
+        case PushPadMode::slices: return sliceStartNote + 8 * (7 - i) + j;
+        case PushPadMode::clips: break;
+    }
+    return -1;
+}
+
+juce::Colour ShepherdUI::pushNotePadColour (int track, int scene) const
+{
+    const int note = pushPadNote (track, scene);
+    for (const auto& playing : pushPadNotesPlaying)
+        if (playing.second == note)
+            return ShepherdColours::green;  // NOTE_ON_COLOR
+    const auto trackColour = ShepherdColours::trackColour (selectedTrack);
+    switch (pushPadMode)
+    {
+        case PushPadMode::melodic:
+        {
+            // The root notes in the track colour, the other notes of the scale white, the ones out of it off
+            const int relative = ((note - melodicRootNote) % 12 + 12) % 12;
+            if (relative == 0)
+                return trackColour;
+            return PushScales::all()[(size_t) scaleIndex].contains (relative) ? ShepherdColours::white : ShepherdColours::black;
+        }
+        case PushPadMode::rhythmic:
+            return scene >= 4 && track < 4 ? trackColour : ShepherdColours::grayLight;
+        case PushPadMode::slices:
+            return (note / 16) % 2 == 0 ? trackColour : ShepherdColours::white;
+        case PushPadMode::clips: break;
+    }
+    return ShepherdColours::black;
+}
+
+juce::String ShepherdUI::pushPadModeText() const
+{
+    switch (pushPadMode)
+    {
+        case PushPadMode::melodic:
+            return "Melodic: " + MidiNoteNames::name (pushPadNote (0, 7)) + " to " + MidiNoteNames::name (pushPadNote (7, 0)) + ", "
+                   + MidiNoteNames::pitchClass (melodicRootNote)
+                   + " " + PushScales::all()[(size_t) scaleIndex].name;
+        case PushPadMode::rhythmic: return "Rhythmic: notes 36 to 99";
+        case PushPadMode::slices: return "Slices: notes " + juce::String (sliceStartNote) + " to " + juce::String (sliceStartNote + 63);
+        case PushPadMode::clips: break;
+    }
+    return "Clips";
+}
+
+void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
+{
+    // The sheet's buttons (clip editor, mixer); otherwise, in the setup page, tap the knob above; in the session page,
+    // play/stop the clip of the track in the selected scene
+    if (sheet != nullptr && page == Page::session)
+    {
+        if (auto* button = sheet->getUpperRowButtons()[(size_t) index])
+            pressed ? button->press() : button->release();
+        return;
+    }
+    if (! pressed)
+        return;
+    if (page == Page::setup)
+    {
+        knobTapped (index);
+        return;
+    }
+    const auto clip = ShepherdModel::getClip (state(), index, selectedScene);
+    if (clip.isValid() && ! ClipInfo::fromState (clip).isEmpty())
+        clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, index, selectedScene);
+}
+
+std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
+{
+    std::array<juce::String, 8> labels;
+    if (sheet != nullptr && page == Page::session)
+    {
+        const auto buttons = sheet->getUpperRowButtons();
+        for (size_t i = 0; i < buttons.size(); ++i)
+            if (buttons[i] != nullptr)
+                labels[i] = buttons[i]->getLabel().replace ("\n", " ");
+        // Mixer: the mute buttons
+        if (isMixerOpen())
+            for (auto& label : labels)
+                if (label.isNotEmpty())
+                    label = "Mute";
+    }
+    else if (page == Page::setup)
+    {
+        const auto knobs = getSetupKnobs();
+        for (size_t i = 0; i < knobs.size(); ++i)
+            if (knobs[i].title.startsWith ("SAVE") || knobs[i].title.startsWith ("LOAD"))
+                labels[i] = knobs[i].title.startsWith ("SAVE") ? "Save" : "Load";
+    }
+    return labels;
 }
 
 void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInfo)
@@ -730,21 +1050,65 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     };
     for (int cc : { (int) Push2::play, (int) Push2::record, (int) Push2::metronome, (int) Push2::fixedLength, (int) Push2::setup,
                     (int) Push2::deleteButton, (int) Push2::doubleLoop, (int) Push2::quantize, (int) Push2::undo,
-                    (int) Push2::duplicate, (int) Push2::note, (int) Push2::mix })
-        if (auto* button = ledButtonForPushButton (cc))
+                    (int) Push2::duplicate, (int) Push2::mix })
+        if (auto* button = sheetButtonForPushButton (cc) != nullptr ? sheetButtonForPushButton (cc) : ledButtonForPushButton (cc))
             push.setButtonColour (cc, pushColour (button->isPressed() ? ShepherdColours::white : button->getLed()), button->isPulsing());
+    if (auto* clipButton = sheetButtonForPushButton (Push2::clip))
+        push.setButtonColour (Push2::clip, pushColour (clipButton->isPressed() ? ShepherdColours::white : clipButton->getLed()));
+    else
+        push.setButtonColour (Push2::clip, ShepherdColours::black);
+    for (int cc : { (int) Push2::up, (int) Push2::down, (int) Push2::left, (int) Push2::right })
+        push.setButtonColour (cc, getPadsSheet() != nullptr ? ShepherdColours::white : ShepherdColours::black);
     for (int scene = 0; scene < 8; ++scene)
         push.setButtonColour (Push2::sceneButton (scene), scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
     const int numTracks = (int) ShepherdModel::getTracks (state()).size();
+    const auto upperRowButtons = sheet != nullptr && page == Page::session ? sheet->getUpperRowButtons() : std::array<LedButton*, 8> {};
+    const auto upperRowLabels = getPushUpperRowLabels();
     for (int t = 0; t < 8; ++t)
     {
-        // The lower row: the track colours (as TrackSelectionMode; the display shows the selected one); the upper row: off
-        const auto colour = t >= numTracks ? ShepherdColours::black : ShepherdColours::trackColour (t);
-        push.setButtonColour (Push2::lowerRow1 + t, colour);
-        push.setButtonColour (Push2::upperRow1 + t, ShepherdColours::black);
+        // The lower row: the track colours (as TrackSelectionMode; the display shows the selected one)
+        push.setButtonColour (Push2::lowerRow1 + t, t >= numTracks ? ShepherdColours::black : ShepherdColours::trackColour (t));
+        // The upper row: the sheet's buttons, the setup page's taps, or the clips of the selected scene
+        juce::Colour upper = ShepherdColours::black;
+        bool upperPulse = false;
+        if (sheet != nullptr && page == Page::session)
+        {
+            if (auto* button = upperRowButtons[(size_t) t])
+            {
+                upper = pushColour (button->isPressed() ? ShepherdColours::white : button->getLed());
+                upperPulse = button->isPulsing();
+            }
+        }
+        else if (page == Page::setup)
+        {
+            upper = upperRowLabels[(size_t) t].isNotEmpty() ? ShepherdColours::white : ShepherdColours::black;
+        }
+        else if (t < numTracks)
+        {
+            const auto clipState = ShepherdModel::getClip (state(), t, selectedScene);
+            const auto clip = ClipInfo::fromState (clipState);
+            if (clipState.isValid() && ! clip.isEmpty())
+            {
+                upper = clip.playing || clip.cuedToPlay ? ShepherdColours::trackColour (t) : ShepherdColours::darker1 (ShepherdColours::trackColour (t));
+                upperPulse = clip.cuedToPlay || clip.cuedToStop;
+            }
+        }
+        push.setButtonColour (Push2::upperRow1 + t, upper, upperPulse);
     }
+    // Pad modes and the note modes' buttons
+    const bool noteMode = pushPadMode != PushPadMode::clips;
+    push.setButtonColour (Push2::note, noteMode ? ShepherdColours::white : ShepherdColours::grayDark);
+    push.setButtonColour (Push2::session, noteMode ? ShepherdColours::grayDark : ShepherdColours::white);
+    const bool octaves = pushPadMode == PushPadMode::melodic || pushPadMode == PushPadMode::slices;
+    push.setButtonColour (Push2::octaveUp, octaves ? ShepherdColours::white : ShepherdColours::black);
+    push.setButtonColour (Push2::octaveDown, octaves ? ShepherdColours::white : ShepherdColours::black);
+    push.setButtonColour (Push2::scale, pushPadMode == PushPadMode::melodic ? ShepherdColours::white : ShepherdColours::black);
+    push.setButtonColour (Push2::accent, (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0 ? ShepherdColours::white : ShepherdColours::grayDark);
     for (int cc : { (int) Push2::shift, (int) Push2::tapTempo })
         push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
+
+    if (sheet != nullptr)
+        sheet->setPushConnected (push.isConnected());
 
     // The display (at most 20 frames per second)
     if (push.isConnected())
@@ -753,7 +1117,8 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         if (now - lastPushFrameTime >= 0.05)
         {
             lastPushFrameTime = now;
-            pushDisplay.update (state(), page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()), selectedTrack, knobInfo);
+            pushDisplay.update (state(), page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()), selectedTrack, knobInfo,
+                                upperRowLabels, noteMode ? pushPadModeText() : juce::String());
             push.sendDisplayFrame (pushDisplay.render());
         }
     }
@@ -1328,6 +1693,57 @@ void ShepherdUI::setUpDebugHooks()
    #if JUCE_MAC && JUCE_WEB_BROWSER
     // SHEPHERD_DEBUG_PUSH_TEST=1 (with SHEPHERD_DEBUG_PUSH_SIMULATOR=1): checks the link with the simulator from its page,
     // printing what it shows (colours of some pads and buttons, the display) and pressing some of its buttons
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_TEST", {}) == "editor")
+    {
+        // With SHEPHERD_DEBUG_EDIT_CLIP: the clip editor's step editor on the pads
+        const juce::String padsProbe = R"JS((() => {
+            const rows = [];
+            for (let i = 0; i < 8; i++) {
+                let row = '';
+                for (let j = 0; j < 8; j++) {
+                    const e = document.getElementById('nn' + (92 + j - 8 * i));
+                    const bg = e.style.backgroundColor;
+                    row += bg === 'transparent' || bg === '' ? '.' : bg === 'rgb(255, 255, 255)' ? (e.classList.contains('pulse') ? 'S' : 'W') : bg === 'rgb(255, 140, 0)' ? 'N' : 'n';
+                }
+                rows.push(row);
+            }
+            return rows.join(' ') + ' | up: ' + document.getElementById('cc46').style.backgroundColor + ', clip: ' + document.getElementById('cc113').style.backgroundColor;
+        })())JS";
+        auto padScript = [] (int note, bool down, bool up)
+        {
+            juce::String script = "(() => { const t = 'nn" + juce::String (note) + "', e = document.getElementById(t);";
+            if (down) script << " press(padsCurrentlyPressed, t, e);";
+            if (up) script << " release(padsCurrentlyPressed, t, e);";
+            return script + " return 'pad " + juce::String (note) + "'; })()";
+        };
+        auto run = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (int delay, juce::String script, juce::String label)
+        {
+            juce::Timer::callAfterDelay (delay, [safe, script, label]
+            {
+                if (safe == nullptr)
+                    return;
+                if (auto* window = dynamic_cast<Push2SimulatorWindow*> (safe->pushSimulator.get()))
+                    window->runScript (script, [safe, label] (const juce::String& result)
+                    {
+                        if (safe == nullptr)
+                            return;
+                        const auto notes = ClipInfo::getNoteEvents (ShepherdModel::getClip (safe->state(), 0, 0));
+                        std::cerr << "PUSHTEST " << label << ": " << result << " | notes in clip 1-1: " << notes.size() << std::endl;
+                    });
+            });
+        };
+        // Pad (column 7, top row) is note lowest+7 at step 7; nn36 is the bottom-left pad (lowest note, step 0)
+        run (4000, padsProbe, "pads");
+        run (4500, padScript (99, true, true), "tap empty top-right pad");
+        run (5200, padsProbe, "after adding");
+        run (5700, padScript (99, true, true), "tap it again");
+        run (6400, padsProbe, "after removing");
+        run (6900, padScript (36, true, false), "hold bottom-left pad");
+        run (7900, padScript (36, false, true), "release it");
+        run (8400, padsProbe, "after long press");
+        run (8900, "(() => { const e = document.getElementById('cc46'); press(buttonsCurrentlyPressed, 'cc46', e); release(buttonsCurrentlyPressed, 'cc46', e); return 'Up'; })()", "Up");
+        run (9500, padsProbe, "after Up");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_TEST", {}) == "1")
     {
         const juce::String probe = R"JS((() => {
@@ -1351,7 +1767,9 @@ void ShepherdUI::setUpDebugHooks()
                         std::cerr << "PUSHTEST " << label << ": " << result << " | app page: " << (safe != nullptr && safe->page == Page::setup ? "setup" : "session")
                                   << ", playing: " << (safe != nullptr && (bool) safe->session().getProperty (ShepherdIDs::playing, false) ? "yes" : "no")
                                   << ", bpm: " << (safe != nullptr ? (double) safe->session().getProperty (ShepherdIDs::bpm, 0.0) : 0.0)
-                                  << ", clip 1-2: " << (safe != nullptr ? (ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 1)).cuedToPlay ? "cued to play" : "not cued") : "") << std::endl;
+                                  << ", clip 1-2: " << (safe != nullptr ? (ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 1)).cuedToPlay ? "cued to play" : "not cued") : "")
+                                  << ", clip 1-1: " << (safe != nullptr ? (ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 0)).cuedToPlay ? "cued to play" : ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 0)).playing ? "playing" : "stopped") : "")
+                                  << ", pad notes held: " << (safe != nullptr ? (int) safe->pushPadNotesPlaying.size() : 0) << std::endl;
                     });
             });
         };
@@ -1362,6 +1780,21 @@ void ShepherdUI::setUpDebugHooks()
         run (7000, probe, "after Play");
         run (7500, "(() => { const e = document.getElementById('nn84'); press(padsCurrentlyPressed, 'nn84', e); release(padsCurrentlyPressed, 'nn84', e); sendMidi([0xB0, 71, 5]); return 'pad 1-2, encoder 1 +5'; })()", "Pad and encoder");
         run (8500, probe, "after pad and encoder");
+        const juce::String notesProbe = R"JS((() => {
+            const c = (id) => { const e = document.getElementById(id); return e ? e.style.backgroundColor + (e.classList.contains('pulse') ? ' pulse' : '') : null; };
+            return { pad_t1s8_root: c('nn36'), pad_t2s8: c('nn37'), pad_t2s7: c('nn45'), pad_t1s1: c('nn92'), note: c('cc50'), session: c('cc51'),
+                     octaveUp: c('cc55'), upper1: c('cc102'), upper2: c('cc103') };
+        })())JS";
+        run (9000, press ("cc30"), "Setup (back to session)");
+        run (9500, press ("cc50"), "Note");
+        run (10000, notesProbe, "melodic pads");
+        run (10500, "(() => { press(padsCurrentlyPressed, 'nn45', document.getElementById('nn45')); return 'holding pad nn45'; })()", "Hold pad");
+        run (11000, notesProbe, "while holding");
+        run (11500, "(() => { release(padsCurrentlyPressed, 'nn45', document.getElementById('nn45')); return 'released nn45'; })()", "Release pad");
+        run (12000, press ("cc51"), "Session");
+        run (12500, notesProbe, "clip pads again");
+        run (13000, press ("cc102"), "Upper row 1");
+        run (13800, notesProbe, "after upper row 1");
     }
    #endif
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MIXER", {}) == "1")
@@ -1443,7 +1876,8 @@ void ShepherdUI::setUpDebugHooks()
             stream.flush();
             // The Push 2 display
             safe->pushDisplay.update (safe->state(), safe->page == Page::session && ! (safe->sheet != nullptr && safe->sheet->usesKnobs()),
-                                      safe->selectedTrack, safe->getKnobs());
+                                      safe->selectedTrack, safe->getKnobs(), safe->getPushUpperRowLabels(),
+                                      safe->pushPadMode != PushPadMode::clips ? safe->pushPadModeText() : juce::String());
             juce::File pushFile (file.getSiblingFile (file.getFileNameWithoutExtension() + "-push2.png"));
             pushFile.deleteFile();
             juce::FileOutputStream pushStream (pushFile);

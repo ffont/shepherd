@@ -34,11 +34,14 @@
     A Push 2 controls it too (Push2Device; for now the Push 2 simulator, View
     menu on macOS): its buttons press the same buttons of the window (Play,
     Record, Metronome, Fixed Length, Setup, Delete, Double Loop, Quantize,
-    Undo, Duplicate, Note: Keys, Mix: Mixer, the lower row: the track
-    buttons, the scene buttons: the scenes), its pads the clips, its
-    encoders the knobs (Shift + touch: tap the knob), the tempo encoder the
-    tempo (Shift: meter), the master encoder the master volume, and Tap
-    Tempo the tempo. Its pads and buttons show the same colours, and its
+    Undo, Duplicate, Mix: Mixer, the lower row: the track buttons, the scene
+    buttons: the scenes), its pads the clips, its encoders the knobs (Shift +
+    touch: tap the knob), the tempo encoder the tempo (Shift: meter), the
+    master encoder the master volume, and Tap Tempo the tempo. Its upper row
+    presses the buttons of the open sheet (BottomSheet::getUpperRowButtons),
+    the setup page's save/load, or plays the clips of the selected scene.
+    Note turns the pads into notes (melodic, rhythmic and slices modes of the
+    Python controller), Session back to the clips. Its pads and buttons show the same colours, and its
     display shows the full Push 2 display of the Python controller
     (Push2DisplayRenderer: clips and track names), which has more than the
     slim display of the window.
@@ -152,6 +155,20 @@ private:
     void pushButtonReleased (int cc);
     void pushEncoderRotated (int encoder, int increment);
     LedButton* ledButtonForPushButton (int cc);
+    void pushUpperRowPressed (int index, bool pressed);
+    std::array<juce::String, 8> getPushUpperRowLabels();
+
+    // Push 2 pads: the clips, or notes (the modes of the Python controller: Note cycles melodic, rhythmic and slices,
+    // Session goes back to the clips). The notes go to the sequencer as the on-screen keyboard's.
+    enum class PushPadMode { clips, melodic, rhythmic, slices };
+    int pushPadNote (int track, int scene) const;  // In the current note mode
+    juce::Colour pushNotePadColour (int track, int scene) const;
+    juce::String pushPadModeText() const;
+    void setPushPadMode (PushPadMode newMode);
+    /** The open sheet that uses the pads (the clip editor's step editor), if the pads are not playing notes. */
+    BottomSheet* getPadsSheet() const;
+    void checkPushPadLongPresses();
+    LedButton* sheetButtonForPushButton (int cc) const;
 
     // Panels from the bottom
     void openClipEditor (int track, int scene);
@@ -209,6 +226,13 @@ private:
     std::unique_ptr<juce::DocumentWindow> pushSimulator;
     double lastPushFrameTime = 0.0;
     std::vector<double> tapTempoTimes;
+    PushPadMode pushPadMode = PushPadMode::clips, lastPushNoteMode = PushPadMode::melodic;
+    int melodicRootNote = 64;  // As the Python controller
+    int sliceStartNote = 0;
+    int scaleIndex = 0;
+    std::map<int, int> pushPadNotesPlaying;  // Pad (track + 8 * scene) -> note playing
+    struct SheetPadPress { double time = 0.0; int velocity = 127; bool longPressed = false; };
+    std::map<int, SheetPadPress> sheetPadPresses;  // Pads pressed in the sheet's pads (track + 8 * scene)
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;

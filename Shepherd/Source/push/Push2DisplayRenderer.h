@@ -12,7 +12,8 @@
       ClipTriggeringMode).
     - Other pages (setup, clip editor, track panel, mixer): a title and a value
       for each of the 8 encoders, with a bar for the values that have a
-      position.
+      position, and at the top what the upper row buttons do (if anything).
+    - Note modes (pads playing notes): the layout, its range and scale.
     - Track labels at the bottom (TrackSelectionMode): the output device of
       each track, "+" if it monitors its input; the selected track inverted.
     - Notifications (e.g. "Tempo: 120 bpm"), fading out in 3 seconds.
@@ -34,7 +35,8 @@ public:
     static constexpr int width = Push2::displayWidth, height = Push2::displayHeight;
 
     /** What to draw. showClips: the session page (otherwise, the knobs). */
-    void update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs);
+    void update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
+                 const std::array<juce::String, 8>& newUpperRowLabels = {}, const juce::String& newPadModeText = {});
     void showNotification (const juce::String& text);
 
     /** Renders a frame (reusing the same image). */
@@ -52,6 +54,8 @@ private:
     bool showClips = true;
     int selectedTrack = 0;
     std::array<PushDisplay::KnobInfo, 8> knobs;
+    std::array<juce::String, 8> upperRowLabels;
+    juce::String padModeText;
     juce::String notificationText;
     double notificationTime = 0.0;
     static constexpr double notificationSeconds = 3.0;

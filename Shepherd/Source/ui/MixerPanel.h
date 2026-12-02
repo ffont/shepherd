@@ -39,6 +39,8 @@ public:
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTapped (int knob) override;
+    /** Push 2 upper row: the mute buttons of the tracks. */
+    std::array<LedButton*, 8> getUpperRowButtons() override;
 
     static constexpr float minimumDb = -60.0f, maximumDb = 12.0f;
 
