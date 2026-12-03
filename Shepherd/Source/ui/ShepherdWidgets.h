@@ -132,7 +132,8 @@ class LedButton : public juce::Component,
 public:
     /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). If the label has a
         second line (e.g. "Quantize\n16th note"), it is drawn small below the icon. */
-    enum class Icon { none, play, stop, record, metronome, setup, keys, undo, doubleClip, deleteClip, quantize, duplicate, expand, collapse };
+    enum class Icon { none, play, stop, record, metronome, setup, keys, undo, redo, doubleClip, deleteClip, quantize, duplicate, expand, collapse,
+                      mixer, save, freeze, plugin };
 
     explicit LedButton (const juce::String& text = {}, Icon iconToUse = Icon::none) : label (text), icon (iconToUse) {}
 
@@ -184,6 +185,10 @@ public:
     std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
 
     void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
+    /** Recording in one of its clips: a red frame (glowing while cued to record, or freezing a clip: blue), and the
+        progress of the recording (0..1, -1: none, if it has no end) as a bar at the bottom. */
+    enum class Recording { none, cued, recording, freezing };
+    void setRecording (Recording newRecording, float newProgress);
 
     /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
     void press();
@@ -199,6 +204,8 @@ private:
     void timerCallback() override;
     juce::String name, output;
     juce::Colour colour = ShepherdColours::orange;
+    Recording recording = Recording::none;
+    float progress = -1.0f;
     bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false;
     double pressTime = 0.0;
 };

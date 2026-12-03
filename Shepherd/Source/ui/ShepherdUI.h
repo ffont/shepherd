@@ -143,10 +143,17 @@ private:
 
     void timerCallback() override;
     void update();
-    std::array<PushDisplay::KnobInfo, 8> getKnobs() const;
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() const;  // The Push 2's encoders
     std::array<PushDisplay::KnobInfo, 8> getSetupKnobs() const;
     void knobIncrement (int knob, int increment);
     void knobTapped (int knob);
+    // The window's knobs and display: the selected track's instrument controls (the clip editor's, while it is open)
+    std::array<PushDisplay::KnobInfo, 8> getAppKnobs() const;
+    void appKnobIncrement (int knob, int increment);
+    void appKnobTapped (int knob);
+    void undo();
+    void redo();
+    juce::String sessionTitle() const;
 
     void padTapped (int track, int scene);
     void sceneTapped (int scene);
@@ -222,7 +229,7 @@ private:
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
     // Modifier buttons: tap to latch them (until a clip is tapped), or hold them while tapping clips
-    enum class Modifier { none, record, clear, doubleClip, quantize, undo };
+    enum class Modifier { none, record, clear, doubleClip, quantize };
     Modifier activeModifier() const;
     void modifierUsed();
 
@@ -236,7 +243,6 @@ private:
     Page page = Page::session;
     int selectedTrack = 0, selectedScene = 0;
     int saveSlot = 0, loadSlot = 0;
-    juce::String currentSessionName { "0" };  // The file of the session (the sequencer loads "0" when it starts; empty: new)
 
     std::array<EncoderKnob, 8> knobs;
     PushDisplay display;
@@ -245,9 +251,12 @@ private:
     std::array<LedButton, 8> sceneButtons;
     using Icon = LedButton::Icon;
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, metronomeButton { "Metro", Icon::metronome };
-    LedButton fixedLengthButton { "Fixed" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
+    LedButton fixedLengthButton { "Fix len" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
     LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
-    LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer" };
+    LedButton redoButton { "Redo", Icon::redo };
+    LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer", Icon::mixer };
+    TappableLabel sessionLabel;  // The session (its number or name), a dot if modified. Tap: the setup panel
+    LedButton saveButton { "Save", Icon::save };
     TappableLabel tempoLabel, meterLabel;  // Tap: the tempo popup (tempo and meter)
     juce::Label positionLabel;
     Toast toast;

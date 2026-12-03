@@ -532,6 +532,12 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
     scanPlugins();
     state = sequencer.getState();
     state.addListener (this);
+    // Undo/redo changed the settings: the built-in effects take their parameters again
+    sequencer.onSessionRestored = [this]
+    {
+        builtInEffects.clear();
+        rebuild();
+    };
     rebuild();
     startTimerHz (10);
 }
@@ -540,6 +546,7 @@ TrackAudioEngine::~TrackAudioEngine()
 {
     stopTimer();
     state.removeListener (this);
+    sequencer.onSessionRestored = nullptr;
     std::vector<std::shared_ptr<TrackRender>> old;
     {
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());

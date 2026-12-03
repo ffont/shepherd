@@ -116,6 +116,22 @@ public:
         return juce::isPositiveAndBelow (note, 128) && (monitoredNotes[(size_t) (note / 32)].load (std::memory_order_relaxed) & (1u << (note % 32))) != 0;
     }
 
+    // Session history (message thread). The edits of the session (clips, notes, track names, audio settings, tempo...)
+    // are grouped (a change and the ones that follow it within a short time, or a whole recording) into steps that
+    // can be undone and redone, whoever made them (the native UI, a controller). Playback state, input monitoring and
+    // settings that are not part of the session's content are not edits.
+    bool canUndo() const { return ! undoStack.empty() || sessionEditPending; }
+    bool canRedo() const { return ! redoStack.empty(); }
+    bool undo();
+    bool redo();
+    /** Whether the session has changed since it was loaded or saved. */
+    bool isSessionModified() const { return sessionModified; }
+    /** The name of the session's file ("" for a new session that was never saved). */
+    juce::String getCurrentSessionName() const { return currentSessionName; }
+    void setCurrentSessionName (const juce::String& newName) { currentSessionName = newName; storeLastSessionName(); }
+    /** Called after undo/redo restored parts of the session (e.g. for the audio engine to apply its settings). */
+    std::function<void()> onSessionRestored;
+
     // Other useful public functions
     juce::File getDataLocation();
     bool shouldRenderWithInternalSynth() { return renderWithInternalSynth;}
@@ -225,6 +241,21 @@ private:
     juce::String lastMonitoredTrack;
     Track* getTrackWithUUID(juce::String trackUUID);
     
+    // Session history (see canUndo)
+    juce::ValueTree createSessionSnapshot();
+    void restoreSessionSnapshot (const juce::ValueTree& snapshot);
+    void resetSessionHistory();
+    void commitSessionEdit (bool evenIfRecording);
+    void noteSessionTreeChanged (const juce::ValueTree& tree);
+    std::vector<juce::ValueTree> undoStack, redoStack;
+    juce::ValueTree currentSnapshot, savedSnapshot;
+    bool sessionEditPending = false, restoringSession = false, sessionModified = false;
+    double lastSessionEditTime = 0.0;
+    static constexpr int maxUndoSteps = 100;
+    juce::String currentSessionName;
+    void storeLastSessionName();
+    juce::String readLastSessionName();
+
     // Scenes
     void playScene(int sceneN);
     void duplicateScene(int sceneN);

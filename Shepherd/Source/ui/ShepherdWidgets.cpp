@@ -227,6 +227,65 @@ void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r
             g.fillPath (head);
             break;
         }
+        case Icon::redo:
+        {
+            // The undo arrow, mirrored
+            juce::Graphics::ScopedSaveState saved (g);
+            g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, r.getCentreX(), r.getCentreY()));
+            drawIcon (g, Icon::undo, r, colour);
+            break;
+        }
+        case Icon::mixer:
+        {
+            // Three faders: their lines and knobs at different heights
+            const float knobs[] = { 0.62f, 0.3f, 0.5f };
+            for (int i = 0; i < 3; ++i)
+            {
+                const float fx = x + s * (0.18f + 0.32f * (float) i);
+                g.drawLine (fx, y + s * 0.04f, fx, y + s * 0.96f, stroke * 0.7f);
+                g.fillRoundedRectangle (juce::Rectangle<float> (s * 0.24f, s * 0.15f).withCentre ({ fx, y + s * knobs[i] }), stroke * 0.5f);
+            }
+            break;
+        }
+        case Icon::save:
+        {
+            // A floppy disk: its body, the shutter and the label
+            juce::Path p;
+            p.startNewSubPath (px (0.08f, 0.08f));
+            p.lineTo (px (0.74f, 0.08f));
+            p.lineTo (px (0.92f, 0.26f));
+            p.lineTo (px (0.92f, 0.92f));
+            p.lineTo (px (0.08f, 0.92f));
+            p.closeSubPath();
+            g.strokePath (p, juce::PathStrokeType (stroke, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+            g.fillRect (juce::Rectangle<float> (x + s * 0.26f, y + s * 0.08f, s * 0.4f, s * 0.24f));
+            g.drawRect (juce::Rectangle<float> (x + s * 0.24f, y + s * 0.54f, s * 0.52f, s * 0.38f), stroke * 0.8f);
+            break;
+        }
+        case Icon::freeze:
+        {
+            // A snowflake: three lines crossing, with small branches
+            const auto c = r.getCentre();
+            for (int i = 0; i < 6; ++i)
+            {
+                const float angle = juce::MathConstants<float>::pi * (float) i / 3.0f;
+                const auto end = c.getPointOnCircumference (s * 0.48f, angle);
+                g.drawLine ({ c, end }, stroke * 0.9f);
+                const auto mid = c.getPointOnCircumference (s * 0.3f, angle);
+                g.drawLine ({ mid, mid.getPointOnCircumference (s * 0.14f, angle - 0.8f) }, stroke * 0.8f);
+                g.drawLine ({ mid, mid.getPointOnCircumference (s * 0.14f, angle + 0.8f) }, stroke * 0.8f);
+            }
+            break;
+        }
+        case Icon::plugin:
+        {
+            // A window with a knob and a slider (a plugin's UI)
+            g.drawRoundedRectangle (r.reduced (s * 0.06f), stroke, stroke);
+            g.drawLine (x + s * 0.06f, y + s * 0.26f, x + s * 0.94f, y + s * 0.26f, stroke * 0.8f);
+            g.drawEllipse (juce::Rectangle<float> (s * 0.28f, s * 0.28f).withCentre (px (0.33f, 0.6f)), stroke * 0.8f);
+            g.drawLine (x + s * 0.68f, y + s * 0.4f, x + s * 0.68f, y + s * 0.82f, stroke * 0.8f);
+            break;
+        }
         case Icon::doubleClip:
             g.setFont (juce::Font (juce::FontOptions (s * 0.8f, juce::Font::bold)));
             g.drawText (juce::CharPointer_UTF8 ("\xc3\x97" "2"), r.expanded (s * 0.3f, 0.0f), juce::Justification::centred, false);
@@ -342,6 +401,16 @@ void TrackButton::setTrack (const juce::String& newName, const juce::String& new
     colour = newColour;
     selected = isSelected;
     monitoring = isMonitoring;
+    repaint();
+}
+
+void TrackButton::setRecording (Recording newRecording, float newProgress)
+{
+    // Repainted continuously while cued (it glows)
+    if (newRecording == recording && newProgress == progress && newRecording != Recording::cued)
+        return;
+    recording = newRecording;
+    progress = newProgress;
     repaint();
 }
 

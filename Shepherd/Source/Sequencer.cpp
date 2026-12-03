@@ -41,6 +41,86 @@ namespace
         setExpressionProperties (sequenceEvent, eventData);
         return sequenceEvent;
     }
+
+    // Session history: properties that are not the session's content (playback, recording, monitoring, settings, the
+    // plugin states stored when saving)
+    bool isVolatileProperty (const juce::Identifier& id)
+    {
+        static const juce::Identifier ids[] = {
+            ShepherdIDs::playing, ShepherdIDs::willPlayAt, ShepherdIDs::willStopAt, ShepherdIDs::recording,
+            ShepherdIDs::willStartRecordingAt, ShepherdIDs::willStopRecordingAt, ShepherdIDs::playheadPositionInBeats,
+            ShepherdIDs::doingCountIn, ShepherdIDs::countInPlayheadPositionInBeats, ShepherdIDs::barCount,
+            ShepherdIDs::inputMonitoring, ShepherdIDs::shouldToggleIsPlaying, ShepherdIDs::fixedLengthRecordingBars,
+            ShepherdIDs::recordAutomationEnabled, ShepherdIDs::metronomeOn, ShepherdIDs::version,
+            ShepherdIDs::renderedStartTimestamp, ShepherdIDs::renderedEndTimestamp, "pluginState", "freezing" };
+        for (const auto& volatileId : ids)
+            if (id == volatileId)
+                return true;
+        return false;
+    }
+
+    void stripVolatileProperties (juce::ValueTree tree)
+    {
+        for (int i = tree.getNumProperties() - 1; i >= 0; --i)
+            if (isVolatileProperty (tree.getPropertyName (i)))
+                tree.removeProperty (tree.getPropertyName (i), nullptr);
+        for (int i = tree.getNumChildren() - 1; i >= 0; --i)
+        {
+            auto child = tree.getChild (i);
+            stripVolatileProperties (child);
+            // The audio settings of a track that has none (created when they are read)
+            if (child.getType().toString() == "TRACK_AUDIO" && child.getNumProperties() == 0 && child.getNumChildren() == 0)
+                tree.removeChild (i, nullptr);
+        }
+    }
+
+    /** Same type, properties (in any order) and children. */
+    bool treesEqual (const juce::ValueTree& a, const juce::ValueTree& b)
+    {
+        if (a.getType() != b.getType() || a.getNumProperties() != b.getNumProperties() || a.getNumChildren() != b.getNumChildren())
+            return false;
+        for (int i = 0; i < a.getNumProperties(); ++i)
+        {
+            const auto name = a.getPropertyName (i);
+            if (! b.hasProperty (name) || a[name] != b[name])
+                return false;
+        }
+        for (int i = 0; i < a.getNumChildren(); ++i)
+            if (! treesEqual (a.getChild (i), b.getChild (i)))
+                return false;
+        return true;
+    }
+
+    juce::ValueTree strippedCopy (const juce::ValueTree& tree)
+    {
+        auto copy = tree.createCopy();
+        stripVolatileProperties (copy);
+        return copy;
+    }
+
+    /** Sets the content properties of a tree to those of another (adding, changing and removing them), except some. */
+    void copyContentProperties (juce::ValueTree target, const juce::ValueTree& source, std::initializer_list<juce::Identifier> except)
+    {
+        auto excluded = [&] (const juce::Identifier& id)
+        {
+            for (const auto& e : except)
+                if (e == id)
+                    return true;
+            return isVolatileProperty (id);
+        };
+        for (int i = target.getNumProperties() - 1; i >= 0; --i)
+        {
+            const auto name = target.getPropertyName (i);
+            if (! excluded (name) && ! source.hasProperty (name))
+                target.removeProperty (name, nullptr);
+        }
+        for (int i = 0; i < source.getNumProperties(); ++i)
+        {
+            const auto name = source.getPropertyName (i);
+            if (! excluded (name) && target[name] != source[name])
+                target.setProperty (name, source[name], nullptr);
+        }
+    }
 }
 
 
@@ -84,8 +164,9 @@ Sequencer::Sequencer()
     // Init WebSockets
     initializeWS();
     
-    // Load first preset (if no presets saved, it will create an empty session)
-    loadSessionFromFile("0");
+    // Load the last session loaded or saved (the first one, "0", the first time; if there is no such file, it will
+    // create an empty session)
+    loadSessionFromFile(readLastSessionName());
 
     sequencerInitialized = true;
 }
@@ -164,6 +245,13 @@ void Sequencer::saveCurrentSessionToFile(juce::String filePath)
     if (auto xml = std::unique_ptr<juce::XmlElement> (savedState.createXml())) {
         xml->writeTo(outputFile);
     }
+
+    // The session is not modified anymore (its history is kept)
+    commitSessionEdit(true);
+    savedSnapshot = currentSnapshot;
+    sessionModified = false;
+    currentSessionName = juce::File::isAbsolutePath(filePath) ? outputFile.getFileNameWithoutExtension() : filePath;
+    storeLastSessionName();
 }
 
 bool Sequencer::validateAndUpdateStateToLoad(juce::ValueTree& stateToCheck)
@@ -277,6 +365,8 @@ void Sequencer::loadSession(juce::ValueTree& stateToLoad)
                                                  return getMidiOutputDeviceData(deviceName);
                                              });
         
+        resetSessionHistory();
+
         // Send message to frontend indiating that Shepherd is ready to rock
         sendMessageToController(juce::OSCMessage(ACTION_ADDRESS_STARTED_MESSAGE));  // For new state synchroniser
     } else {
@@ -287,6 +377,7 @@ void Sequencer::loadSession(juce::ValueTree& stateToLoad)
 
 void Sequencer::loadNewEmptySession(int numTracks, int numScenes)
 {
+    currentSessionName = {};
     DBG("Loading new empty state with " << numTracks << " tracks and " << numScenes << " scenes");
     juce::ValueTree stateToLoad = ShepherdHelpers::createDefaultSession(hardwareDevices->getAvailableOutputHardwareDeviceNames(), numTracks, numScenes);
     loadSession(stateToLoad);
@@ -304,6 +395,8 @@ void Sequencer::loadSessionFromFile(juce::String filePath)
         sessionFile = getDataLocation().getChildFile(filePath).withFileExtension("xml");
     }
     juce::ValueTree stateToLoad;
+    currentSessionName = juce::File::isAbsolutePath(filePath) ? sessionFile.getFileNameWithoutExtension() : filePath;
+    storeLastSessionName();
     if (sessionFile.existsAsFile()){
         if (auto xml = std::unique_ptr<juce::XmlElement> (juce::XmlDocument::parse (sessionFile))){
             DBG("Loading session from: " << sessionFile.getFullPathName());
@@ -1316,6 +1409,181 @@ void Sequencer::timerCallback()
     
     // Update musical context stateX members
     musicalContext->updateStateMemberVersions();
+
+    // A step of the session's history once the edits stop for a moment
+    if (sessionEditPending && ! restoringSession && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastSessionEditTime >= 0.4){
+        commitSessionEdit(false);
+    }
+}
+
+//==============================================================================
+// Session history
+
+juce::ValueTree Sequencer::createSessionSnapshot()
+{
+    return strippedCopy(state.getChildWithName(ShepherdIDs::SESSION));
+}
+
+void Sequencer::resetSessionHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+    currentSnapshot = createSessionSnapshot();
+    savedSnapshot = currentSnapshot;
+    sessionModified = false;
+    sessionEditPending = false;
+}
+
+void Sequencer::noteSessionTreeChanged (const juce::ValueTree& tree)
+{
+    if (restoringSession)
+        return;
+    const auto session = state.getChildWithName(ShepherdIDs::SESSION);
+    if (session.isValid() && (tree == session || tree.isAChildOf(session))){
+        sessionEditPending = true;
+        lastSessionEditTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    }
+}
+
+void Sequencer::commitSessionEdit (bool evenIfRecording)
+{
+    if (! sessionEditPending)
+        return;
+    if (! evenIfRecording && tracks != nullptr){
+        // A recording is a single step (when it ends)
+        for (auto* track: tracks->objects)
+            for (int c=0; c<track->getNumberOfClips(); c++)
+                if (track->getClipAt(c)->isRecording())
+                    return;
+    }
+    sessionEditPending = false;
+    auto snapshot = createSessionSnapshot();
+    if (treesEqual(snapshot, currentSnapshot))
+        return;
+    undoStack.push_back(currentSnapshot);
+    if ((int)undoStack.size() > maxUndoSteps)
+        undoStack.erase(undoStack.begin());
+    redoStack.clear();
+    currentSnapshot = snapshot;
+    sessionModified = ! treesEqual(currentSnapshot, savedSnapshot);
+}
+
+bool Sequencer::undo()
+{
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    commitSessionEdit(true);
+    if (undoStack.empty())
+        return false;
+    redoStack.push_back(currentSnapshot);
+    auto target = undoStack.back();
+    undoStack.pop_back();
+    restoreSessionSnapshot(target);
+    return true;
+}
+
+bool Sequencer::redo()
+{
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    commitSessionEdit(true);
+    if (redoStack.empty())
+        return false;
+    undoStack.push_back(currentSnapshot);
+    auto target = redoStack.back();
+    redoStack.pop_back();
+    restoreSessionSnapshot(target);
+    return true;
+}
+
+void Sequencer::restoreSessionSnapshot (const juce::ValueTree& snapshot)
+{
+    // Only what changed, through the clips and the musical context (so that what plays follows), without stopping
+    auto session = state.getChildWithName(ShepherdIDs::SESSION);
+    if (! session.isValid() || tracks == nullptr)
+        return;
+    restoringSession = true;
+    if ((double)snapshot.getProperty(ShepherdIDs::bpm, ShepherdDefaults::bpm) != musicalContext->getBpm())
+        musicalContext->setBpm((double)snapshot.getProperty(ShepherdIDs::bpm, ShepherdDefaults::bpm));
+    if ((int)snapshot.getProperty(ShepherdIDs::meter, ShepherdDefaults::meter) != musicalContext->getMeter() && ! musicalContext->playheadIsDoingCountIn())
+        musicalContext->setMeter((int)snapshot.getProperty(ShepherdIDs::meter, ShepherdDefaults::meter));
+    copyContentProperties(session, snapshot, { ShepherdIDs::bpm, ShepherdIDs::meter });
+
+    int trackIndex = 0;
+    for (const auto& trackSnapshot: snapshot){
+        if (! trackSnapshot.hasType(ShepherdIDs::TRACK))
+            continue;
+        if (trackIndex >= tracks->objects.size())
+            break;
+        auto* track = tracks->objects[trackIndex++];
+        auto trackState = track->state;
+        const auto device = trackSnapshot.getProperty(ShepherdIDs::outputHardwareDeviceName).toString();
+        if (device != track->getOutputHardwareDeviceName())
+            track->setOutputHardwareDeviceByName(device);
+        copyContentProperties(trackState, trackSnapshot, { ShepherdIDs::outputHardwareDeviceName });
+
+        int clipIndex = 0;
+        juce::ValueTree audioSnapshot;
+        for (const auto& clipSnapshot: trackSnapshot){
+            if (clipSnapshot.getType().toString() == "TRACK_AUDIO"){
+                audioSnapshot = clipSnapshot;
+                continue;
+            }
+            if (! clipSnapshot.hasType(ShepherdIDs::CLIP) || clipIndex >= track->getNumberOfClips())
+                continue;
+            auto* clip = track->getClipAt(clipIndex++);
+            if (treesEqual(strippedCopy(clip->state), clipSnapshot))
+                continue;
+            clip->replaceSequence(clipSnapshot, (double)clipSnapshot.getProperty(ShepherdIDs::clipLengthInBeats, 0.0));
+            clip->quantizeSequence((double)clipSnapshot.getProperty(ShepherdIDs::currentQuantizationStep, 0.0));
+            clip->setBpmMultiplier((double)clipSnapshot.getProperty(ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier));
+            clip->updateStateMemberVersions();
+            copyContentProperties(clip->state, clipSnapshot, { ShepherdIDs::clipLengthInBeats, ShepherdIDs::currentQuantizationStep, ShepherdIDs::bpmMultiplier });
+        }
+
+        // The audio settings (TRACK_AUDIO, after the clips), keeping the plugin states
+        auto audio = trackState.getChildWithName("TRACK_AUDIO");
+        const bool sameAudio = audio.isValid() ? audioSnapshot.isValid() && treesEqual(strippedCopy(audio), audioSnapshot)
+                                               : ! audioSnapshot.isValid();
+        if (! sameAudio){
+            if (! audioSnapshot.isValid()){
+                trackState.removeChild(audio, nullptr);
+            } else if (! audio.isValid()){
+                trackState.addChild(audioSnapshot.createCopy(), -1, nullptr);
+            } else {
+                std::map<juce::String, juce::var> pluginStates;  // By effect uuid ("": the instrument)
+                pluginStates[""] = audio.getProperty("pluginState");
+                for (const auto& effect: audio)
+                    pluginStates[effect.getProperty(ShepherdIDs::uuid).toString()] = effect.getProperty("pluginState");
+                audio.copyPropertiesAndChildrenFrom(audioSnapshot, nullptr);
+                if (! pluginStates[""].isVoid())
+                    audio.setProperty("pluginState", pluginStates[""], nullptr);
+                for (auto effect: audio){
+                    const auto it = pluginStates.find(effect.getProperty(ShepherdIDs::uuid).toString());
+                    if (it != pluginStates.end() && ! it->second.isVoid())
+                        effect.setProperty("pluginState", it->second, nullptr);
+                }
+            }
+        }
+    }
+    restoringSession = false;
+    sessionEditPending = false;
+    currentSnapshot = createSessionSnapshot();
+    sessionModified = ! treesEqual(currentSnapshot, savedSnapshot);
+    if (onSessionRestored)
+        onSessionRestored();
+}
+
+void Sequencer::storeLastSessionName()
+{
+    if (currentSessionName.isNotEmpty())
+        getDataLocation().getChildFile("lastSession.txt").replaceWithText(currentSessionName);
+}
+
+juce::String Sequencer::readLastSessionName()
+{
+    const auto name = getDataLocation().getChildFile("lastSession.txt").loadFileAsString().trim();
+    if (name.isNotEmpty() && getDataLocation().getChildFile(name).withFileExtension("xml").existsAsFile())
+        return name;
+    return "0";
 }
 
 //==============================================================================
@@ -1726,6 +1994,9 @@ void Sequencer::valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasC
     // We should never call this function from the realtime thread because editing VT might not be RT safe...
     // jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     
+    if (! isVolatileProperty(property))
+        noteSessionTreeChanged(treeWhosePropertyHasChanged);
+
     // Send state update to UI
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("propertyChanged");
@@ -1743,6 +2014,8 @@ void Sequencer::valueTreeChildAdded (juce::ValueTree& parentTree, juce::ValueTre
     // We should never call this function from the realtime thread because editing VT might not be RT safe...
     // jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     
+    noteSessionTreeChanged(parentTree);
+
     // Send state update to UI
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("addedChild");
@@ -1760,6 +2033,8 @@ void Sequencer::valueTreeChildRemoved (juce::ValueTree& parentTree, juce::ValueT
     // We should never call this function from the realtime thread because editing VT might not be RT safe...
     // jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     
+    noteSessionTreeChanged(parentTree);
+
     // Send state update to UI
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("removedChild");

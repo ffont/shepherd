@@ -175,8 +175,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
     for (int i = 0; i < 8; ++i)
     {
-        knobs[(size_t) i].onIncrement = [this, i] (int increment) { knobIncrement (i, increment); };
-        knobs[(size_t) i].onTap = [this, i] { knobTapped (i); };
+        knobs[(size_t) i].onIncrement = [this, i] (int increment) { appKnobIncrement (i, increment); };
+        knobs[(size_t) i].onTap = [this, i] { appKnobTapped (i); };
         addAndMakeVisible (knobs[(size_t) i]);
 
         auto& trackButton = trackButtons[(size_t) i];
@@ -262,7 +262,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         }
     };
     // Modifier buttons: a quick tap without using them latches them (Rec: stops recording if any clip records)
-    for (auto* button : { &recordButton, &clearButton, &doubleButton, &quantizeButton, &undoButton })
+    for (auto* button : { &recordButton, &clearButton, &doubleButton, &quantizeButton })
     {
         button->onPressedChanged = [this, button] (bool pressed)
         {
@@ -279,15 +279,38 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                 return;
             }
             const auto modifier = button == &clearButton ? Modifier::clear : button == &doubleButton ? Modifier::doubleClip
-                                : button == &quantizeButton ? Modifier::quantize : Modifier::undo;
+                                : Modifier::quantize;
             latchedModifier = latchedModifier == modifier ? Modifier::none : modifier;
         };
     }
     keysButton.onTap = [this] { showKeyboard (keyboardPanel == nullptr); };
     mixerButton.onTap = [this] { toggleMixer(); };
+    undoButton.onTap = [this] { undo(); };
+    redoButton.onTap = [this] { redo(); };
+    saveButton.onTap = [this]
+    {
+        const auto name = sequencer.getCurrentSessionName();
+        if (name.isEmpty())
+        {
+            // A new session: the setup panel, to save it in a slot
+            if (! isSetupOpen())
+                toggleSetup();
+            notify ("Choose where to save the session");
+            return;
+        }
+        saveSession (name);
+    };
     for (auto* button : { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton, &clearButton,
-                          &doubleButton, &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton })
+                          &doubleButton, &quantizeButton, &undoButton, &redoButton, &duplicateButton, &keysButton, &mixerButton,
+                          &saveButton })
         addAndMakeVisible (button);
+    sessionLabel.setJustificationType (juce::Justification::centredLeft);
+    sessionLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+    sessionLabel.setBorderSize ({ 0, 2, 0, 0 });
+    sessionLabel.setColour (juce::Label::textColourId, ShepherdColours::grayLight);
+    sessionLabel.setMinimumHorizontalScale (0.6f);
+    sessionLabel.onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
+    addAndMakeVisible (sessionLabel);
 
     for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &meterLabel, &positionLabel })
     {
@@ -374,6 +397,13 @@ void ShepherdUI::resized()
 
     // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
     auto info = right.removeFromTop (b.getY() - right.getY());
+    {
+        // The session (and its save button) above the tempo
+        auto sessionRow = info.removeFromTop (juce::jlimit (28, 36, info.getHeight() / 5));
+        saveButton.setBounds (sessionRow.removeFromRight (sessionRow.getHeight()));
+        sessionRow.removeFromRight (2);
+        sessionLabel.setBounds (sessionRow);
+    }
     const int infoHeight = info.getHeight();
     tempoLabel.setBounds (info.removeFromTop (infoHeight * 2 / 5));
     meterLabel.setBounds (info.removeFromTop (infoHeight / 5).translated (0, -infoHeight / 10));
@@ -382,15 +412,23 @@ void ShepherdUI::resized()
     for (int i = 0; i < 8; ++i)
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
-    // Left column: 12 buttons
-    std::array<LedButton*, 12> leftButtons { &setupButton, &metronomeButton, &fixedLengthButton, &clearButton, &doubleButton,
-                                             &quantizeButton, &undoButton, &duplicateButton, &keysButton, &mixerButton,
-                                             &recordButton, &playButton };
+    // Left column: 12 buttons (Undo and Redo share one place)
+    std::array<LedButton*, 12> leftButtons { &setupButton, &mixerButton, &undoButton, &clearButton, &doubleButton,
+                                             &quantizeButton, &duplicateButton, &keysButton, &metronomeButton,
+                                             &fixedLengthButton, &recordButton, &playButton };
     const int buttonHeight = (left.getHeight() - gap * ((int) leftButtons.size() - 1)) / (int) leftButtons.size();
     for (auto* button : leftButtons)
     {
-        button->setBounds (left.removeFromTop (buttonHeight));
+        auto area = left.removeFromTop (buttonHeight);
         left.removeFromTop (gap);
+        if (button == &undoButton)
+        {
+            undoButton.setBounds (area.removeFromLeft ((area.getWidth() - gap / 2) / 2));
+            area.removeFromLeft (gap / 2);
+            redoButton.setBounds (area);
+            continue;
+        }
+        button->setBounds (area);
     }
 
     layOutKeyboard();
@@ -544,14 +582,17 @@ void ShepherdUI::update()
     // Pulses follow the beats while playing (otherwise 2 per second)
     const float pulsePhase = playing ? (float) position : (float) nowSeconds() * 2.0f;
 
-    const auto knobInfo = getKnobs();
-    display.update (knobInfo);
+    const auto knobInfo = getKnobs();  // The Push 2's
+    const auto appKnobInfo = getAppKnobs();
+    display.update (appKnobInfo);
     for (size_t i = 0; i < knobs.size(); ++i)
-        knobs[i].setDisplay (knobInfo[i].position, knobInfo[i].colour, knobInfo[i].title.isNotEmpty());
+        knobs[i].setDisplay (appKnobInfo[i].position, appKnobInfo[i].colour, appKnobInfo[i].title.isNotEmpty());
 
     // Clip grid (the colours of the Push2 pads in ClipTriggeringMode, and the notes of each clip)
     const auto* editor = getClipEditor();
     bool anyRecording = false;
+    std::array<std::pair<TrackButton::Recording, float>, 8> trackRecording;
+    trackRecording.fill ({ TrackButton::Recording::none, -1.0f });
     std::array<std::array<ClipGrid::Pad, 8>, 8> pads {};
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
     {
@@ -590,6 +631,12 @@ void ShepherdUI::update()
             if (! clip.isEmpty())
                 pad.notes = ClipInfo::getNotes (clips[(size_t) s]);
             anyRecording = anyRecording || clip.isRecordingOrCued();
+            // The track button: recording (with its progress if the clip has a length) or cued to record
+            auto& recordingState = trackRecording[(size_t) t];
+            if (clip.recording)
+                recordingState = { TrackButton::Recording::recording, clip.length > 0.0 ? (float) (std::fmod (clip.playhead, clip.length) / clip.length) : -1.0f };
+            else if (clip.cuedToRecord && recordingState.first == TrackButton::Recording::none)
+                recordingState = { TrackButton::Recording::cued, -1.0f };
         }
     }
     updatePushPads (pads);
@@ -609,6 +656,7 @@ void ShepherdUI::update()
         if (name.isEmpty())
             name = "Track " + juce::String (t + 1);
         trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
+        trackButtons[(size_t) t].setRecording (trackRecording[(size_t) t].first, trackRecording[(size_t) t].second);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
     }
     // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
@@ -626,12 +674,16 @@ void ShepherdUI::update()
     mixerButton.setLed (isMixerOpen() ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     metronomeButton.setLed ((bool) sess.getProperty (ShepherdIDs::metronomeOn, true) ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     const int fixedLength = sess.getProperty (ShepherdIDs::fixedLengthRecordingBars, 0);
-    fixedLengthButton.setLabel (fixedLength > 0 ? "Fixed\n" + juce::String (fixedLength) + (fixedLength == 1 ? " bar" : " bars") : "Fixed");
+    fixedLengthButton.setLabel (fixedLength > 0 ? "Fix len\n" + juce::String (fixedLength) + (fixedLength == 1 ? " bar" : " bars") : "Fix len");
     fixedLengthButton.setLed (fixedLength > 0 ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     setupButton.setLed (page == Page::setup ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
     const auto modifier = activeModifier();
+    undoButton.setEnabledLook (sequencer.canUndo());
+    redoButton.setEnabledLook (sequencer.canRedo());
+    sessionLabel.setText (sessionTitle(), juce::dontSendNotification);
+    saveButton.setLabelColour (sequencer.isSessionModified() ? ShepherdColours::white : ShepherdColours::grayDark);
     for (auto pair : { std::make_pair (&clearButton, Modifier::clear), std::make_pair (&doubleButton, Modifier::doubleClip),
-                       std::make_pair (&quantizeButton, Modifier::quantize), std::make_pair (&undoButton, Modifier::undo) })
+                       std::make_pair (&quantizeButton, Modifier::quantize) })
         pair.first->setLed (modifier == pair.second ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control,
                             modifier == pair.second && ! pair.first->isPressed());
 
@@ -736,7 +788,7 @@ LedButton* ShepherdUI::ledButtonForPushButton (int cc)
         case Push2::deleteButton: return &clearButton;
         case Push2::doubleLoop:   return &doubleButton;
         case Push2::quantize:     return &quantizeButton;
-        case Push2::undo:         return &undoButton;
+        case Push2::undo:         return push.isButtonPressed (Push2::shift) || redoButton.isPressed() ? &redoButton : &undoButton;
         case Push2::duplicate:    return &duplicateButton;
         case Push2::mix:          return &mixerButton;
         default: break;
@@ -1344,19 +1396,72 @@ void ShepherdUI::knobTapped (int knob)
         setup->refreshSessions();
 }
 
+std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
+{
+    // The clip editor's (it has no other place for them); otherwise the selected track's instrument, whatever is open
+    if (getClipEditor() != nullptr)
+        return sheet->getKnobs();
+    return getInstrumentKnobs();
+}
+
+void ShepherdUI::appKnobIncrement (int knob, int increment)
+{
+    if (getClipEditor() != nullptr)
+        sheet->knobIncrement (knob, increment);
+    else
+        instrumentKnobIncrement (knob, increment);
+    update();
+}
+
+void ShepherdUI::appKnobTapped (int knob)
+{
+    if (getClipEditor() != nullptr)
+    {
+        sheet->knobTapped (knob);
+        update();
+    }
+}
+
+void ShepherdUI::undo()
+{
+    notify (sequencer.undo() ? "Undo" : "Nothing to undo");
+    if (sheet != nullptr)
+        sheet->update();
+    update();
+}
+
+void ShepherdUI::redo()
+{
+    notify (sequencer.redo() ? "Redo" : "Nothing to redo");
+    if (sheet != nullptr)
+        sheet->update();
+    update();
+}
+
+juce::String ShepherdUI::sessionTitle() const
+{
+    // Its number (or the name of its file) and its name, with a dot if it was modified since it was loaded or saved
+    const auto file = sequencer.getCurrentSessionName();
+    auto title = file.isEmpty() ? juce::String ("New session") : file.containsOnly ("0123456789") ? "Session " + file : file;
+    const auto name = session().getProperty (ShepherdIDs::name).toString();
+    if (name.isNotEmpty() && name != file)
+        title << "\n" << name;
+    if (sequencer.isSessionModified())
+        title = juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x8f ")) + title;
+    return title;
+}
+
 void ShepherdUI::saveSession (const juce::String& name)
 {
     if (audioEngine != nullptr)
         audioEngine->storePluginStates();
     sequencer.performAction (ACTION_ADDRESS_SETTINGS_SAVE_SESSION, { name });
-    currentSessionName = name;
     notify ("Saved session " + name);
 }
 
 void ShepherdUI::loadSession (const juce::String& name)
 {
     sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { name });
-    currentSessionName = name;
     notify ("Loaded session " + name);
 }
 
@@ -1370,10 +1475,10 @@ void ShepherdUI::toggleSetup()
     }
     SetupPanel::Callbacks callbacks;
     callbacks.getFolder = [this] { return sequencer.getDataLocation(); };
-    callbacks.getCurrentSession = [this] { return currentSessionName; };
+    callbacks.getCurrentSession = [this] { return sequencer.getCurrentSessionName(); };
     callbacks.saveSession = [this] (const juce::String& name) { saveSession (name); };
     callbacks.loadSession = [this] (const juce::String& name) { loadSession (name); };
-    callbacks.setCurrentSession = [this] (const juce::String& name) { currentSessionName = name; };
+    callbacks.setCurrentSession = [this] (const juce::String& name) { sequencer.setCurrentSessionName (name); };
     callbacks.newSession = [this]
     {
         // As many tracks and scenes as the current one
@@ -1381,7 +1486,6 @@ void ShepherdUI::toggleSetup()
         const int numTracks = juce::jmax (1, (int) tracks.size());
         const int numScenes = tracks.empty() ? 8 : juce::jmax (1, (int) ShepherdModel::getClips (tracks[0]).size());
         sequencer.performAction (ACTION_ADDRESS_SETTINGS_NEW_SESSION, { juce::String (numTracks), juce::String (numScenes) });
-        currentSessionName = {};
         notify ("New session");
     };
     callbacks.getHardwareDevices = [this] { return sequencer.getHardwareDeviceDefinitions(); };
@@ -1404,13 +1508,12 @@ ShepherdUI::Modifier ShepherdUI::activeModifier() const
     if (clearButton.isPressed()) return Modifier::clear;
     if (doubleButton.isPressed()) return Modifier::doubleClip;
     if (quantizeButton.isPressed()) return Modifier::quantize;
-    if (undoButton.isPressed()) return Modifier::undo;
     return latchedModifier;
 }
 
 void ShepherdUI::modifierUsed()
 {
-    if (recordButton.isPressed() || clearButton.isPressed() || doubleButton.isPressed() || quantizeButton.isPressed() || undoButton.isPressed())
+    if (recordButton.isPressed() || clearButton.isPressed() || doubleButton.isPressed() || quantizeButton.isPressed())
         modifierUsedWhileHeld = true;
     else
         latchedModifier = Modifier::none;
@@ -1711,10 +1814,6 @@ void ShepherdUI::padTapped (int track, int scene)
                 const auto label = next == 0.25 ? "16th note" : next == 0.5 ? "8th note" : next == 1.0 ? "4th note" : "no quantization";
                 notify ("Quantized clip " + name + " to " + label);
             }
-            break;
-        case Modifier::undo:
-            clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene);
-            notify ("Undo clip: " + name);
             break;
         case Modifier::none:
             clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene);
