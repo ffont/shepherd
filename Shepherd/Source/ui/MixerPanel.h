@@ -50,15 +50,44 @@ public:
     static juce::String dbText (float db) { return db <= minimumDb + 0.05f ? juce::String ("-inf") : (db > 0.0f ? "+" : "") + juce::String (db, 1); }
 
 private:
-    class Strip;
-
     int getNumTracks() const;
+    void addStrips();
 
     Sequencer& sequencer;
     TrackAudioEngine& engine;
-    juce::OwnedArray<Strip> strips;  // One per track, then the master
+    juce::OwnedArray<class ChannelStrip> strips;  // One per track, then the master
     LedButton closeButton { "Close" };
     std::unique_ptr<juce::LookAndFeel_V4> lookAndFeel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerPanel)
+};
+
+
+/** A channel strip of the mixer: a track's (its name, pan, mute, solo, volume fader and level meter) or the
+    master's (volume and level). Also the output section of the track panel (without the name). */
+class ChannelStrip : public juce::Component
+{
+public:
+    ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool showName = true);  // trackIndex -1: the master
+
+    std::function<void (int track)> onNameTapped;
+    LedButton* getMuteButton() { return track >= 0 ? &muteButton : nullptr; }
+
+    void update();  // From the settings and the meters (call it periodically)
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    bool isOn (const juce::Identifier& property) const;
+
+    TrackAudioEngine& engine;
+    int track;
+    bool showName;
+    juce::Colour colour;
+    LedButton nameButton, muteButton { "M" }, soloButton { "S" };
+    juce::Slider pan, fader;
+    juce::Label dbLabel, panLabel;
+    LevelMeter meter;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
 };

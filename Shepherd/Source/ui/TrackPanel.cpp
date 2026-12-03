@@ -207,7 +207,7 @@ private:
 
 namespace
 {
-    constexpr int outputWidth = 150;  // The output section, on the right
+    constexpr int outputWidth = 110;  // The output section (as wide as a strip of the mixer), on the right
 
     juce::String pluginLabel (const juce::PluginDescription& description)
     {
@@ -308,36 +308,8 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     viewport.setScrollBarThickness (6);
     addAndMakeVisible (viewport);
 
-    gainSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    gainSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    gainSlider.setRange (-60.0, 12.0, 0.1);
-    gainSlider.setSkewFactorFromMidPoint (-12.0);
-    gainSlider.setDoubleClickReturnValue (true, 0.0);
-    gainSlider.setValue ((float) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::gain, 0.0f), juce::dontSendNotification);
-    gainSlider.addListener (this);
-    addAndMakeVisible (gainSlider);
-    panSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    panSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    panSlider.setRange (-1.0, 1.0, 0.02);
-    panSlider.setDoubleClickReturnValue (true, 0.0);
-    panSlider.getProperties().set ("bipolar", true);  // Filled from the centre
-    panSlider.setValue ((float) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::pan, 0.0f), juce::dontSendNotification);
-    panSlider.addListener (this);
-    addAndMakeVisible (panSlider);
-    for (auto* label : { &gainLabel, &panLabel })
-    {
-        label->setJustificationType (juce::Justification::centred);
-        label->setColour (juce::Label::textColourId, ShepherdColours::white);
-        label->setFont (juce::Font (juce::FontOptions (13.0f)));
-        label->setInterceptsMouseClicks (false, false);
-        addAndMakeVisible (*label);
-    }
-    muteButton.onTap = [this] { engine.setMute (track, ! (bool) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::mute, false)); };
-    soloButton.onTap = [this] { engine.setSolo (track, ! (bool) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::solo, false)); };
-    addAndMakeVisible (muteButton);
-    addAndMakeVisible (soloButton);
-    meter = std::make_unique<LevelMeter>();
-    addAndMakeVisible (*meter);
+    outputStrip = std::make_unique<ChannelStrip> (engine, track, false);
+    addAndMakeVisible (*outputStrip);
 
     rebuildCards();
 }
@@ -346,6 +318,7 @@ TrackPanel::~TrackPanel()
 {
     cards.clear();
     retiredCards.clear();
+    outputStrip.reset();
     setLookAndFeel (nullptr);
 }
 
@@ -1273,34 +1246,11 @@ void TrackPanel::update()
     for (auto* card : cards)
         if (card->refresh)
             card->refresh();
-    const auto [left, right] = engine.getAndResetPeakLevels (track);
-    meter->setLevels (left, right);
-    if (! gainSlider.isMouseButtonDown())
-        gainSlider.setValue ((float) engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::gain, 0.0f), juce::dontSendNotification);
-    const auto db = gainSlider.getValue();
-    gainLabel.setText (db <= -59.9 ? juce::String ("-inf dB") : juce::String (db, 1) + " dB", juce::dontSendNotification);
-    const auto audio = engine.getTrackAudioState (track, false);
-    if (! panSlider.isMouseButtonDown())
-        panSlider.setValue ((float) audio.getProperty (TrackAudioIDs::pan, 0.0f), juce::dontSendNotification);
-    const int panAmount = juce::roundToInt (std::abs (panSlider.getValue()) * 50.0);
-    panLabel.setText (panAmount == 0 ? juce::String ("Pan C") : juce::String ("Pan ") + (panSlider.getValue() < 0.0 ? "L" : "R") + juce::String (panAmount),
-                      juce::dontSendNotification);
-    muteButton.setLed ((bool) audio.getProperty (TrackAudioIDs::mute, false) ? ShepherdColours::orange.darker (0.3f) : ShepherdColours::control);
-    soloButton.setLed ((bool) audio.getProperty (TrackAudioIDs::solo, false) ? ShepherdColours::cyan.darker (0.4f) : ShepherdColours::control);
+    outputStrip->update();
 }
 
 void TrackPanel::sliderValueChanged (juce::Slider* slider)
 {
-    if (slider == &gainSlider)
-    {
-        engine.setGain (track, gainSlider.getValue() <= -59.9 ? -100.0f : (float) gainSlider.getValue());
-        return;
-    }
-    if (slider == &panSlider)
-    {
-        engine.setPan (track, (float) panSlider.getValue());
-        return;
-    }
     engine.setEffectParameter (track, slider->getProperties()["effect"].toString(), slider->getProperties()["parameter"].toString(), (float) slider->getValue());
 }
 
@@ -1313,13 +1263,6 @@ void TrackPanel::paint (juce::Graphics& g)
     g.fillRoundedRectangle (header.removeFromLeft (8).toFloat(), 3.0f);
     g.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
     g.drawText ("Track " + juce::String (track + 1), header.withTrimmedLeft (8).withWidth (200), juce::Justification::centredLeft);
-    // Output section
-    auto output = getLocalBounds().reduced (10, 6).withTrimmedTop (44).removeFromRight (outputWidth);
-    g.setColour (ShepherdColours::panel);
-    g.fillRoundedRectangle (output.toFloat().reduced (2.0f), 6.0f);
-    g.setColour (ShepherdColours::white);
-    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    g.drawText ("OUTPUT", output.reduced (10, 0).withTrimmedTop (8).withHeight (22), juce::Justification::centredLeft);
 }
 
 void TrackPanel::resized()
@@ -1329,22 +1272,9 @@ void TrackPanel::resized()
     b.removeFromTop (6);
     closeButton.setBounds (header.removeFromRight (80));
 
-    // Output (volume, pan, mute, solo and meter), always visible on the right
-    auto output = b.removeFromRight (outputWidth).reduced (10, 8);
+    // Output (the track's mixer strip), always visible on the right
+    outputStrip->setBounds (b.removeFromRight (outputWidth));
     b.removeFromRight (6);
-    output.removeFromTop (28);
-    auto meterArea = output.removeFromRight (24);
-    meter->setBounds (meterArea.reduced (0, 4));
-    output.removeFromRight (6);
-    auto buttons = output.removeFromTop (30);
-    muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
-    soloButton.setBounds (buttons.reduced (1, 0));
-    output.removeFromTop (4);
-    auto volumeArea = output.removeFromTop (output.getHeight() / 2);
-    gainLabel.setBounds (volumeArea.removeFromBottom (18));
-    gainSlider.setBounds (volumeArea);
-    panLabel.setBounds (output.removeFromBottom (18));
-    panSlider.setBounds (output);
 
     viewport.setBounds (b);
     layoutCards();

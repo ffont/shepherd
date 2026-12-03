@@ -37,148 +37,138 @@ float MixerPanel::dbForPosition (float position)
 
 //==============================================================================
 
-/** A channel strip: a track's (name, pan, mute, solo, volume and level) or the master's (volume and level). */
-class MixerPanel::Strip : public juce::Component
+ChannelStrip::ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool shouldShowName)
+    : engine (engineToUse), track (trackIndex), showName (shouldShowName),
+      colour (trackIndex >= 0 ? ShepherdColours::trackColour (trackIndex) : ShepherdColours::white)
 {
-public:
-    Strip (MixerPanel& ownerToUse, int trackIndex)
-        : owner (ownerToUse), track (trackIndex), colour (trackIndex >= 0 ? ShepherdColours::trackColour (trackIndex) : ShepherdColours::white)
+    using Mixer = MixerPanel;
+    nameButton.setLabel (track >= 0 ? "Track " + juce::String (track + 1) : juce::String ("Master"));
+    nameButton.setLed (track >= 0 ? ShepherdColours::darker1 (colour) : ShepherdColours::control);
+    nameButton.onTap = [this] { if (track >= 0 && onNameTapped) onNameTapped (track); };
+    addChildComponent (nameButton);
+    nameButton.setVisible (showName);
+
+    fader.setSliderStyle (juce::Slider::LinearVertical);
+    fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    fader.setRange (Mixer::minimumDb, Mixer::maximumDb, 0.1);
+    fader.setSkewFactorFromMidPoint (faderMidPointDb);
+    fader.setDoubleClickReturnValue (true, 0.0);
+    fader.setColour (juce::Slider::trackColourId, colour.withAlpha (0.8f));
+    fader.setColour (juce::Slider::backgroundColourId, ShepherdColours::black);
+    fader.setColour (juce::Slider::thumbColourId, ShepherdColours::white);
+    fader.onValueChange = [this]
     {
-        nameButton.setLabel (track >= 0 ? "Track " + juce::String (track + 1) : juce::String ("Master"));
-        nameButton.setLed (track >= 0 ? ShepherdColours::darker1 (colour) : ShepherdColours::control);
-        nameButton.onTap = [this] { if (track >= 0 && owner.onTrackTapped) owner.onTrackTapped (track); };
-        addAndMakeVisible (nameButton);
-
-        fader.setSliderStyle (juce::Slider::LinearVertical);
-        fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        fader.setRange (minimumDb, maximumDb, 0.1);
-        fader.setSkewFactorFromMidPoint (faderMidPointDb);
-        fader.setDoubleClickReturnValue (true, 0.0);
-        fader.setColour (juce::Slider::trackColourId, colour.withAlpha (0.8f));
-        fader.setColour (juce::Slider::backgroundColourId, ShepherdColours::black);
-        fader.setColour (juce::Slider::thumbColourId, ShepherdColours::white);
-        fader.onValueChange = [this]
-        {
-            const float db = fader.getValue() <= minimumDb + 0.05 ? -100.0f : (float) fader.getValue();
-            if (track >= 0)
-                owner.engine.setGain (track, db);
-            else
-                owner.engine.setMasterGain (db);
-        };
-        addAndMakeVisible (fader);
-        addAndMakeVisible (meter);
-        for (auto* label : { &dbLabel, &panLabel })
-        {
-            label->setJustificationType (juce::Justification::centred);
-            label->setColour (juce::Label::textColourId, ShepherdColours::white);
-            label->setFont (juce::Font (juce::FontOptions (12.0f)));
-            label->setInterceptsMouseClicks (false, false);
-            addAndMakeVisible (*label);
-        }
-
+        const float db = fader.getValue() <= Mixer::minimumDb + 0.05 ? -100.0f : (float) fader.getValue();
         if (track >= 0)
-        {
-            pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-            pan.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            pan.setRange (-1.0, 1.0, 0.02);
-            pan.setDoubleClickReturnValue (true, 0.0);
-            pan.getProperties().set ("bipolar", true);  // Filled from the centre
-            pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
-            pan.setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
-            pan.onValueChange = [this] { owner.engine.setPan (track, (float) pan.getValue()); };
-            addAndMakeVisible (pan);
-            muteButton.onTap = [this] { owner.engine.setMute (track, ! isOn (TrackAudioIDs::mute)); };
-            soloButton.onTap = [this] { owner.engine.setSolo (track, ! isOn (TrackAudioIDs::solo)); };
-            addAndMakeVisible (muteButton);
-            addAndMakeVisible (soloButton);
-        }
+            engine.setGain (track, db);
         else
-        {
-            panLabel.setText ("Output", juce::dontSendNotification);
-            panLabel.setColour (juce::Label::textColourId, ShepherdColours::dimText);
-        }
-        update();
+            engine.setMasterGain (db);
+    };
+    addAndMakeVisible (fader);
+    addAndMakeVisible (meter);
+    for (auto* label : { &dbLabel, &panLabel })
+    {
+        label->setJustificationType (juce::Justification::centred);
+        label->setColour (juce::Label::textColourId, ShepherdColours::white);
+        label->setFont (juce::Font (juce::FontOptions (12.0f)));
+        label->setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (*label);
     }
 
-    LedButton* getMuteButton() { return track >= 0 ? &muteButton : nullptr; }
-
-    void update()
+    if (track >= 0)
     {
-        float db = 0.0f;
-        std::pair<float, float> levels;
-        if (track >= 0)
-        {
-            const auto audio = owner.engine.getTrackAudioState (track, false);
-            db = audio.getProperty (TrackAudioIDs::gain, 0.0f);
-            const float panValue = audio.getProperty (TrackAudioIDs::pan, 0.0f);
-            if (! pan.isMouseButtonDown())
-                pan.setValue (panValue, juce::dontSendNotification);
-            panLabel.setText (panText ((float) pan.getValue()), juce::dontSendNotification);
-            muteButton.setLed (isOn (TrackAudioIDs::mute) ? ShepherdColours::orange.darker (0.3f) : ShepherdColours::control);
-            soloButton.setLed (isOn (TrackAudioIDs::solo) ? ShepherdColours::cyan.darker (0.4f) : ShepherdColours::control);
-            levels = owner.engine.getAndResetPeakLevels (track);
-        }
-        else
-        {
-            db = owner.engine.getMasterGain();
-            levels = owner.engine.getAndResetMasterPeakLevels();
-        }
-        if (! fader.isMouseButtonDown())
-            fader.setValue (db, juce::dontSendNotification);
-        dbLabel.setText (dbText ((float) fader.getValue()) + " dB", juce::dontSendNotification);
-        meter.setLevels (levels.first, levels.second);
+        pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        pan.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        pan.setRange (-1.0, 1.0, 0.02);
+        pan.setDoubleClickReturnValue (true, 0.0);
+        pan.getProperties().set ("bipolar", true);  // Filled from the centre
+        pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
+        pan.setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+        pan.onValueChange = [this] { engine.setPan (track, (float) pan.getValue()); };
+        addAndMakeVisible (pan);
+        muteButton.onTap = [this] { engine.setMute (track, ! isOn (TrackAudioIDs::mute)); };
+        soloButton.onTap = [this] { engine.setSolo (track, ! isOn (TrackAudioIDs::solo)); };
+        addAndMakeVisible (muteButton);
+        addAndMakeVisible (soloButton);
     }
-
-    void paint (juce::Graphics& g) override
+    else
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
-        g.setColour (ShepherdColours::panel);
-        g.fillRoundedRectangle (bounds, 6.0f);
-        g.setColour (colour.withAlpha (0.9f));
-        g.fillRoundedRectangle (bounds.withHeight (4.0f), 2.0f);
+        panLabel.setText ("Output", juce::dontSendNotification);
+        panLabel.setColour (juce::Label::textColourId, ShepherdColours::dimText);
     }
+    update();
+}
 
-    void resized() override
+bool ChannelStrip::isOn (const juce::Identifier& property) const
+{
+    return engine.getTrackAudioState (track, false).getProperty (property, false);
+}
+
+void ChannelStrip::update()
+{
+    float db = 0.0f;
+    std::pair<float, float> levels;
+    if (track >= 0)
     {
-        auto b = getLocalBounds().reduced (6, 8);
-        b.removeFromTop (2);
+        const auto audio = engine.getTrackAudioState (track, false);
+        db = audio.getProperty (TrackAudioIDs::gain, 0.0f);
+        const float panValue = audio.getProperty (TrackAudioIDs::pan, 0.0f);
+        if (! pan.isMouseButtonDown())
+            pan.setValue (panValue, juce::dontSendNotification);
+        panLabel.setText (panText ((float) pan.getValue()), juce::dontSendNotification);
+        muteButton.setLed (isOn (TrackAudioIDs::mute) ? ShepherdColours::orange.darker (0.3f) : ShepherdColours::control);
+        soloButton.setLed (isOn (TrackAudioIDs::solo) ? ShepherdColours::cyan.darker (0.4f) : ShepherdColours::control);
+        levels = engine.getAndResetPeakLevels (track);
+    }
+    else
+    {
+        db = engine.getMasterGain();
+        levels = engine.getAndResetMasterPeakLevels();
+    }
+    if (! fader.isMouseButtonDown())
+        fader.setValue (db, juce::dontSendNotification);
+    dbLabel.setText (MixerPanel::dbText ((float) fader.getValue()) + " dB", juce::dontSendNotification);
+    meter.setLevels (levels.first, levels.second);
+}
+
+void ChannelStrip::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
+    g.setColour (ShepherdColours::panel);
+    g.fillRoundedRectangle (bounds, 6.0f);
+    g.setColour (colour.withAlpha (0.9f));
+    g.fillRoundedRectangle (bounds.withHeight (4.0f), 2.0f);
+}
+
+void ChannelStrip::resized()
+{
+    auto b = getLocalBounds().reduced (6, 8);
+    b.removeFromTop (2);
+    if (showName)
+    {
         nameButton.setBounds (b.removeFromTop (30));
         b.removeFromTop (4);
-        auto panArea = b.removeFromTop (juce::jlimit (36, 56, b.getHeight() / 5));
-        pan.setBounds (panArea.withSizeKeepingCentre (panArea.getHeight(), panArea.getHeight()));
-        panLabel.setBounds (b.removeFromTop (16));
-        b.removeFromTop (2);
-        if (track >= 0)
-        {
-            auto buttons = b.removeFromTop (28);
-            muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
-            soloButton.setBounds (buttons.reduced (1, 0));
-        }
-        else
-        {
-            b.removeFromTop (28);
-        }
-        b.removeFromTop (4);
-        dbLabel.setBounds (b.removeFromBottom (18));
-        auto meterArea = b.removeFromRight (juce::jlimit (14, 22, b.getWidth() / 3));
-        meter.setBounds (meterArea.reduced (0, 6));
-        fader.setBounds (b);
     }
-
-private:
-    bool isOn (const juce::Identifier& property) const
+    auto panArea = b.removeFromTop (juce::jlimit (36, 56, b.getHeight() / 5));
+    pan.setBounds (panArea.withSizeKeepingCentre (panArea.getHeight(), panArea.getHeight()));
+    panLabel.setBounds (b.removeFromTop (16));
+    b.removeFromTop (2);
+    if (track >= 0)
     {
-        return owner.engine.getTrackAudioState (track, false).getProperty (property, false);
+        auto buttons = b.removeFromTop (28);
+        muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+        soloButton.setBounds (buttons.reduced (1, 0));
     }
-
-    MixerPanel& owner;
-    int track;  // -1: master
-    juce::Colour colour;
-    LedButton nameButton, muteButton { "M" }, soloButton { "S" };
-    juce::Slider pan, fader;
-    juce::Label dbLabel, panLabel;
-    LevelMeter meter;
-};
+    else
+    {
+        b.removeFromTop (28);
+    }
+    b.removeFromTop (4);
+    dbLabel.setBounds (b.removeFromBottom (18));
+    auto meterArea = b.removeFromRight (juce::jlimit (14, 22, b.getWidth() / 3));
+    meter.setBounds (meterArea.reduced (0, 6));
+    fader.setBounds (b);
+}
 
 //==============================================================================
 
@@ -192,9 +182,18 @@ MixerPanel::MixerPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
 
     closeButton.onTap = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
+    addStrips();
+}
+
+void MixerPanel::addStrips()
+{
     for (int t = 0; t < getNumTracks(); ++t)
-        addAndMakeVisible (strips.add (new Strip (*this, t)));
-    addAndMakeVisible (strips.add (new Strip (*this, -1)));
+    {
+        auto* strip = strips.add (new ChannelStrip (engine, t));
+        strip->onNameTapped = [this] (int track) { if (onTrackTapped) onTrackTapped (track); };
+        addAndMakeVisible (strip);
+    }
+    addAndMakeVisible (strips.add (new ChannelStrip (engine, -1)));
 }
 
 MixerPanel::~MixerPanel()
@@ -214,9 +213,7 @@ void MixerPanel::update()
     {
         // Another session (with other tracks) was loaded
         strips.clear();
-        for (int t = 0; t < getNumTracks(); ++t)
-            addAndMakeVisible (strips.add (new Strip (*this, t)));
-        addAndMakeVisible (strips.add (new Strip (*this, -1)));
+        addStrips();
         resized();
     }
     for (auto* strip : strips)

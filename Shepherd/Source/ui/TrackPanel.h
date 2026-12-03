@@ -17,8 +17,8 @@
       compressor), each with a visualization (FxVisualizations.h), and effect
       plugins, which can be bypassed, moved and removed; and buttons to add
       more. With many effects the row scrolls.
-    - The output: volume, pan, mute, solo and a level meter (always visible, on
-      the right), as in the mixer.
+    - The output: the track's strip of the mixer without its name (pan, mute,
+      solo, volume fader and level meter), always visible on the right.
 
     And a floating panel (for plugin UIs and the audio settings).
 
@@ -32,6 +32,7 @@
 #include "ShepherdWidgets.h"
 #include "TrackAudioEngine.h"
 #include "DeviceDefinitions.h"
+#include "MixerPanel.h"
 
 
 /** A panel that floats over the UI (plugin UIs, audio settings): a title bar to drag it, a close button and a corner
@@ -121,11 +122,8 @@ private:
     juce::OwnedArray<Card> retiredCards;  // Replaced cards, hidden until the next rebuild (deleting the component
                                           // under the last touch made iOS lose the next tap)
 
-    // Output: volume, pan, mute, solo and meter (as in the mixer)
-    juce::Slider gainSlider, panSlider;
-    juce::Label gainLabel, panLabel;
-    LedButton muteButton { "M" }, soloButton { "S" };
-    std::unique_ptr<LevelMeter> meter;
+    // Output: the track's strip of the mixer (pan, mute, solo, volume fader and meter), without its name
+    std::unique_ptr<ChannelStrip> outputStrip;
 
     std::unique_ptr<juce::LookAndFeel_V4> lookAndFeel;
 
