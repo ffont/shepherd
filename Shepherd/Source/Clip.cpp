@@ -970,20 +970,7 @@ void Clip::addRecordedNotesToSequence()
                 preNoteExpression[(size_t)expressionNote][(size_t)dimension] = {msg.getTimeStamp(), value};
             }
         } else if (ClipExpression::controllerFromMessage(msg, controller, value)){
-            double time = msg.getTimeStamp();
-            if (clipLengthInBeats > 0.0){
-                time = std::fmod(time, (double)clipLengthInBeats);
-            }
-            auto& lane = recordingLanes[controller];
-            if (!lane.lastPoint.empty() && std::abs(lane.lastPoint.back().value - value) < 1.0e-4f){
-                continue;
-            }
-            if (!lane.lastPoint.empty() && time > lane.lastPoint.back().time && time - lane.lastPoint.back().time > 1.0 / 12.0){
-                // Hold the previous value until right before the new one (otherwise it would be a ramp)
-                lane.points.push_back({time - 1.0 / 48.0, lane.lastPoint.back().value});
-            }
-            lane.points.push_back({time, value});
-            lane.lastPoint = {{time, value}};
+            addRecordedControllerValue(controller, msg.getTimeStamp(), value);
         }
     }
     
@@ -1003,6 +990,39 @@ void Clip::addRecordedNotesToSequence()
             }
         }
     }
+}
+
+void Clip::addRecordedControllerValue(const juce::String& controller, double time, float value)
+{
+    if (clipLengthInBeats > 0.0){
+        time = std::fmod(time, (double)clipLengthInBeats);
+        if (time < 0.0){
+            time += clipLengthInBeats;
+        }
+    }
+    auto& lane = recordingLanes[controller];
+    if (!lane.lastPoint.empty() && std::abs(lane.lastPoint.back().value - value) < 1.0e-4f){
+        return;
+    }
+    if (!lane.lastPoint.empty() && time > lane.lastPoint.back().time && time - lane.lastPoint.back().time > 1.0 / 12.0){
+        // Hold the previous value until right before the new one (otherwise it would be a ramp)
+        lane.points.push_back({time - 1.0 / 48.0, lane.lastPoint.back().value});
+    }
+    lane.points.push_back({time, value});
+    lane.lastPoint = {{time, value}};
+}
+
+void Clip::recordLaneValue(const juce::String& controller, float value)
+{
+    double time = 0.0;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        if (!recording || !getGlobalSettings().recordAutomationEnabled){
+            return;
+        }
+        time = playhead->getCurrentSlice().getStart();
+    }
+    addRecordedControllerValue(controller, time, juce::jlimit(0.0f, 1.0f, value));
 }
 
 double Clip::timeInNote(double time, double noteOnTime)

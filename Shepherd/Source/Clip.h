@@ -115,6 +115,9 @@ public:
     std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
     juce::String frozenAudioLoadedFrom;  // The file of frozenAudio (message thread)
     bool isFrozen() const { return state.getProperty (ShepherdIDs::frozenAudioFile).toString().isNotEmpty(); }
+    /** While the clip records (and records automation): a value (0..1) of a lane that is not MIDI, such as a plugin
+        parameter (see TrackAudioEngine::parameterChangedByUser), at the current position. Message thread. */
+    void recordLaneValue (const juce::String& controller, float value);
     bool isPlaying();
     bool isCuedToPlay();
     bool isCuedToStop();
@@ -181,6 +184,7 @@ private:
     };
     std::map<juce::String, RecordingLane> recordingLanes;
     void addRecordedPointsToLane(const juce::String& controller, RecordingLane& lane);
+    void addRecordedControllerValue(const juce::String& controller, double time, float value);
     double timeInNote(double time, double noteOnTime);
     double hasJustStoppedRecordingFlag = false;
     double preRecordingBeatsThreshold = 0.20;  // When starting to record, if notes are played up to this amount before the recording start position, quantize them to the recording start position

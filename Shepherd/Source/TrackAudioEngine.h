@@ -250,6 +250,13 @@ public:
     /** 0..1 while a clip of the track is freezing, -1 if none is. */
     float getFreezeProgress (int trackIndex) const;
 
+    /** Parameter automation: a parameter changed with a knob (message thread). If a clip of the track records, the value
+        (0..1) goes to its lane of that parameter: "param:<index>" (the instrument plugin), "fx:<effect uuid>:<index or
+        id>" (an effect plugin's parameter index, or a built-in effect's parameter id) or "synth:<id>" (the test
+        synth). The engine plays the lanes of the playing clips (except for a moment after a knob touches them). */
+    void parameterChangedByUser (int trackIndex, const juce::String& controller, float normalisedValue);
+    static juce::NormalisableRange<float> rangeFor (const EffectParameterSpec& spec);
+
     std::function<void (const juce::String&)> onMessage;  // Errors and notifications for the UI
 
 private:
@@ -284,6 +291,14 @@ private:
     void recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples);
     static void addFrozenAudio (const juce::AudioBuffer<float>& audio, juce::AudioBuffer<float>& destination, juce::Range<double> slice, double clipLength, int numSamples);
     void updateFreezing();  // Timer: finished freezes are saved, and the clips get the audio of their frozen files
+
+    // Parameter automation (message thread)
+    void playAutomation();
+    void applyLaneValue (int trackIndex, const juce::String& controller, float normalisedValue);
+    struct LanePlayback { juce::String points; std::vector<ClipExpression::Point> curve; float lastValue = -1.0f; };
+    std::map<juce::String, LanePlayback> lanePlayback;   // By "<track index>|<controller>"
+    std::map<juce::String, double> laneTouchedAt;        // By "<track index>|<controller>": when a knob last changed it
+    int timerTicks = 0;
     juce::File getFrozenAudioFolder();
 
     Sequencer& sequencer;

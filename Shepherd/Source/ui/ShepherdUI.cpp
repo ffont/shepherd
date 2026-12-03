@@ -2069,6 +2069,7 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
                 parameter->beginChangeGesture();
                 parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, parameter->getValue() + step * (float) increment));
                 parameter->endChangeGesture();
+                audioEngine->parameterChangedByUser (selectedTrack, "param:" + juce::String (index), parameter->getValue());
                 return;
             }
         }
@@ -2727,6 +2728,29 @@ void ShepherdUI::setUpDebugHooks()
         juce::Timer::callAfterDelay (8600, [print] { print ("after undo"); });
         juce::Timer::callAfterDelay (8700, [this, print] { sequencer.redo(); print ("redo"); });
         juce::Timer::callAfterDelay (9100, [print] { print ("after redo"); });
+    }
+    // SHEPHERD_DEBUG_AUTOMATION_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): records a sweep of the synth's cutoff in clip 1-1,
+    // then prints its lane and the cutoff that the automation plays
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_AUTOMATION_TEST", {}) == "1")
+    {
+        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) audioEngine->setSource (0, "synth"); });
+        juce::Timer::callAfterDelay (1200, [this] { clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 0, 0); });
+        for (int i = 0; i < 40; ++i)
+            juce::Timer::callAfterDelay (3000 + i * 50, [this, i] { if (audioEngine != nullptr) audioEngine->setTestSynthParameter (0, "cutoff", 200.0f + (float) i * 300.0f); });
+        juce::Timer::callAfterDelay (5200, [this] { clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 0, 0); });
+        for (int i = 0; i < 12; ++i)
+            juce::Timer::callAfterDelay (5600 + i * 400, [safe = juce::Component::SafePointer<ShepherdUI> (this), i]
+            {
+                if (safe == nullptr || safe->audioEngine == nullptr) return;
+                const auto clip = ShepherdModel::getClip (safe->state(), 0, 0);
+                juce::String lanes;
+                for (const auto& event : clip)
+                    if ((int) event.getProperty (ShepherdIDs::type, -1) == SequenceEventType::automation)
+                        lanes << event.getProperty (ShepherdIDs::controller).toString() << "=" << event.getProperty (ShepherdIDs::points).toString().substring (0, 80) << "... ";
+                std::cerr << "AUTOTEST " << i << " recording=" << (int) clip.getProperty (ShepherdIDs::recording, false)
+                          << " pos=" << (double) clip.getProperty (ShepherdIDs::playheadPositionInBeats, 0.0)
+                          << " cutoff=" << safe->audioEngine->getTestSynthParameter (0, "cutoff") << " lanes: " << lanes << std::endl;
+            });
     }
     // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check
     // the threading with ThreadSanitizer (SHEPHERD_DEBUG_STRESS_SEED: the random seed)

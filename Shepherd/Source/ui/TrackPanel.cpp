@@ -1140,7 +1140,12 @@ std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParamet
         slider->setDoubleClickReturnValue (true, parameter->getDefaultValue());
         slider->onDragStart = [parameter] { parameter->beginChangeGesture(); };
         slider->onDragEnd = [parameter] { parameter->endChangeGesture(); };
-        slider->onValueChange = [parameter, slider] { parameter->setValueNotifyingHost ((float) slider->getValue()); };
+        const auto controller = effectUuid.isEmpty() ? "param:" + juce::String (index) : "fx:" + effectUuid + ":" + juce::String (index);
+        slider->onValueChange = [this, parameter, slider, controller]
+        {
+            parameter->setValueNotifyingHost ((float) slider->getValue());
+            engine.parameterChangedByUser (track, controller, (float) slider->getValue());
+        };
         auto* label = card.add (makeLabel (parameter->getName (20), 11.0f));
         label->setJustificationType (juce::Justification::centred);
         knobs.push_back ({ slider, label });

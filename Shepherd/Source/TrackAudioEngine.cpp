@@ -567,7 +567,7 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
         rebuild();
     };
     rebuild();
-    startTimerHz (10);
+    startTimerHz (50);  // Parameter automation (the rest every 5th tick)
 }
 
 TrackAudioEngine::~TrackAudioEngine()
@@ -1074,6 +1074,143 @@ void TrackAudioEngine::updateFreezing()
     }
 }
 
+//==============================================================================
+// Parameter automation (message thread)
+
+juce::NormalisableRange<float> TrackAudioEngine::rangeFor (const EffectParameterSpec& spec)
+{
+    juce::NormalisableRange<float> range (spec.minimum, spec.maximum);
+    if (spec.isSkewed())
+        range.setSkewForCentre (spec.centre);
+    return range;
+}
+
+void TrackAudioEngine::parameterChangedByUser (int trackIndex, const juce::String& controller, float normalisedValue)
+{
+    const auto key = juce::String (trackIndex) + "|" + controller;
+    laneTouchedAt[key] = juce::Time::getMillisecondCounterHiRes();
+    lanePlayback[key].lastValue = normalisedValue;
+    for (int c = 0;; ++c)
+    {
+        auto* clip = sequencer.getClipAt (trackIndex, c);
+        if (clip == nullptr)
+            break;
+        clip->recordLaneValue (controller, normalisedValue);  // Only if it records
+    }
+}
+
+void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& controller, float value)
+{
+    value = juce::jlimit (0.0f, 1.0f, value);
+    auto setPluginParameter = [value] (PluginSlot* slot, int index)
+    {
+        if (slot == nullptr || slot->instance == nullptr)
+            return;
+        const auto& parameters = slot->instance->getParameters();
+        if (juce::isPositiveAndBelow (index, parameters.size()) && std::abs (parameters[index]->getValue() - value) > 1.0e-5f)
+            parameters[index]->setValueNotifyingHost (value);
+    };
+    if (controller.startsWith ("param:"))
+    {
+        setPluginParameter (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+    }
+    else if (controller.startsWith ("synth:"))
+    {
+        const auto id = controller.substring (6);
+        const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
+        if (it == renderTracksByUuid.end() || it->second->testSynth == nullptr)
+            return;
+        const auto specs = TestSynthSpec::getParameters();
+        for (size_t i = 0; i < specs.size(); ++i)
+            if (specs[i].id == id)
+                it->second->testSynth->parameters[i] = specs[i].choices.isEmpty() ? rangeFor (specs[i]).convertFrom0to1 (value)
+                                                                                  : (float) juce::roundToInt (value * (float) (specs[i].choices.size() - 1));
+    }
+    else if (controller.startsWith ("fx:"))
+    {
+        const auto rest = controller.substring (3);
+        const auto effectUuid = rest.upToFirstOccurrenceOf (":", false, false);
+        const auto id = rest.fromFirstOccurrenceOf (":", false, false);
+        const auto effect = getEffectState (trackIndex, effectUuid);
+        if (! effect.isValid())
+            return;
+        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (type == "plugin")
+        {
+            setPluginParameter (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
+            return;
+        }
+        const auto it = builtInEffects.find (effectUuid);
+        if (it == builtInEffects.end())
+            return;
+        const auto specs = BuiltInEffects::getParameters (type);
+        for (int i = 0; i < (int) specs.size(); ++i)
+        {
+            const auto& spec = specs[(size_t) i];
+            if (spec.id == id)
+                it->second->setParameter (i, spec.choices.isEmpty() ? rangeFor (spec).convertFrom0to1 (value)
+                                                                    : (float) juce::roundToInt (value * (float) (spec.choices.size() - 1)));
+        }
+    }
+}
+
+void TrackAudioEngine::playAutomation()
+{
+    // The lanes of the parameters in the playing clips, at their position (a knob that touched a lane in the last
+    // moment wins: it is being recorded or tweaked)
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    for (int t = 0;; ++t)
+    {
+        if (sequencer.getClipAt (t, 0) == nullptr)
+            break;
+        for (int c = 0;; ++c)
+        {
+            auto* clip = sequencer.getClipAt (t, c);
+            if (clip == nullptr)
+                break;
+            double position = 0.0;
+            bool playing = false;
+            {
+                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+                playing = clip->isPlaying();
+                position = clip->getPlayheadPosition();
+            }
+            const double length = clip->getLengthInBeats();
+            if (! playing || length <= 0.0)
+                continue;
+            position = std::fmod (position, length);
+            if (position < 0.0)
+                position += length;
+            for (const auto& event : clip->state)
+            {
+                if (! event.hasType (ShepherdIDs::SEQUENCE_EVENT) || (int) event.getProperty (ShepherdIDs::type, -1) != SequenceEventType::automation)
+                    continue;
+                const auto controller = event.getProperty (ShepherdIDs::controller).toString();
+                if (! (controller.startsWith ("param:") || controller.startsWith ("fx:") || controller.startsWith ("synth:")))
+                    continue;
+                const auto key = juce::String (t) + "|" + controller;
+                const auto touched = laneTouchedAt.find (key);
+                if (touched != laneTouchedAt.end() && now - touched->second < 600.0)
+                    continue;
+                auto& lane = lanePlayback[key];
+                const auto points = event.getProperty (ShepherdIDs::points).toString();
+                if (points != lane.points)
+                {
+                    lane.points = points;
+                    lane.curve = ClipExpression::parse (points);
+                }
+                if (lane.curve.empty())
+                    continue;
+                const float value = ClipExpression::valueAt (lane.curve, position, lane.curve.front().value);
+                if (std::abs (value - lane.lastValue) < 1.0e-4f)
+                    continue;
+                lane.lastValue = value;
+                applyLaneValue (t, controller, value);
+            }
+        }
+    }
+}
+
 void TrackAudioEngine::MetronomeClick::start (bool high, double sampleRate)
 {
     // 1760 Hz on the first beat of the bar, 1320 Hz on the others, decaying in about 40 ms
@@ -1381,6 +1518,9 @@ void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
 
 void TrackAudioEngine::timerCallback()
 {
+    playAutomation();
+    if (++timerTicks % 5 != 0)
+        return;
     // Also rebuild if the output devices changed
     juce::StringArray devices;
     for (int t = 0;; ++t)
@@ -1419,6 +1559,11 @@ void TrackAudioEngine::setTestSynthParameter (int trackIndex, const juce::String
     if (! audio.isValid())
         return;
     audio.setProperty (TestSynthSpec::propertyFor (parameterId), value, nullptr);
+    for (const auto& spec : TestSynthSpec::getParameters())
+        if (spec.id == parameterId && spec.id != "mpe")
+            parameterChangedByUser (trackIndex, "synth:" + parameterId,
+                                    spec.choices.isEmpty() ? rangeFor (spec).convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value))
+                                                           : value / (float) juce::jmax (1, spec.choices.size() - 1));
     // Straight to the synth (no rebuild)
     const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
     if (it == renderTracksByUuid.end() || it->second->testSynth == nullptr)
@@ -1449,7 +1594,14 @@ bool TrackAudioEngine::getInstrumentMpe (int trackIndex)
 float TrackAudioEngine::getTestSynthParameter (int trackIndex, const juce::String& parameterId)
 {
     const auto audio = getTrackAudioState (trackIndex, false);
-    for (const auto& spec : TestSynthSpec::getParameters())
+    // What the synth plays (automation changes it), or the setting
+    const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
+    const auto specs = TestSynthSpec::getParameters();
+    if (it != renderTracksByUuid.end() && it->second->testSynth != nullptr)
+        for (size_t i = 0; i < specs.size(); ++i)
+            if (specs[i].id == parameterId)
+                return it->second->testSynth->parameters[i];
+    for (const auto& spec : specs)
         if (spec.id == parameterId)
             return audio.isValid() ? (float) audio.getProperty (TestSynthSpec::propertyFor (parameterId), spec.defaultValue) : spec.defaultValue;
     return 0.0f;
@@ -1653,10 +1805,15 @@ void TrackAudioEngine::setEffectParameter (int trackIndex, const juce::String& e
     if (! effect.isValid())
         return;
     effect.setProperty (parameterId, value, nullptr);
+    const auto specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
+    for (const auto& spec : specs)
+        if (spec.id == parameterId)
+            parameterChangedByUser (trackIndex, "fx:" + effectUuid + ":" + parameterId,
+                                    spec.choices.isEmpty() ? rangeFor (spec).convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value))
+                                                           : value / (float) juce::jmax (1, spec.choices.size() - 1));
     auto it = builtInEffects.find (effectUuid);
     if (it == builtInEffects.end())
         return;
-    const auto specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
     for (int i = 0; i < (int) specs.size(); ++i)
         if (specs[(size_t) i].id == parameterId)
             it->second->setParameter (i, value);

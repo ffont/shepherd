@@ -257,6 +257,20 @@ namespace ClipExpression
             case ControllerKind::cc: return "CC " + juce::String (number);
             case ControllerKind::pitchBend: return "Pitch bend";
             case ControllerKind::channelPressure: return "Channel pressure";
+            default: break;
+        }
+        // Lanes of the audio engine (see TrackAudioEngine::parameterChangedByUser)
+        if (controller.startsWith ("param:"))
+            return "Instrument " + juce::String (controller.substring (6).getIntValue() + 1);
+        if (controller.startsWith ("synth:"))
+            return "Synth " + controller.substring (6);
+        if (controller.startsWith ("fx:"))
+        {
+            const auto id = controller.fromLastOccurrenceOf (":", false, false);
+            return "Effect " + (id.containsOnly ("0123456789") ? juce::String (id.getIntValue() + 1) : id);
+        }
+        switch (controllerKind (controller))
+        {
             default: return controller;
         }
     }
