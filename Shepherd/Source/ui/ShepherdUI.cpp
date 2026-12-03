@@ -662,6 +662,8 @@ void ShepherdUI::update()
         trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
         trackButtons[(size_t) t].setRecording (trackRecording[(size_t) t].first, trackRecording[(size_t) t].second);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
+        const auto sceneName = sequencer.getSceneName (t);
+        sceneButtons[(size_t) t].setLabel (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (t + 1));
     }
     // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
@@ -1701,6 +1703,36 @@ void ShepherdUI::showTrackMenu (int track)
     menu.addItem ("Open track panel", [this, track] { selectTrack (track); openTrackPanel (track); });
     menu.addItem ("Rename...", [this, track] { renameTrack (track); });
     menu.addItem ("Input monitoring", true, monitoring, [this, track] { trackButtons[(size_t) track].onLongPress(); });
+    if (audioEngine != nullptr)
+    {
+        // Its instrument plugin's UI
+        const auto slot = audioEngine->getInstrumentSlot (track);
+        const bool hasPlugin = audioEngine->getTrackAudioState (track, false).getProperty (TrackAudioIDs::source).toString() == "plugin"
+                               && slot != nullptr && slot->instance != nullptr;
+        menu.addItem ("Show plugin UI", hasPlugin, false, [this, track, slot]
+        {
+            showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name);
+        });
+    }
+    {
+        // The keyboard layout that the track uses (the Keys button shows it when the track is selected)
+        juce::PopupMenu layouts;
+        const auto current = tracks[(size_t) track].getProperty (ShepherdIDs::keyboardLayout).toString();
+        const std::pair<const char*, const char*> options[] = { { "", "None (the last one used)" }, { "keys", "Piano" }, { "4x4", "4x4 pads" }, { "grid", "Grid" } };
+        for (const auto& [id, label] : options)
+            layouts.addItem (label, true, current == id, [this, track, id = juce::String (id), label = juce::String (label)]
+            {
+                auto trackState = ShepherdModel::getTracks (state())[(size_t) track];
+                if (id.isEmpty())
+                    trackState.removeProperty (ShepherdIDs::keyboardLayout, nullptr);
+                else
+                    trackState.setProperty (ShepherdIDs::keyboardLayout, id, nullptr);  // Saved with the session
+                if (track == selectedTrack)
+                    applyTrackKeyboardLayout();
+                notify ("Track " + juce::String (track + 1) + " keyboard: " + label);
+            });
+        menu.addSubMenu ("Keyboard layout", layouts);
+    }
     showMenu (menu, trackButtons[(size_t) track].getBounds());
 }
 
@@ -1726,11 +1758,32 @@ void ShepherdUI::renameTrack (int track)
     }), true);
 }
 
+void ShepherdUI::renameScene (int scene)
+{
+    auto* window = new juce::AlertWindow ("Rename scene", {}, juce::MessageBoxIconType::NoIcon);
+    const auto current = sequencer.getSceneName (scene);
+    window->addTextEditor ("name", current.isNotEmpty() ? current : "Scene " + juce::String (scene + 1), "Name");
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ShepherdUI> (this), window, scene] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        auto name = window->getTextEditorContents ("name").trim();
+        if (name == "Scene " + juce::String (scene + 1))
+            name = {};  // The default name
+        safe->sequencer.setSceneName (scene, name);  // Saved with the session
+        safe->update();
+    }), true);
+}
+
 void ShepherdUI::showSceneMenu (int scene)
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Scene " + juce::String (scene + 1));
+    const auto sceneName = sequencer.getSceneName (scene);
+    menu.addSectionHeader (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (scene + 1));
     menu.addItem ("Play", [this, scene] { sceneTapped (scene); });
+    menu.addItem ("Rename...", [this, scene] { renameScene (scene); });
     menu.addItem ("Stop its clips", [this, scene]
     {
         const auto all = ShepherdModel::getTracks (state());
@@ -1849,6 +1902,7 @@ void ShepherdUI::selectTrack (int track)
     for (int t = 0; t < (int) tracks.size(); ++t)
         sequencer.performAction (ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING, { tracks[(size_t) t].getProperty (ShepherdIDs::uuid).toString(), t == track ? "1" : "0" });
     sequencer.performAction (ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK, { tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString() });
+    applyTrackKeyboardLayout();
     // The pads playing notes take the layout of the track's device definition (as the Python controller)
     if (pushPadMode != PushPadMode::clips && deviceDefinitions != nullptr && selectedTrackUsesDevice())
     {
@@ -2043,6 +2097,29 @@ void ShepherdUI::recordTapped()
     update();
 }
 
+std::optional<KeyboardPanel::Layout> ShepherdUI::trackKeyboardLayout (int track) const
+{
+    const auto tracks = ShepherdModel::getTracks (state());
+    if (! juce::isPositiveAndBelow (track, (int) tracks.size()))
+        return {};
+    const auto layout = tracks[(size_t) track].getProperty (ShepherdIDs::keyboardLayout).toString();
+    if (layout == "keys") return KeyboardPanel::Layout::keys;
+    if (layout == "4x4") return KeyboardPanel::Layout::pads4x4;
+    if (layout == "grid") return KeyboardPanel::Layout::pads16x8;
+    return {};
+}
+
+void ShepherdUI::applyTrackKeyboardLayout()
+{
+    // The selected track's layout, if it has one (the keyboard is shown)
+    const auto layout = trackKeyboardLayout (selectedTrack);
+    if (! layout.has_value() || keyboardPanel == nullptr || keyboardPanel->getLayout() == *layout)
+        return;
+    keyboardPanel->setLayout (*layout);
+    keyboardLayout = *layout;
+    resized();
+}
+
 void ShepherdUI::showKeyboard (bool shouldShow)
 {
     if (shouldShow == (keyboardPanel != nullptr))
@@ -2050,6 +2127,8 @@ void ShepherdUI::showKeyboard (bool shouldShow)
     if (shouldShow)
     {
         closeSheet();  // One panel at a time (the keyboard is one of them)
+        if (const auto layout = trackKeyboardLayout (selectedTrack))
+            keyboardLayout = *layout;
         keyboardPanel = std::make_unique<KeyboardPanel> (keyboardLayout, keyboardMpe);
         keyboardPanel->onMpeChanged = [this] (bool mpe)
         {
@@ -2561,6 +2640,18 @@ void ShepherdUI::setUpDebugHooks()
         juce::Timer::callAfterDelay (2600, [this, count] { undo(); count ("undo 2"); });
         juce::Timer::callAfterDelay (2800, [this, count] { redo(); count ("redo"); });
         juce::Timer::callAfterDelay (3600, [count] { count ("later"); });
+        auto scenes = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (juce::String label)
+        {
+            if (safe == nullptr) return;
+            const auto a = ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 0));
+            const auto b = ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 1));
+            const auto c = ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 2));
+            std::cerr << "UNDOTEST " << label << ": 1-1 playing=" << a.playing << " pos=" << a.playhead << " len=" << a.length
+                      << " | 1-2 playing=" << b.playing << " pos=" << b.playhead << " len=" << b.length
+                      << " | 1-3 len=" << c.length << " scene1=" << safe->sequencer.getSceneName (0) << " scene2=" << safe->sequencer.getSceneName (1) << " raw=" << safe->state().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::sceneNames).toString() << std::endl;
+        };
+        juce::Timer::callAfterDelay (3700, [this, scenes] { sequencer.setSceneName (0, "Intro"); scenes ("before duplicate"); sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { "0" }); scenes ("right after"); });
+        juce::Timer::callAfterDelay (3800, [scenes] { scenes ("100 ms after"); });
     }
     // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check
     // the threading with ThreadSanitizer (SHEPHERD_DEBUG_STRESS_SEED: the random seed)

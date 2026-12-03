@@ -75,6 +75,7 @@ struct NoteEvent
     double timestamp = 0.0, duration = 0.0, uTime = 0.0;
     float velocity = 1.0f, chance = 1.0f;
     std::array<juce::String, 3> expression;  // Curves of pressure, slide and glide (see Expression.h)
+    double renderedStart = -1.0;  // Where it plays (quantized; -1 if not rendered)
     double end() const { return timestamp + duration; }
 };
 
@@ -151,6 +152,7 @@ struct ClipInfo
             note.chance = event.getProperty (ShepherdIDs::chance, 1.0f);
             note.expression = { event.getProperty (ShepherdIDs::pressure).toString(), event.getProperty (ShepherdIDs::slide).toString(),
                                 event.getProperty (ShepherdIDs::glide).toString() };
+            note.renderedStart = event.getProperty (ShepherdIDs::renderedStartTimestamp, -1.0);
             notes.push_back (note);
         }
         return notes;

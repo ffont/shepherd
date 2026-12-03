@@ -210,7 +210,11 @@ void Clip::stopRecordingAt(double positionInClipPlayhead)
 void Clip::toggleRecord()
 {
     double nextBeatPosition;
-    if (playhead->getCurrentSlice().getStart() == 0.0){
+    if (!isPlaying()){
+        // The clip will start playing (at the next bar) and recording at its start (its playhead may still be where it
+        // was when it last stopped)
+        nextBeatPosition = 0.0;
+    } else if (playhead->getCurrentSlice().getStart() == 0.0){
         nextBeatPosition = 0.0;  // Edge case in which the clip playhead has not yet started and it is exactly 0.0 (happens when arming clip to record with global playhead stopped, or when arming clip to record while clip is stopped (and will start playing at the same time as recording))
     } else {
         if (clipLengthInBeats > 0.0){
@@ -451,6 +455,23 @@ void Clip::undo()
         replaceSequence(newState, newState.getProperty(ShepherdIDs::clipLengthInBeats));
         midiSequenceAndClipLengthUndoStack.pop_back();
     }
+}
+
+void Clip::takePlaybackFrom(Clip& other)
+{
+    // The sequence that the audio thread renders must be the new one from the next slice
+    updateStateMemberVersions();
+    recreateSequenceAndAddToFifo();
+    sequenceNeedsUpdate = false;
+    playhead->takePlaybackFrom(*other.playhead);
+    notesCurrentlyPlayed = other.notesCurrentlyPlayed;
+    sustainPedalBeingPressed = other.sustainPedalBeingPressed;
+    shouldSendRemainingNotesOff = false;
+    other.notesCurrentlyPlayed = 0;
+    other.sustainPedalBeingPressed = false;
+    other.shouldSendRemainingNotesOff = false;
+    playhead->updateStateMemberVersions();
+    other.playhead->updateStateMemberVersions();
 }
 
 void Clip::quantizeSequence(double quantizationStep)

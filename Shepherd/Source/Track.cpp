@@ -293,7 +293,7 @@ std::vector<int> Track::getCurrentlyPlayingClipsIndex()
 */
 void Track::duplicateClipAt(int clipN)
 {
-    if ((clipN >= 0) && (clipN < clips->objects.size() - 2)){
+    if ((clipN >= 0) && (clipN < clips->objects.size() - 1)){
         // Don't try to duplicate last clip as there's no more space for it
         juce::ValueTree previousClipState = clips->objects[clipN]->state.createCopy();
         for (int i=clipN + 1; i<clips->objects.size(); i++){

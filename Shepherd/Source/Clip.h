@@ -99,6 +99,10 @@ public:
     void replaceSequence(juce::ValueTree newSequence, double newLength);
     void resetPlayheadPosition();
     void undo();
+    /** Continues the playback of another clip with the same content (e.g. its copy, when a scene is duplicated), from
+        the same position and without cutting its notes; the other clip stops silently. Message thread, holding the
+        engine lock. */
+    void takePlaybackFrom(Clip& other);
     
     double getPlayheadPosition();
     double getLengthInBeats();

@@ -224,6 +224,11 @@ private:
     void showTrackMenu (int track);
     void showSceneMenu (int scene);
     void renameTrack (int track);
+    void renameScene (int scene);
+    /** The keyboard layout of a track (TRACK's keyboardLayout: "keys", "4x4" or "grid"), if it has one, and applying
+        the selected track's to the keyboard shown. */
+    std::optional<KeyboardPanel::Layout> trackKeyboardLayout (int track) const;
+    void applyTrackKeyboardLayout();
     void showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target);
     juce::ValueTree state() const { return sequencer.getState(); }
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }

@@ -222,6 +222,10 @@ DECLARE_ID (slide)
 DECLARE_ID (glide)
 DECLARE_ID (controller)
 DECLARE_ID (points)
+DECLARE_ID (sceneNames)
+DECLARE_ID (frozenAudioFile)
+DECLARE_ID (freezing)
+DECLARE_ID (keyboardLayout)
 
 #undef DECLARE_ID
 }

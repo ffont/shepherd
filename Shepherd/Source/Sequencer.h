@@ -132,6 +132,10 @@ public:
     /** Called after undo/redo restored parts of the session (e.g. for the audio engine to apply its settings). */
     std::function<void()> onSessionRestored;
 
+    /** The names of the scenes (stored in the session; empty: none). Message thread. */
+    juce::String getSceneName(int sceneN);
+    void setSceneName(int sceneN, const juce::String& newName);
+
     // Other useful public functions
     juce::File getDataLocation();
     bool shouldRenderWithInternalSynth() { return renderWithInternalSynth;}
@@ -259,6 +263,8 @@ private:
     // Scenes
     void playScene(int sceneN);
     void duplicateScene(int sceneN);
+    juce::StringArray getSceneNames();
+    void setSceneNames(const juce::StringArray& names);
 
     // Recurring tasks
     void timerCallback() override;  // Callback used to update UI components

@@ -1607,10 +1607,70 @@ void Sequencer::duplicateScene(int sceneN)
     if ((tracks->objects.size() > 0)  && (sceneN < tracks->objects[0]->getNumberOfClips() - 1)){
         // Make a copy of the sceneN and insert it to the current position of sceneN. This will shift position of current
         // sceneN.
+        // The scene names move down with their clips
+        auto names = getSceneNames();
+        while ((int)names.size() <= sceneN) names.add("");
+        names.insert(sceneN + 1, names[sceneN]);
+        setSceneNames(names);
         for (auto track: tracks->objects){
+            // The clip playing (or cued) at or after the scene: its content moves down, and the copy goes on playing it
+            // seamlessly (the new scene plays, without a gap)
+            int playingIndex = -1;
+            for (int c=sceneN; c<track->getNumberOfClips(); c++){
+                auto* clip = track->getClipAt(c);
+                if ((clip->isPlaying() || clip->isCuedToPlay()) && ! clip->isRecording() && ! clip->isCuedToStartRecording()){
+                    playingIndex = c;
+                    break;
+                }
+            }
             track->duplicateClipAt(sceneN);
+            if (playingIndex >= 0 && playingIndex + 1 < track->getNumberOfClips()){
+                track->getClipAt(playingIndex + 1)->takePlaybackFrom(*track->getClipAt(playingIndex));
+            }
         }
     }
+}
+
+juce::StringArray Sequencer::getSceneNames()
+{
+    juce::StringArray names;
+    const auto value = state.getChildWithName(ShepherdIDs::SESSION).getProperty(ShepherdIDs::sceneNames).toString();
+    if (value.isNotEmpty()){
+        const auto parsed = juce::JSON::parse(value);  // kept alive: getArray() points into it
+        if (auto* array = parsed.getArray())
+            for (const auto& name: *array)
+                names.add(name.toString());
+    }
+    return names;
+}
+
+void Sequencer::setSceneNames(const juce::StringArray& names)
+{
+    auto session = state.getChildWithName(ShepherdIDs::SESSION);
+    juce::StringArray trimmed (names);
+    while (! trimmed.isEmpty() && trimmed[trimmed.size() - 1].isEmpty())
+        trimmed.remove(trimmed.size() - 1);
+    if (trimmed.isEmpty()){
+        session.removeProperty(ShepherdIDs::sceneNames, nullptr);
+        return;
+    }
+    juce::Array<juce::var> array;
+    for (const auto& name: trimmed)
+        array.add(name);
+    session.setProperty(ShepherdIDs::sceneNames, juce::JSON::toString(juce::var(array), true), nullptr);
+}
+
+juce::String Sequencer::getSceneName(int sceneN)
+{
+    return getSceneNames()[sceneN];
+}
+
+void Sequencer::setSceneName(int sceneN, const juce::String& newName)
+{
+    auto names = getSceneNames();
+    while ((int)names.size() <= sceneN) names.add("");
+    names.set(sceneN, newName.trim());
+    setSceneNames(names);
 }
 
 //==============================================================================

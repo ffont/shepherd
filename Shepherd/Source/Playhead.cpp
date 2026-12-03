@@ -123,6 +123,20 @@ void Playhead::clearStopCue()
     willStopAt = -1.0;
 }
 
+void Playhead::takePlaybackFrom (Playhead& other)
+{
+    currentSlice = other.currentSlice;
+    playheadPositionInBeats = other.playheadPositionInBeats;
+    playing = other.playing;
+    willPlayAt = other.willPlayAt;
+    willStopAt = other.willStopAt;
+    hasJustStoppedFlag = false;
+    other.playing = false;
+    other.willPlayAt = -1.0;
+    other.willStopAt = -1.0;
+    other.hasJustStoppedFlag = false;
+}
+
 void Playhead::captureSlice()
 {
     if (! playing)

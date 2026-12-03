@@ -46,8 +46,21 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         if (notify) notify ("Quantization: " + quantizationLabel (next));
     };
     doubleButton.onTap = [this] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE); if (notify) notify ("Doubled clip"); };
-    clearButton.onTap = [this] { clipAction (ACTION_ADDRESS_CLIP_CLEAR); selectNote ({}); if (notify) notify ("Cleared clip"); };
-    undoButton.onTap = [this] { clipAction (ACTION_ADDRESS_CLIP_UNDO); if (notify) notify ("Undo"); };
+    clearButton.onTap = [this]
+    {
+        // The selected note, if any; otherwise all the clip
+        if (selectedNote.isNotEmpty())
+        {
+            removeNote (selectedNote);
+            selectNote ({});
+            if (notify) notify ("Deleted note");
+            return;
+        }
+        clipAction (ACTION_ADDRESS_CLIP_CLEAR);
+        selectNote ({});
+        if (notify) notify ("Cleared clip");
+    };
+    undoButton.onTap = [this] { if (notify) notify (sequencer.undo() ? "Undo" : "Nothing to undo"); };
     deleteNoteButton.onTap = [this]
     {
         if (selectedNote.isNotEmpty())
@@ -521,6 +534,7 @@ void ClipEditor::update()
     lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
     lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
     deleteNoteButton.setEnabledLook (selectedNote.isNotEmpty());
+    clearButton.setLabel (selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected note, or all the clip
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
     roll.repaint();
     repaint (getLocalBounds().removeFromTop (44));
@@ -720,6 +734,15 @@ int ClipEditor::PianoRoll::noteForY (float y) const
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::noteBounds (const NoteEvent& note) const
+{
+    // Where it plays: quantized, if the clip is (as the clips of the grid)
+    const bool quantized = owner.clipInfo().quantizationStep > 0.0 && note.renderedStart >= 0.0;
+    const double start = quantized ? note.renderedStart : note.timestamp;
+    const float x1 = xForBeat (start), x2 = juce::jmax (x1 + 4.0f, xForBeat (start + note.duration));
+    return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight - 2.0f };
+}
+
+juce::Rectangle<float> ClipEditor::PianoRoll::originalNoteBounds (const NoteEvent& note) const
 {
     const float x1 = xForBeat (note.timestamp), x2 = juce::jmax (x1 + 4.0f, xForBeat (note.end()));
     return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight - 2.0f };
@@ -1098,7 +1121,22 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState saved (g);
         g.reduceClipRegion (area.toNearestInt());
-        for (const auto& note : ClipInfo::getNoteEvents (clip))
+        const auto notes = ClipInfo::getNoteEvents (clip);
+        if (info.quantizationStep > 0.0)
+        {
+            // Quantized: where the notes were (before quantization), faint, behind them
+            for (const auto& note : notes)
+            {
+                const auto original = originalNoteBounds (note);
+                if (std::abs (original.getX() - noteBounds (note).getX()) < 1.0f)
+                    continue;
+                g.setColour (colour.withAlpha (0.18f));
+                g.fillRoundedRectangle (original, 3.0f);
+                g.setColour (colour.withAlpha (0.35f));
+                g.drawRoundedRectangle (original.reduced (0.5f), 3.0f, 1.0f);
+            }
+        }
+        for (const auto& note : notes)
         {
             const auto bounds = noteBounds (note);
             const bool selected = note.uuid == owner.selectedNote;

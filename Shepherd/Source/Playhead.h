@@ -39,6 +39,10 @@ public:
     void clearPlayCue();
     void clearStopCue();
 
+    /** Takes the playback state (playing, position, cues) of another playhead, which stops without "just stopping"
+        (e.g. a copy of its clip continues playing in its place). */
+    void takePlaybackFrom (Playhead& other);
+
     void captureSlice();
     void releaseSlice();
     void resetSlice();

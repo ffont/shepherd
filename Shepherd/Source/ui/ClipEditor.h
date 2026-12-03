@@ -133,7 +133,8 @@ private:
         double beatForX (float x) const;
         float yForNote (int note) const;  // Top of the row
         int noteForY (float y) const;
-        juce::Rectangle<float> noteBounds (const NoteEvent& note) const;
+        juce::Rectangle<float> noteBounds (const NoteEvent& note) const;          // Where it plays (quantized)
+        juce::Rectangle<float> originalNoteBounds (const NoteEvent& note) const;  // Its own position
         const NoteEvent* noteAt (juce::Point<float> position) const;
 
         ClipEditor& owner;
