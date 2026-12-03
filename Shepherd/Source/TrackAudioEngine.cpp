@@ -167,46 +167,74 @@ namespace
     class DelayEffect : public AudioEffectModule
     {
     public:
+        // Changing the time crossfades from the old delay to the new one (instead of sweeping the read position, which
+        // bends the pitch of the echoes while the knob turns)
         void prepare (double newSampleRate, int) override
         {
             sampleRate = newSampleRate;
-            lines.setSize (2, (int) (sampleRate * 2.1) + 1);
+            lines.setSize (2, (int) (sampleRate * 2.1) + 4);
             lines.clear();
             writePosition = 0;
-            smoothedTime.reset (sampleRate, 0.15);
-            smoothedTime.setCurrentAndTargetValue (getParameter (0));
+            currentDelay = targetDelay = delayInSamples (getParameter (0));
+            fade = 1.0f;
         }
         void process (juce::AudioBuffer<float>& buffer, int numSamples) override
         {
             const int length = lines.getNumSamples();
-            const float feedback = getParameter (1) * 0.01f, mix = getParameter (2) * 0.01f;
-            smoothedTime.setTargetValue (getParameter (0));
+            if (length < 4)
+                return;
+            const float feedback = juce::jlimit (0.0f, 0.95f, getParameter (1) * 0.01f);
+            const float mix = juce::jlimit (0.0f, 1.0f, getParameter (2) * 0.01f);
+            const double requested = delayInSamples (getParameter (0));
             const int channels = juce::jmin (2, buffer.getNumChannels());
+            const float fadeStep = 1.0f / (float) juce::jmax (1.0, sampleRate * 0.06);  // 60 ms crossfades
             for (int i = 0; i < numSamples; ++i)
             {
-                const float delaySamples = juce::jlimit (1.0f, (float) length - 2.0f, smoothedTime.getNextValue() * 0.001f * (float) sampleRate);
-                float readPosition = (float) writePosition - delaySamples;
-                if (readPosition < 0.0f)
-                    readPosition += (float) length;
-                const int index = (int) readPosition;
-                const float fraction = readPosition - (float) index;
+                // A new time: fade to it (after the current fade ends)
+                if (fade >= 1.0f && std::abs (requested - targetDelay) >= 1.0)
+                {
+                    currentDelay = targetDelay;
+                    targetDelay = requested;
+                    fade = 0.0f;
+                }
                 for (int c = 0; c < channels; ++c)
                 {
                     auto* line = lines.getWritePointer (c);
-                    const float delayed = line[index] + fraction * (line[(index + 1) % length] - line[index]);
+                    float delayed = read (line, length, fade >= 1.0f ? targetDelay : currentDelay);
+                    if (fade < 1.0f)
+                        delayed += fade * (read (line, length, targetDelay) - delayed);
                     auto* data = buffer.getWritePointer (c);
-                    line[writePosition] = data[i] + delayed * feedback;
+                    float toLine = data[i] + delayed * feedback;
+                    if (std::abs (toLine) < 1.0e-15f)
+                        toLine = 0.0f;  // No denormals in the feedback
+                    line[writePosition] = juce::jlimit (-4.0f, 4.0f, toLine);
                     data[i] = data[i] * (1.0f - mix) + delayed * mix;
                 }
+                if (fade < 1.0f)
+                    fade = juce::jmin (1.0f, fade + fadeStep);
                 writePosition = (writePosition + 1) % length;
             }
         }
         void reset() override { lines.clear(); }
     private:
+        double delayInSamples (float milliseconds) const
+        {
+            return juce::jlimit (1.0, (double) lines.getNumSamples() - 3.0, (double) milliseconds * 0.001 * sampleRate);
+        }
+        float read (const float* line, int length, double delay) const
+        {
+            double position = (double) writePosition - delay;
+            while (position < 0.0)
+                position += (double) length;
+            const int index = juce::jlimit (0, length - 1, (int) position);
+            const float fraction = (float) (position - (double) index);
+            return line[index] + fraction * (line[(index + 1) % length] - line[index]);
+        }
         double sampleRate = 44100.0;
         juce::AudioBuffer<float> lines;
         int writePosition = 0;
-        juce::SmoothedValue<float> smoothedTime;
+        double currentDelay = 1.0, targetDelay = 1.0;
+        float fade = 1.0f;
     };
 
     class ReverbEffect : public AudioEffectModule
@@ -631,6 +659,7 @@ void TrackAudioEngine::releaseResources()
 
 void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numInputChannels)
 {
+    const juce::ScopedNoDenormals noDenormals;
     if (numSamples > trackBuffer.getNumSamples() || currentSampleRate <= 0.0)
     {
         buffer.clear (startSample, numSamples);
@@ -1251,7 +1280,17 @@ std::pair<float, float> TrackAudioEngine::getAndResetMasterPeakLevels()
 
 juce::Array<int> TrackAudioEngine::getShownInstrumentParameters (int trackIndex)
 {
-    const auto audio = getTrackAudioState (trackIndex, false);
+    return getShownPluginParameters (trackIndex, {});
+}
+
+void TrackAudioEngine::setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices)
+{
+    setShownPluginParameters (trackIndex, {}, parameterIndices);
+}
+
+juce::Array<int> TrackAudioEngine::getShownPluginParameters (int trackIndex, const juce::String& effectUuid)
+{
+    const auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
     juce::Array<int> indices;
     if (audio.hasProperty (TrackAudioIDs::shownParameters))
     {
@@ -1265,9 +1304,9 @@ juce::Array<int> TrackAudioEngine::getShownInstrumentParameters (int trackIndex)
     return indices;
 }
 
-void TrackAudioEngine::setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices)
+void TrackAudioEngine::setShownPluginParameters (int trackIndex, const juce::String& effectUuid, const juce::Array<int>& parameterIndices)
 {
-    auto audio = getTrackAudioState (trackIndex);
+    auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex) : getEffectState (trackIndex, effectUuid);
     if (! audio.isValid())
         return;
     juce::StringArray tokens;

@@ -82,6 +82,7 @@ public:
             pan.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             pan.setRange (-1.0, 1.0, 0.02);
             pan.setDoubleClickReturnValue (true, 0.0);
+            pan.getProperties().set ("bipolar", true);  // Filled from the centre
             pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
             pan.setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
             pan.onValueChange = [this] { owner.engine.setPan (track, (float) pan.getValue()); };
@@ -143,7 +144,7 @@ public:
         b.removeFromTop (2);
         nameButton.setBounds (b.removeFromTop (30));
         b.removeFromTop (4);
-        auto panArea = b.removeFromTop (juce::jlimit (28, 48, b.getHeight() / 6));
+        auto panArea = b.removeFromTop (juce::jlimit (36, 56, b.getHeight() / 5));
         pan.setBounds (panArea.withSizeKeepingCentre (panArea.getHeight(), panArea.getHeight()));
         panLabel.setBounds (b.removeFromTop (16));
         b.removeFromTop (2);

@@ -213,6 +213,9 @@ public:
     /** The instrument plugin parameters shown in the track panel (indices; by default the first 8). */
     juce::Array<int> getShownInstrumentParameters (int trackIndex);
     void setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices);
+    /** The same for a plugin of the track: its instrument (effectUuid empty) or an effect plugin. */
+    juce::Array<int> getShownPluginParameters (int trackIndex, const juce::String& effectUuid);
+    void setShownPluginParameters (int trackIndex, const juce::String& effectUuid, const juce::Array<int>& parameterIndices);
 
     /** Input level (RMS dBFS of the last block) of a built-in effect, -100 if none. */
     float getEffectInputLevel (const juce::String& effectUuid) const;

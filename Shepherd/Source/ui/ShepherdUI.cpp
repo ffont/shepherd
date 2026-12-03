@@ -304,13 +304,16 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                           &doubleButton, &quantizeButton, &undoButton, &redoButton, &duplicateButton, &keysButton, &mixerButton,
                           &saveButton })
         addAndMakeVisible (button);
-    sessionLabel.setJustificationType (juce::Justification::centredLeft);
-    sessionLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    sessionLabel.setBorderSize ({ 0, 2, 0, 0 });
-    sessionLabel.setColour (juce::Label::textColourId, ShepherdColours::grayLight);
-    sessionLabel.setMinimumHorizontalScale (0.6f);
-    sessionLabel.onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
-    addAndMakeVisible (sessionLabel);
+    for (auto* label : { &sessionLabel, &sessionNameLabel })
+    {
+        label->setJustificationType (juce::Justification::centredLeft);
+        label->setFont (juce::Font (juce::FontOptions (label == &sessionLabel ? 13.0f : 11.0f, label == &sessionLabel ? juce::Font::bold : juce::Font::plain)));
+        label->setBorderSize ({ 0, 2, 0, 0 });
+        label->setColour (juce::Label::textColourId, label == &sessionLabel ? ShepherdColours::white : ShepherdColours::dimText);
+        label->setMinimumHorizontalScale (0.5f);
+        label->onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
+        addAndMakeVisible (*label);
+    }
 
     for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &meterLabel, &positionLabel })
     {
@@ -399,10 +402,11 @@ void ShepherdUI::resized()
     auto info = right.removeFromTop (b.getY() - right.getY());
     {
         // The session (and its save button) above the tempo
-        auto sessionRow = info.removeFromTop (juce::jlimit (28, 36, info.getHeight() / 5));
-        saveButton.setBounds (sessionRow.removeFromRight (sessionRow.getHeight()));
+        auto sessionRow = info.removeFromTop (juce::jlimit (34, 44, info.getHeight() / 4));
+        saveButton.setBounds (sessionRow.removeFromRight (juce::jmin (32, sessionRow.getHeight())).withSizeKeepingCentre (32, 32));
         sessionRow.removeFromRight (2);
-        sessionLabel.setBounds (sessionRow);
+        sessionLabel.setBounds (sessionRow.removeFromTop (sessionRow.getHeight() / 2));
+        sessionNameLabel.setBounds (sessionRow);
     }
     const int infoHeight = info.getHeight();
     tempoLabel.setBounds (info.removeFromTop (infoHeight * 2 / 5));
@@ -680,7 +684,11 @@ void ShepherdUI::update()
     const auto modifier = activeModifier();
     undoButton.setEnabledLook (sequencer.canUndo());
     redoButton.setEnabledLook (sequencer.canRedo());
-    sessionLabel.setText (sessionTitle(), juce::dontSendNotification);
+    {
+        const auto title = sessionTitle();
+        sessionLabel.setText (title.upToFirstOccurrenceOf ("\n", false, false), juce::dontSendNotification);
+        sessionNameLabel.setText (title.fromFirstOccurrenceOf ("\n", false, false), juce::dontSendNotification);
+    }
     saveButton.setLabelColour (sequencer.isSessionModified() ? ShepherdColours::white : ShepherdColours::grayDark);
     for (auto pair : { std::make_pair (&clearButton, Modifier::clear), std::make_pair (&doubleButton, Modifier::doubleClip),
                        std::make_pair (&quantizeButton, Modifier::quantize) })
@@ -1442,7 +1450,7 @@ juce::String ShepherdUI::sessionTitle() const
 {
     // Its number (or the name of its file) and its name, with a dot if it was modified since it was loaded or saved
     const auto file = sequencer.getCurrentSessionName();
-    auto title = file.isEmpty() ? juce::String ("New session") : file.containsOnly ("0123456789") ? "Session " + file : file;
+    auto title = file.isEmpty() ? juce::String ("New") : file.containsOnly ("0123456789") ? "#" + file : file;
     const auto name = session().getProperty (ShepherdIDs::name).toString();
     if (name.isNotEmpty() && name != file)
         title << "\n" << name;
@@ -2534,6 +2542,25 @@ void ShepherdUI::setUpDebugHooks()
             safe->sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { "0" });
             safe->sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
         });
+    }
+    // SHEPHERD_DEBUG_UNDO_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): doubles clip 1-1, undoes twice and redoes, printing the clip
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_UNDO_TEST", {}) == "1")
+    {
+        auto count = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (juce::String label)
+        {
+            if (safe == nullptr) return;
+            std::cerr << "UNDOTEST " << label << ": notes 1-1=" << ClipInfo::getNoteEvents (ShepherdModel::getClip (safe->state(), 0, 0)).size()
+                      << " len=" << ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 0)).length
+                      << " playing=" << (int) ClipInfo::fromState (ShepherdModel::getClip (safe->state(), 0, 0)).playing
+                      << " canUndo=" << safe->sequencer.canUndo() << " canRedo=" << safe->sequencer.canRedo()
+                      << " modified=" << safe->sequencer.isSessionModified() << " title=" << safe->sessionTitle() << std::endl;
+        };
+        juce::Timer::callAfterDelay (1500, [count] { count ("after demo"); });
+        juce::Timer::callAfterDelay (1600, [this, count] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE, 0, 0); count ("doubled"); });
+        juce::Timer::callAfterDelay (2400, [this, count] { undo(); count ("undo 1"); });
+        juce::Timer::callAfterDelay (2600, [this, count] { undo(); count ("undo 2"); });
+        juce::Timer::callAfterDelay (2800, [this, count] { redo(); count ("redo"); });
+        juce::Timer::callAfterDelay (3600, [count] { count ("later"); });
     }
     // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check
     // the threading with ThreadSanitizer (SHEPHERD_DEBUG_STRESS_SEED: the random seed)

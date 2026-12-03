@@ -17,7 +17,8 @@
       compressor), each with a visualization (FxVisualizations.h), and effect
       plugins, which can be bypassed, moved and removed; and buttons to add
       more. With many effects the row scrolls.
-    - The gain and a level meter (always visible, on the right).
+    - The output: volume, pan, mute, solo and a level meter (always visible, on
+      the right), as in the mixer.
 
     And a floating panel (for plugin UIs and the audio settings).
 
@@ -97,7 +98,12 @@ private:
     juce::String getStructureSignature() const;
     void sliderValueChanged (juce::Slider* slider) override;
     void layoutCards();
-    void showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target);
+    /** The menu to choose the (up to 8) parameters shown of a plugin: the instrument (effectUuid empty) or an effect. */
+    void showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target, const juce::String& effectUuid = {});
+    /** Knobs (and their names) for the shown parameters of a plugin, added to a card. */
+    std::vector<std::pair<juce::Slider*, juce::Label*>> addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour);
+    /** Refreshes plugin parameter knobs from the plugin (its own UI and automation change them too). */
+    static void refreshPluginParameterKnobs (const std::vector<std::pair<juce::Slider*, juce::Label*>>& knobs, PluginSlot& slot);
     void createDeviceDefinition (const juce::String& deviceName);
     void renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name);
 
@@ -115,9 +121,10 @@ private:
     juce::OwnedArray<Card> retiredCards;  // Replaced cards, hidden until the next rebuild (deleting the component
                                           // under the last touch made iOS lose the next tap)
 
-    // Output: gain and meter
-    juce::Slider gainSlider;
-    juce::Label gainLabel;
+    // Output: volume, pan, mute, solo and meter (as in the mixer)
+    juce::Slider gainSlider, panSlider;
+    juce::Label gainLabel, panLabel;
+    LedButton muteButton { "M" }, soloButton { "S" };
     std::unique_ptr<LevelMeter> meter;
 
     std::unique_ptr<juce::LookAndFeel_V4> lookAndFeel;
