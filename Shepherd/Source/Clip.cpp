@@ -526,6 +526,15 @@ double Clip::getLengthInBeats()
     return clipLengthInBeats;
 }
 
+bool Clip::getLastSliceInClip (juce::Range<double>& slice, double& length)
+{
+    if (! lastSliceInClipValid || clipSequenceForRTThread == nullptr || clipSequenceForRTThread->lengthInBeats <= 0.0)
+        return false;
+    slice = lastSliceInClip;
+    length = clipSequenceForRTThread->lengthInBeats;
+    return true;
+}
+
 void Clip::renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill)
 {
     // Add midi messages to the buffer to stop all currently playing midi notes
@@ -613,6 +622,7 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
 {
     // 1) -------------------------------------------------------------------------------------------------
     
+    lastSliceInClipValid = false;
     if (shouldSendRemainingNotesOff){
         renderRemainingNoteOffsIntoMidiBuffer(bufferToFill);
         shouldSendRemainingNotesOff = false;
@@ -622,6 +632,13 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
         return;
     }
     juce::MidiMessageSequence& sequenceToRender = clipSequenceForRTThread->sequenceAsMidi();
+    
+    // A frozen clip plays its audio (in the audio engine) and sends no MIDI: the notes that it was playing when it got
+    // frozen stop
+    const bool frozen = frozenAudio != nullptr;
+    if (frozen && (! notesCurrentlyPlayed.isZero() || sustainPedalBeingPressed)){
+        renderRemainingNoteOffsIntoMidiBuffer(bufferToFill);
+    }
     
     
     // 2) -------------------------------------------------------------------------------------------------
@@ -647,6 +664,8 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
         
         playhead->captureSlice();
         const auto sliceInBeats = playhead->getCurrentSlice();
+        lastSliceInClip = sliceInBeats;
+        lastSliceInClipValid = true;
         
         bool loopingInThisSlice = false;
         if (clipSequenceForRTThread->lengthInBeats > 0.0 && sliceInBeats.contains(clipSequenceForRTThread->lengthInBeats)){
@@ -661,7 +680,7 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
         // playhead->isPlaying() will also be true but we make sure that we don't add notes that would happen after
         // stop time cue. Note that some things like note quantization (if any), clip length adjustment, matched note
         // on/offs, etc., are already rendered in the sequence.
-        for (int i=0; i < sequenceToRender.getNumEvents(); i++){
+        for (int i=0; i < (frozen ? 0 : sequenceToRender.getNumEvents()); i++){
             juce::MidiMessage& msg = sequenceToRender.getEventPointer(i)->message;
             SequenceEventAnnotations* eventAnnotations = clipSequenceForRTThread->annotations[i];  // Note this could be nullptr
 

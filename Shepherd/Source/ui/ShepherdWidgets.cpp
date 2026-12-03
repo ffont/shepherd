@@ -450,6 +450,34 @@ void TrackButton::paint (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 15.0f, content.getHeight() * 0.5f), juce::Font::bold)));
         g.drawText (output.isNotEmpty() ? output : name, content, juce::Justification::centredLeft, true);
     }
+
+    // Recording (or freezing) one of its clips: a frame (glowing while cued) and the progress as a bar at the bottom
+    if (recording != Recording::none)
+    {
+        const auto frameColour = recording == Recording::freezing ? ShepherdColours::frozen : ShepherdColours::red;
+        float alpha = 1.0f;
+        if (recording == Recording::cued)
+        {
+            // A glow that breathes about once per second
+            const double t = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+            alpha = 0.45f + 0.55f * (float) (0.5 + 0.5 * std::sin (t * juce::MathConstants<double>::twoPi));
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (frameColour.withAlpha (alpha * 0.18f));
+                g.drawRoundedRectangle (bounds.reduced (1.0f).expanded ((float) i * 0.8f), 5.0f + (float) i, 1.5f);
+            }
+        }
+        g.setColour (frameColour.withAlpha (alpha));
+        g.drawRoundedRectangle (bounds.reduced (1.0f), 5.0f, 2.5f);
+        if (progress >= 0.0f)
+        {
+            auto bar = bounds.reduced (5.0f, 3.0f).removeFromBottom (4.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillRoundedRectangle (bar, 2.0f);
+            g.setColour (frameColour);
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress))), 2.0f);
+        }
+    }
 }
 
 void TrackButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }

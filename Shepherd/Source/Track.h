@@ -78,6 +78,8 @@ public:
 
     void clearMidiBuffers();
     juce::MidiBuffer* getLastSliceMidiBuffer();
+    /** Audio thread: the clip that played in the last slice (nullptr if none). */
+    Clip* getPlayingClip();
     void writeLastSliceMidiBufferToHardwareDeviceMidiBuffer();
 
 private:

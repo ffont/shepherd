@@ -106,6 +106,15 @@ public:
     
     double getPlayheadPosition();
     double getLengthInBeats();
+    /** Audio thread (after processSlice): the part of the clip played in the last slice, in beats of the clip (its end
+        can go past the length when it loops), and the length the audio thread uses. False if the clip is not playing
+        or has no length. */
+    bool getLastSliceInClip (juce::Range<double>& slice, double& length);
+    /** The audio of a frozen clip (see TrackAudioEngine::freezeClip): set by the audio engine holding the engine lock,
+        read on the audio thread. While set, the clip plays this audio and sends no MIDI. */
+    std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
+    juce::String frozenAudioLoadedFrom;  // The file of frozenAudio (message thread)
+    bool isFrozen() const { return state.getProperty (ShepherdIDs::frozenAudioFile).toString().isNotEmpty(); }
     bool isPlaying();
     bool isCuedToPlay();
     bool isCuedToStop();
@@ -153,6 +162,8 @@ private:
     double shouldUpdateClipLenthInTimerTo = -1.0;
     
     std::unique_ptr<Playhead> playhead;
+    juce::Range<double> lastSliceInClip;  // The slice processed last (audio thread, see getLastSliceInClip)
+    bool lastSliceInClipValid = false;
     
     // Keep notes while recording (with their expression, see Expression.h), and the lanes of the controllers
     Fifo<juce::MidiMessage, 4096> recordedMidiMessages;

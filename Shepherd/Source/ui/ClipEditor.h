@@ -64,6 +64,8 @@ public:
     explicit ClipEditor (Sequencer& sequencerToUse);
 
     void setClip (int trackIndex, int sceneIndex);
+    /** Freeze or unfreeze the clip (see TrackAudioEngine::freezeClip). */
+    std::function<void (int track, int scene)> onFreeze;
     int getTrack() const { return track; }
     int getScene() const { return scene; }
 
@@ -213,6 +215,7 @@ private:
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, quantizeButton { "Quantize", Icon::quantize };
     LedButton doubleButton { "Double", Icon::doubleClip }, clearButton { "Clear", Icon::deleteClip }, undoButton { "Undo", Icon::undo };
     LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
+    LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton expandButton { "Expand", Icon::expand };
     static inline bool expanded = false;  // Kept while the app runs (for the next clip editor)

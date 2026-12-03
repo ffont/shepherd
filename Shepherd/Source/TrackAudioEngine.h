@@ -239,6 +239,17 @@ public:
 
     juce::AudioDeviceManager& getDeviceManager() { return deviceManager; }
 
+    /** Freezes (bounces) a clip: records the track's instrument (before the effects) for one full cycle of the clip
+        while it plays, starting wherever the clip is, without stopping it. The audio is saved as a WAV file in the data
+        location (the clip's frozenAudioFile), and from then on the clip plays it instead of sending MIDI. The clip
+        must be playing (or about to) and have a length. Message thread. */
+    bool freezeClip (int trackIndex, int clipIndex);
+    /** The clip plays its MIDI again (its frozen audio file is kept, for undo). */
+    void unfreezeClip (int trackIndex, int clipIndex);
+    void cancelFreeze (int trackIndex);
+    /** 0..1 while a clip of the track is freezing, -1 if none is. */
+    float getFreezeProgress (int trackIndex) const;
+
     std::function<void (const juce::String&)> onMessage;  // Errors and notifications for the UI
 
 private:
@@ -256,6 +267,24 @@ private:
     std::shared_ptr<PluginSlot> loadPlugin (const juce::PluginDescription& description, const juce::String& stateBase64);
     std::shared_ptr<AudioEffectModule> getOrCreateBuiltInEffect (const juce::ValueTree& effect);
     static std::optional<juce::PluginDescription> descriptionFromXml (const juce::String& xml);
+
+    // Freezing clips
+    struct FreezeJob
+    {
+        int trackIndex = 0;
+        const void* clip = nullptr;  // Compared with the playing clip on the audio thread (never dereferenced there)
+        juce::ValueTree clipState;
+        juce::AudioBuffer<float> buffer;  // Bigger than needed: the audio thread sets the length on the first block
+        int length = 0, written = 0, nextIndex = -1;  // Audio thread
+        std::atomic<bool> done { false };
+        std::atomic<float> progress { 0.0f };
+    };
+    std::vector<std::shared_ptr<FreezeJob>> freezeJobs;  // Changed holding the engine lock
+    std::map<juce::String, std::shared_ptr<const juce::AudioBuffer<float>>> frozenAudioCache;  // By file (message thread)
+    void recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples);
+    static void addFrozenAudio (const juce::AudioBuffer<float>& audio, juce::AudioBuffer<float>& destination, juce::Range<double> slice, double clipLength, int numSamples);
+    void updateFreezing();  // Timer: finished freezes are saved, and the clips get the audio of their frozen files
+    juce::File getFrozenAudioFolder();
 
     Sequencer& sequencer;
     juce::AudioDeviceManager& deviceManager;

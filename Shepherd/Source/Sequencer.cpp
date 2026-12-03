@@ -529,6 +529,23 @@ juce::MidiBuffer* Sequencer::getTrackLastSliceMidiBuffer (int trackIndex)
     return tracks->objects[trackIndex]->getLastSliceMidiBuffer();
 }
 
+Clip* Sequencer::getTrackPlayingClip (int trackIndex)
+{
+    if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        return nullptr;
+    return tracks->objects[trackIndex]->getPlayingClip();
+}
+
+Clip* Sequencer::getClipAt (int trackIndex, int clipIndex)
+{
+    if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        return nullptr;
+    auto* track = tracks->objects[trackIndex];
+    if (! juce::isPositiveAndBelow (clipIndex, track->getNumberOfClips()))
+        return nullptr;
+    return track->getClipAt (clipIndex);
+}
+
 void Sequencer::setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend)
 {
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());

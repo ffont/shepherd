@@ -84,6 +84,7 @@ public:
         juce::Colour colour = ShepherdColours::black;  // Black: empty
         juce::Colour noteColour = ShepherdColours::white;
         bool pulse = false, playing = false, editing = false;
+        bool frozen = false, freezing = false;  // A snowflake (blinking while freezing)
         double length = 0.0, playhead = 0.0;
         std::vector<NoteInfo> notes;
     };
@@ -221,6 +222,7 @@ private:
 
     // Menus of the clips, tracks and scenes (long press on the screen)
     void showClipMenu (int track, int scene);
+    void toggleFreeze (int track, int scene);
     void showTrackMenu (int track);
     void showSceneMenu (int scene);
     void renameTrack (int track);

@@ -32,6 +32,7 @@ namespace ShepherdColours
     const juce::Colour purple     { 0xff68217a };
     const juce::Colour blue       { 0xff00188f };
     const juce::Colour cyan       { 0xff00bcf2 };
+    const juce::Colour frozen     { 0xff00bcf2 };  // Frozen clips (and freezing)
     const juce::Colour turquoise  { 0xff00b294 };
     const juce::Colour green      { 0xff009e49 };
     const juce::Colour lime       { 0xffbad80a };
@@ -94,6 +95,7 @@ struct ClipInfo
     double quantizationStep = 0.0;
     bool playing = false, cuedToPlay = false, cuedToStop = false;
     bool recording = false, cuedToRecord = false, cuedToStopRecording = false;
+    bool frozen = false, freezing = false;  // Plays its frozen audio (see TrackAudioEngine::freezeClip), being frozen
 
     bool isEmpty() const { return length <= 0.0; }
     bool isRecordingOrCued() const { return recording || cuedToRecord || cuedToStopRecording; }
@@ -113,6 +115,8 @@ struct ClipInfo
         info.recording = clip.getProperty (ShepherdIDs::recording, false);
         info.cuedToRecord = (double) clip.getProperty (ShepherdIDs::willStartRecordingAt, -1.0) >= 0.0;
         info.cuedToStopRecording = (double) clip.getProperty (ShepherdIDs::willStopRecordingAt, -1.0) >= 0.0;
+        info.frozen = clip.getProperty (ShepherdIDs::frozenAudioFile).toString().isNotEmpty();
+        info.freezing = clip.getProperty (ShepherdIDs::freezing, false);
         return info;
     }
 

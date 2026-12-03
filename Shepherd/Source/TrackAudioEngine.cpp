@@ -733,6 +733,22 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 trackBuffer.copyFrom (1, 0, inputCopy, right, 0, numSamples);
         }
 
+        // Frozen clips: the audio of the instrument (before the effects) is recorded while freezing, and played back
+        // when the clip is frozen
+        if (auto* clip = sequencer.getTrackPlayingClip (track->trackIndex))
+        {
+            juce::Range<double> slice;
+            double clipLength = 0.0;
+            if (clip->getLastSliceInClip (slice, clipLength) && slice.getLength() > 0.0)
+            {
+                for (auto& job : freezeJobs)
+                    if (job->clip == clip && ! job->done.load())
+                        recordFreeze (*job, trackBuffer, slice, clipLength, numSamples);
+                if (clip->frozenAudio != nullptr)
+                    addFrozenAudio (*clip->frozenAudio, trackBuffer, slice, clipLength, numSamples);
+            }
+        }
+
         // Effects
         for (auto& effect : track->effects)
         {
@@ -814,6 +830,248 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
     const float masterRight = buffer.getMagnitude (outputs > 1 ? 1 : 0, startSample, numSamples);
     if (masterLeft > masterPeakLeft.load()) masterPeakLeft.store (masterLeft);
     if (masterRight > masterPeakRight.load()) masterPeakRight.store (masterRight);
+}
+
+void TrackAudioEngine::recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples)
+{
+    // One cycle of the clip, in a circular buffer: each sample at its position in the clip
+    const double samplesPerBeat = numSamples / slice.getLength();
+    if (job.length == 0)
+        job.length = juce::jlimit (1, job.buffer.getNumSamples(), juce::roundToInt (clipLength * samplesPerBeat));
+    const int length = job.length;
+    double position = std::fmod (slice.getStart(), clipLength);
+    if (position < 0.0)
+        position += clipLength;
+    int index = juce::jlimit (0, length - 1, (int) (position / clipLength * length));
+    // Continuous with the last block (no gaps from rounding)
+    if (job.nextIndex >= 0)
+    {
+        const int difference = (index - job.nextIndex + length) % length;
+        if (difference <= 2 || difference >= length - 2)
+            index = job.nextIndex;
+    }
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto* in = source.getReadPointer (juce::jmin (c, source.getNumChannels() - 1));
+        auto* out = job.buffer.getWritePointer (c);
+        for (int i = 0, j = index; i < numSamples; ++i, j = (j + 1 == length ? 0 : j + 1))
+            out[j] = in[i];
+    }
+    job.nextIndex = (index + numSamples) % length;
+    job.written += numSamples;
+    job.progress.store (juce::jmin (1.0f, (float) job.written / (float) length));
+    if (job.written >= length)
+        job.done.store (true);
+}
+
+void TrackAudioEngine::addFrozenAudio (const juce::AudioBuffer<float>& audio, juce::AudioBuffer<float>& destination, juce::Range<double> slice, double clipLength, int numSamples)
+{
+    // Read at the clip's position (following the tempo, interpolated)
+    const int length = audio.getNumSamples();
+    if (length < 2)
+        return;
+    double position = std::fmod (slice.getStart(), clipLength);
+    if (position < 0.0)
+        position += clipLength;
+    const double start = position / clipLength * length;
+    const double step = slice.getLength() / numSamples / clipLength * length;
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto* in = audio.getReadPointer (juce::jmin (c, audio.getNumChannels() - 1));
+        auto* out = destination.getWritePointer (c);
+        double p = start;
+        for (int i = 0; i < numSamples; ++i, p += step)
+        {
+            if (p >= length)
+                p -= length;
+            const int i0 = (int) p;
+            const int i1 = i0 + 1 == length ? 0 : i0 + 1;
+            const float fraction = (float) (p - i0);
+            out[i] += in[i0] + fraction * (in[i1] - in[i0]);
+        }
+    }
+}
+
+//==============================================================================
+// Freezing (message thread)
+
+juce::File TrackAudioEngine::getFrozenAudioFolder()
+{
+    return sequencer.getDataLocation().getChildFile ("frozen");
+}
+
+bool TrackAudioEngine::freezeClip (int trackIndex, int clipIndex)
+{
+    auto* clip = sequencer.getClipAt (trackIndex, clipIndex);
+    if (clip == nullptr || clip->getLengthInBeats() <= 0.0 || clip->isFrozen())
+        return false;
+    cancelFreeze (trackIndex);
+    auto job = std::make_shared<FreezeJob>();
+    job->trackIndex = trackIndex;
+    job->clip = clip;
+    job->clipState = clip->state;
+    // Room for the clip at the current tempo (and some more, if the tempo goes down before it starts)
+    const double sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+    const double seconds = clip->getLengthInBeats() * 60.0 / juce::jmax (1.0, clip->getClipBpm());
+    job->buffer.setSize (2, (int) std::ceil (seconds * sampleRate * 1.5) + 16);
+    job->buffer.clear();
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        freezeJobs.push_back (job);
+    }
+    clip->state.setProperty (ShepherdIDs::freezing, true, nullptr);
+    return true;
+}
+
+void TrackAudioEngine::cancelFreeze (int trackIndex)
+{
+    std::vector<std::shared_ptr<FreezeJob>> removed;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        for (auto it = freezeJobs.begin(); it != freezeJobs.end();)
+        {
+            if ((*it)->trackIndex == trackIndex)
+            {
+                removed.push_back (*it);
+                it = freezeJobs.erase (it);
+            }
+            else
+                ++it;
+        }
+    }
+    for (auto& job : removed)
+        job->clipState.removeProperty (ShepherdIDs::freezing, nullptr);
+}
+
+void TrackAudioEngine::unfreezeClip (int trackIndex, int clipIndex)
+{
+    if (auto* clip = sequencer.getClipAt (trackIndex, clipIndex))
+        clip->state.removeProperty (ShepherdIDs::frozenAudioFile, nullptr);
+    updateFreezing();
+}
+
+float TrackAudioEngine::getFreezeProgress (int trackIndex) const
+{
+    for (const auto& job : freezeJobs)
+        if (job->trackIndex == trackIndex)
+            return job->progress.load();
+    return -1.0f;
+}
+
+void TrackAudioEngine::updateFreezing()
+{
+    // Finished freezes (or whose clip went away)
+    auto clipExists = [this] (const FreezeJob& job)
+    {
+        for (int c = 0;; ++c)
+        {
+            auto* clip = sequencer.getClipAt (job.trackIndex, c);
+            if (clip == nullptr)
+                return false;
+            if (clip == job.clip)
+                return clip->state == job.clipState;
+        }
+    };
+    std::vector<std::shared_ptr<FreezeJob>> finished;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        for (auto it = freezeJobs.begin(); it != freezeJobs.end();)
+        {
+            auto& job = *it;
+            const bool clipGone = ! clipExists (*job);
+            if (job->done.load() || clipGone)
+            {
+                if (clipGone)
+                    job->clip = nullptr;
+                finished.push_back (job);
+                it = freezeJobs.erase (it);
+            }
+            else
+                ++it;
+        }
+    }
+    for (auto& job : finished)
+    {
+        job->clipState.removeProperty (ShepherdIDs::freezing, nullptr);
+        if (job->clip == nullptr || job->length <= 0)
+            continue;
+        // Saved as a WAV (a new file each time: undo can go back to an earlier one)
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, job->length);
+        for (int c = 0; c < 2; ++c)
+            audio->copyFrom (c, 0, job->buffer, c, 0, job->length);
+        auto folder = getFrozenAudioFolder();
+        folder.createDirectory();
+        const auto name = job->clipState.getProperty (ShepherdIDs::uuid).toString() + "-"
+                        + juce::String (juce::Time::currentTimeMillis()) + ".wav";
+        const auto file = folder.getChildFile (name);
+        bool saved = false;
+        if (auto stream = std::unique_ptr<juce::FileOutputStream> (file.createOutputStream()))
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), currentSampleRate > 0.0 ? currentSampleRate : 44100.0, 2, 24, {}, 0));
+            if (writer != nullptr)
+            {
+                stream.release();  // Owned by the writer
+                saved = writer->writeFromAudioSampleBuffer (*audio, 0, audio->getNumSamples());
+            }
+        }
+        if (! saved)
+        {
+            if (onMessage) onMessage ("Could not save the frozen audio");
+            continue;
+        }
+        frozenAudioCache[name] = audio;
+        job->clipState.setProperty (ShepherdIDs::frozenAudioFile, name, nullptr);
+    }
+
+    // The clips get the audio of their frozen files (loaded once)
+    for (int t = 0;; ++t)
+    {
+        bool trackExists = false;
+        for (int c = 0;; ++c)
+        {
+            auto* clip = sequencer.getClipAt (t, c);
+            if (clip == nullptr)
+                break;
+            trackExists = true;
+            const auto name = clip->state.getProperty (ShepherdIDs::frozenAudioFile).toString();
+            if (name == clip->frozenAudioLoadedFrom)
+                continue;
+            clip->frozenAudioLoadedFrom = name;
+            std::shared_ptr<const juce::AudioBuffer<float>> audio;
+            if (name.isNotEmpty())
+            {
+                auto it = frozenAudioCache.find (name);
+                if (it != frozenAudioCache.end())
+                    audio = it->second;
+                else
+                {
+                    juce::WavAudioFormat wav;
+                    if (auto* stream = getFrozenAudioFolder().getChildFile (name).createInputStream().release())
+                    {
+                        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (stream, true));
+                        if (reader != nullptr && reader->lengthInSamples > 1)
+                        {
+                            auto loaded = std::make_shared<juce::AudioBuffer<float>> (2, (int) reader->lengthInSamples);
+                            reader->read (loaded.get(), 0, (int) reader->lengthInSamples, 0, true, true);
+                            audio = loaded;
+                            frozenAudioCache[name] = audio;
+                        }
+                    }
+                    if (audio == nullptr && onMessage)
+                        onMessage ("Could not load the frozen audio of a clip");
+                }
+            }
+            std::shared_ptr<const juce::AudioBuffer<float>> old;
+            {
+                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+                old = std::move (clip->frozenAudio);
+                clip->frozenAudio = audio;
+            }
+        }
+        if (! trackExists)
+            break;
+    }
 }
 
 void TrackAudioEngine::MetronomeClick::start (bool high, double sampleRate)
@@ -1140,6 +1398,7 @@ void TrackAudioEngine::timerCallback()
     }
     if (needsRebuild)
         rebuild();
+    updateFreezing();
 }
 
 //==============================================================================

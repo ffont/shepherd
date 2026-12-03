@@ -90,6 +90,14 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
         g.setColour (ShepherdColours::white);
         g.fillRect (x - 1.0f, bounds.getY() + 2.0f, 2.0f, bounds.getHeight() - 4.0f);
     }
+    // Frozen (or freezing): a snowflake at the top left
+    if (pad.frozen || pad.freezing)
+    {
+        const auto iconBounds = juce::Rectangle<float> (bounds.getX() + 3.0f, bounds.getY() + 3.0f, 15.0f, 15.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (iconBounds, 3.0f);
+        LedButton::drawIcon (g, LedButton::Icon::freeze, iconBounds.reduced (2.0f), ShepherdColours::frozen.withMultipliedAlpha (pad.freezing ? pulse : 1.0f));
+    }
     // The length (beats), small at the bottom right
     const auto text = juce::String (pad.length, pad.length == std::floor (pad.length) ? 0 : 1);
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
@@ -537,6 +545,7 @@ void ShepherdUI::openClipEditor (int track, int scene)
     }
     auto editor = std::make_unique<ClipEditor> (sequencer);
     editor->setClip (track, scene);
+    editor->onFreeze = [this] (int t, int s) { toggleFreeze (t, s); };
     trackPanelTrack = -1;
     showSheet (std::move (editor));
 }
@@ -629,6 +638,8 @@ void ShepherdUI::update()
             if (clip.recording || clip.cuedToRecord || clip.cuedToStopRecording)
                 pad.noteColour = ShepherdColours::white;
             pad.playing = clip.playing;
+            pad.frozen = clip.frozen;
+            pad.freezing = clip.freezing;
             pad.length = clip.length;
             pad.playhead = clip.playhead;
             pad.editing = editor != nullptr && editor->getTrack() == t && editor->getScene() == s;
@@ -641,6 +652,11 @@ void ShepherdUI::update()
                 recordingState = { TrackButton::Recording::recording, clip.length > 0.0 ? (float) (std::fmod (clip.playhead, clip.length) / clip.length) : -1.0f };
             else if (clip.cuedToRecord && recordingState.first == TrackButton::Recording::none)
                 recordingState = { TrackButton::Recording::cued, -1.0f };
+            else if (clip.freezing && recordingState.first == TrackButton::Recording::none)
+            {
+                const float progress = audioEngine != nullptr ? audioEngine->getFreezeProgress (t) : -1.0f;
+                recordingState = { TrackButton::Recording::freezing, progress };
+            }
         }
     }
     updatePushPads (pads);
@@ -1685,10 +1701,45 @@ void ShepherdUI::showClipMenu (int track, int scene)
         });
     }
     menu.addSubMenu ("Quantize", quantize, hasNotes);
+    if (audioEngine != nullptr)
+        menu.addItem (clip.freezing ? "Cancel freezing" : clip.frozen ? "Unfreeze" : "Freeze", clip.frozen || clip.freezing || hasNotes, false,
+                      [this, track, scene] { toggleFreeze (track, scene); });
     menu.addItem ("Undo", [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene); notify ("Undo clip: " + name); });
     menu.addSeparator();
     menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
     showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
+}
+
+void ShepherdUI::toggleFreeze (int track, int scene)
+{
+    // Freezing: the clip plays (if it isn't) and its instrument is recorded for one cycle; frozen: it plays MIDI again
+    const auto clipState = ShepherdModel::getClip (state(), track, scene);
+    if (audioEngine == nullptr || ! clipState.isValid())
+        return;
+    const auto clip = ClipInfo::fromState (clipState);
+    const auto name = juce::String (track + 1) + "-" + juce::String (scene + 1);
+    if (clip.freezing)
+    {
+        audioEngine->cancelFreeze (track);
+        notify ("Cancelled freezing clip: " + name);
+    }
+    else if (clip.frozen)
+    {
+        audioEngine->unfreezeClip (track, scene);
+        notify ("Unfrozen clip: " + name);
+    }
+    else if (clip.isEmpty())
+    {
+        notify ("The clip is empty");
+    }
+    else if (audioEngine->freezeClip (track, scene))
+    {
+        if (! clip.playing && ! clip.cuedToPlay)
+            clipAction (ACTION_ADDRESS_CLIP_PLAY, track, scene);
+        if (! (bool) ShepherdModel::getSession (state()).getProperty (ShepherdIDs::playing, false))
+            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
+        notify ("Freezing clip " + name + ": one cycle");
+    }
 }
 
 void ShepherdUI::showTrackMenu (int track)
@@ -2652,6 +2703,30 @@ void ShepherdUI::setUpDebugHooks()
         };
         juce::Timer::callAfterDelay (3700, [this, scenes] { sequencer.setSceneName (0, "Intro"); scenes ("before duplicate"); sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { "0" }); scenes ("right after"); });
         juce::Timer::callAfterDelay (3800, [scenes] { scenes ("100 ms after"); });
+    }
+    // SHEPHERD_DEBUG_FREEZE_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): freezes clip 1-1 and prints its state and the levels
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREEZE_TEST", {}) == "1")
+    {
+        auto print = [safe = juce::Component::SafePointer<ShepherdUI> (this)] (juce::String label)
+        {
+            if (safe == nullptr || safe->audioEngine == nullptr) return;
+            const auto clip = ShepherdModel::getClip (safe->state(), 0, 0);
+            const auto [left, right] = safe->audioEngine->getAndResetPeakLevels (0);
+            auto* c = safe->sequencer.getClipAt (0, 0);
+            std::cerr << "FREEZETEST " << label << ": freezing=" << (int) clip.getProperty (ShepherdIDs::freezing, false)
+                      << " file=" << clip.getProperty (ShepherdIDs::frozenAudioFile).toString()
+                      << " progress=" << safe->audioEngine->getFreezeProgress (0)
+                      << " audio=" << (c != nullptr && c->frozenAudio != nullptr ? c->frozenAudio->getNumSamples() : 0)
+                      << " peak=" << juce::jmax (left, right) << " canUndo=" << safe->sequencer.canUndo() << std::endl;
+        };
+        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) audioEngine->setSource (0, "synth"); });
+        juce::Timer::callAfterDelay (1500, [this, print] { print ("before"); toggleFreeze (0, 0); print ("started"); });
+        for (int i = 1; i <= 12; ++i)
+            juce::Timer::callAfterDelay (1500 + i * 500, [print, i] { print ("t+" + juce::String (i * 0.5)); });
+        juce::Timer::callAfterDelay (8200, [this, print] { sequencer.undo(); print ("undo"); });
+        juce::Timer::callAfterDelay (8600, [print] { print ("after undo"); });
+        juce::Timer::callAfterDelay (8700, [this, print] { sequencer.redo(); print ("redo"); });
+        juce::Timer::callAfterDelay (9100, [print] { print ("after redo"); });
     }
     // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check
     // the threading with ThreadSanitizer (SHEPHERD_DEBUG_STRESS_SEED: the random seed)

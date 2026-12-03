@@ -341,6 +341,16 @@ void Track::clearMidiBuffers()
     incomingMidiBuffer.clear();
 }
 
+Clip* Track::getPlayingClip()
+{
+    for (auto clip: clips->objects){
+        if (clip->isPlaying()){
+            return clip;
+        }
+    }
+    return nullptr;
+}
+
 juce::MidiBuffer* Track::getLastSliceMidiBuffer()
 {
     return &lastSliceMidiBuffer;

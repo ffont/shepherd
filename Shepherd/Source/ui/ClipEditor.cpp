@@ -61,6 +61,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         if (notify) notify ("Cleared clip");
     };
     undoButton.onTap = [this] { if (notify) notify (sequencer.undo() ? "Undo" : "Nothing to undo"); };
+    freezeButton.onTap = [this] { if (onFreeze) onFreeze (track, scene); };
     deleteNoteButton.onTap = [this]
     {
         if (selectedNote.isNotEmpty())
@@ -84,8 +85,9 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
             onLayoutChanged();
     };
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
+                          &freezeButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
         addAndMakeVisible (button);
+    addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
 }
 
@@ -534,6 +536,9 @@ void ClipEditor::update()
     lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
     lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
     deleteNoteButton.setEnabledLook (selectedNote.isNotEmpty());
+    freezeButton.setLabel (info.freezing ? "Freezing" : info.frozen ? "Unfreeze" : "Freeze");
+    freezeButton.setLed (info.frozen ? ShepherdColours::frozen : ShepherdColours::control, info.freezing);
+    freezeButton.setEnabledLook (info.frozen || ! info.isEmpty());
     clearButton.setLabel (selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected note, or all the clip
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
     roll.repaint();
@@ -698,7 +703,7 @@ void ClipEditor::resized()
     expandButton.setBounds (header.removeFromRight (48));
     header.removeFromRight (10);
     const std::array<LedButton*, 11> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
-                                               &undoButton, &deleteNoteButton, &generateButton, &gridButton, &expressionButton, &lanesButton };
+                                               &undoButton, &freezeButton, &generateButton, &gridButton, &expressionButton, &lanesButton };
     const int width = juce::jmin (100, header.getWidth() / (int) buttons.size());
     roll.repaint();
     for (auto* button : buttons)
