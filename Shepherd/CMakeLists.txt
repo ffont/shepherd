@@ -43,7 +43,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         FILE_SHARING_ENABLED TRUE     # Sessions are visible in the Files app
         DOCUMENT_BROWSER_ENABLED TRUE
         STATUS_BAR_HIDDEN TRUE
-        REQUIRES_FULL_SCREEN TRUE)
+        REQUIRES_FULL_SCREEN TRUE
+        # Other devices connecting to the WebSocket server (About > Other devices), from the local network
+        PLIST_TO_MERGE "<plist><dict><key>NSLocalNetworkUsageDescription</key><string>Shepherd lets other devices in your network control it (when allowed in About).</string></dict></plist>")
 endif()
 
 juce_add_gui_app(Shepherd

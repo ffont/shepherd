@@ -1076,9 +1076,11 @@ class ShepherdBackendControllerApp(object):
 
     shepherd_interface: ShepherdBackendInterface
 
-    def __init__(self, ws_port=8126, verbose_level=1, debugger_port=None, connect=True):
-        """connect: whether to connect to the backend (False to feed it messages, e.g. in tests)."""
+    def __init__(self, ws_port=8126, verbose_level=1, debugger_port=None, connect=True, ws_host='localhost'):
+        """ws_port, ws_host: where Shepherd is (the address in its About panel: ws://<host>:<port>/shepherd_coms/).
+        connect: whether to connect to the backend (False to feed it messages, e.g. in tests)."""
         self.shepherd_interface = ShepherdBackendInterface(app=self,
+                                                           ws_host=ws_host,
                                                            ws_port=ws_port,
                                                            verbose_level=verbose_level,
                                                            debugger_port=debugger_port,
@@ -1099,6 +1101,10 @@ class ShepherdBackendControllerApp(object):
         except AttributeError as e:
             pass
         return None
+
+    def disconnect(self):
+        """Closes the connection to Shepherd (the app stops trying to reconnect)."""
+        self.shepherd_interface.disconnect()
 
     def on_backend_connected(self):
         pass

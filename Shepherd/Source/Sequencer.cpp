@@ -621,7 +621,20 @@ bool Sequencer::trackMonitorsInput (int trackIndex)
 
 void Sequencer::initializeWS() {
     wsServer.setSequencerPointer(this);
-    wsServer.startThread(juce::Thread::Priority::low);
+    wsServer.setAllowOtherDevices(getIntPropertyFromSettingsFile("allowOtherDevicesToConnect") == 1);
+    wsServer.start();
+}
+
+void Sequencer::setWebSocketsAllowOtherDevices (bool shouldAllow)
+{
+    wsServer.setAllowOtherDevices(shouldAllow);
+    // Kept in the settings file (its other properties as they are)
+    auto file = getDataLocation().getChildFile("backendSettings").withFileExtension("json");
+    juce::var json = file.existsAsFile() ? juce::JSON::parse(file) : juce::var(new juce::DynamicObject());
+    if (! json.isObject())
+        return;  // A file that doesn't parse is left as it is
+    json.getDynamicObject()->setProperty("allowOtherDevicesToConnect", shouldAllow);
+    file.replaceWithText(juce::JSON::toString(json));
 }
 
 bool Sequencer::midiOutputDeviceAlreadyInitialized(const juce::String& deviceName)

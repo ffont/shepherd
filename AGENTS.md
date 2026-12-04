@@ -84,8 +84,10 @@ STATE (settings)
 - Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): sessions, `hardwareDevices.json`,
   `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`.
 
-The WebSocket server (`ShepherdWebSocketsServer` in `Sequencer.h`) listens on 127.0.0.1 only, on the first free port
-from 8126 (each running instance has its own; the About panel shows it), at `ws://localhost:<port>/shepherd_coms/`. Its
+The WebSocket server (`ShepherdWebSocketsServer` in `Sequencer.h`) listens on 127.0.0.1, or on 0.0.0.0 if other
+devices are allowed (About > Other devices, saved as `allowOtherDevicesToConnect` in `backendSettings.json`; switching
+restarts the server on the same port), on the first port from 8126 where nothing listens (each running instance has
+its own; the About panel shows the address), at `ws://<host>:<port>/shepherd_coms/`. Its
 handshake uses `Source/common/WebSocketCrypto.h` instead of OpenSSL (it must be included before `server_ws.hpp`).
 Every state change is broadcast to the connected controllers as `/state_update` messages
 (`propertyChanged`, `addedChild`, `removedChild`; a node without a uuid, `TRACK_AUDIO`, is named by its parent's) and

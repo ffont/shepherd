@@ -755,7 +755,10 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
 
 void ShepherdUI::showAbout()
 {
-    aboutPanel = std::make_unique<AboutPanel> (sequencer.getWebSocketsPort());
+    aboutPanel = std::make_unique<AboutPanel> (AboutPanel::RemoteControl {
+        [this] { return sequencer.getWebSocketsPort(); },
+        [this] { return sequencer.getWebSocketsAllowOtherDevices(); },
+        [this] (bool shouldAllow) { sequencer.setWebSocketsAllowOtherDevices (shouldAllow); } });
     aboutPanel->onClose = [this]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]

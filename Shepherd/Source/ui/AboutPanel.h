@@ -8,7 +8,8 @@
     Aurora's page), its license (MIT, with a link to the source code) and the
     licenses of the software it includes (JUCE and the libraries JUCE bundles,
     Signalsmith Stretch, Simple-WebSocket-Server, Asio), and of the sounds from Freesound. It also shows the
-    address to control this instance from Python (pyshepherd), the port of its WebSocket server.
+    address to control this instance from Python (pyshepherd), the port of its WebSocket server, with a button to
+    allow other devices to connect (from the network: the address is then this machine's IP address).
 
   ==============================================================================
 */
@@ -18,16 +19,30 @@
 #include <JuceHeader.h>
 #include "ShepherdWidgets.h"
 
-class AboutPanel : public juce::Component
+class AboutPanel : public juce::Component,
+                   private juce::Timer
 {
 public:
     std::function<void()> onClose;
 
-    /** webSocketPort: the port of the WebSocket server (-1 if it isn't listening). */
-    explicit AboutPanel (int webSocketPort)
+    /** The WebSocket server for external controllers: its port (-1 if it isn't listening), and whether other devices
+        can connect. */
+    struct RemoteControl
     {
-        remoteAddress.setText (webSocketPort > 0 ? "ws://localhost:" + juce::String (webSocketPort) + "/shepherd_coms/"
-                                                 : juce::String ("not available"), false);
+        std::function<int()> getPort;
+        std::function<bool()> getAllowOtherDevices;
+        std::function<void (bool)> setAllowOtherDevices;
+    };
+
+    explicit AboutPanel (RemoteControl remoteControlToUse) : remoteControl (std::move (remoteControlToUse))
+    {
+        otherDevicesButton.onTap = [this]
+        {
+            if (remoteControl.setAllowOtherDevices && remoteControl.getAllowOtherDevices)
+                remoteControl.setAllowOtherDevices (! remoteControl.getAllowOtherDevices());
+            updateRemoteControl();
+        };
+        addAndMakeVisible (otherDevicesButton);
         remoteAddress.setReadOnly (true);  // Selectable, to copy it
         remoteAddress.setCaretVisible (false);
         remoteAddress.setFont (juce::Font (juce::FontOptions (15.0f)));
@@ -38,6 +53,8 @@ public:
         remoteAddress.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
         remoteAddress.setColour (juce::TextEditor::textColourId, ShepherdColours::white.withAlpha (0.9f));
         addAndMakeVisible (remoteAddress);
+        updateRemoteControl();
+        startTimer (500);  // The port changes when the server restarts
 
         logo = juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize);
         for (auto* link : { &ritaAndAuroraLink, &sourceLink })
@@ -61,6 +78,18 @@ public:
         licenses.setColour (juce::TextEditor::textColourId, ShepherdColours::dimText);
         licenses.setText (licensesText(), false);
         addAndMakeVisible (licenses);
+    }
+
+    /** This machine's IP address in the local network (empty if it has none). */
+    static juce::String getNetworkAddress()
+    {
+        for (const auto& address : juce::IPAddress::getAllAddresses (false))
+        {
+            const auto text = address.toString();
+            if (address != juce::IPAddress::local() && ! text.startsWith ("169.254."))
+                return text;
+        }
+        return {};
     }
 
     static juce::String licensesText()
@@ -128,6 +157,8 @@ public:
         sourceLink.setBounds (row.withWidth (juce::jmin (row.getWidth(), 260)));
         row = b.removeFromTop (28);
         remoteArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, remoteText) + 6);
+        otherDevicesButton.setBounds (row.removeFromRight (200).reduced (0, 1));
+        row.removeFromRight (8);
         remoteAddress.setBounds (row.reduced (0, 2));
         b.removeFromTop (12);
         licensesLabelArea = b.removeFromTop (22);
@@ -135,6 +166,22 @@ public:
     }
 
 private:
+    void timerCallback() override { updateRemoteControl(); }
+
+    void updateRemoteControl()
+    {
+        const int port = remoteControl.getPort ? remoteControl.getPort() : -1;
+        const bool otherDevices = remoteControl.getAllowOtherDevices && remoteControl.getAllowOtherDevices();
+        const auto host = otherDevices && getNetworkAddress().isNotEmpty() ? getNetworkAddress() : juce::String ("localhost");
+        const auto text = port > 0 ? "ws://" + host + ":" + juce::String (port) + "/shepherd_coms/" : juce::String ("not available");
+        if (remoteAddress.getText() != text)
+            remoteAddress.setText (text, false);
+        otherDevicesButton.setLabel (otherDevices ? "Other devices: allowed" : "Other devices: no");
+        otherDevicesButton.setLed (otherDevices ? ShepherdColours::green.darker (0.3f) : ShepherdColours::control);
+    }
+
+    RemoteControl remoteControl;
+    LedButton otherDevicesButton;
     const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (MIT license), source code:" },
                        remoteText { "Control it from Python (pyshepherd) at:" };
     juce::Image logo;

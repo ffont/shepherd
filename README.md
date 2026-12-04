@@ -121,7 +121,7 @@ shows the clips playing and the knobs of what is open:
 </p>
 
 For now this works with the **Push 2 simulator** (View > Push 2 Simulator, on macOS); connecting a real Push 2 is
-work in progress. A headless build of the app could also control a Push 2 from a Raspberry Pi, as the earlier versions
+work in progress on this new version of Shepherd, but it should be easily done. A headless build of the app could also control a Push 2 from a Raspberry Pi, as the earlier versions
 did. These are screenshots of the earlier Python controller with a real Push 2, which the app's Push 2 mode follows:
 
 | | |
@@ -134,9 +134,43 @@ did. These are screenshots of the earlier Python controller with a real Push 2, 
 
 [pyshepherd](pyshepherd) is a Python package to write scripts that control Shepherd (play clips, edit their notes,
 follow its state) through a WebSocket connection. Each running Shepherd listens for these connections on its own port
-(8126, or the next free one if another instance uses it), on the same machine only: the About panel (tap the logo)
-shows its address, e.g. `ws://localhost:8126/shepherd_coms/`. Pass the port to pyshepherd's
-`ShepherdBackendControllerApp(ws_port=...)`; see [AGENTS.md](AGENTS.md) for pyshepherd's tests.
+(8126, or the next free one if another instance uses it). The About panel (tap the logo) shows its address, e.g.
+`ws://localhost:8126/shepherd_coms/`. Only scripts on the same machine can connect, unless you allow other devices
+there (Other devices: allowed): then the address has the machine's IP address, to control Shepherd (on a Mac or an
+iPad) from a computer in the same network.
+
+pyshepherd needs `websocket-client` (`pip install websocket-client`). This script, run from the repository's root
+folder, writes an arpeggio in the first clip and plays it:
+
+```python
+from pyshepherd.pyshepherd import ShepherdBackendControllerApp
+
+
+class App(ShepherdBackendControllerApp):
+
+    def on_state_first_synced(self):
+        session = self.session
+        print('Connected to "{}" ({} tracks)'.format(session.name, len(session.tracks)))
+        # Write an arpeggio in the first clip of the first track and play it
+        clip = session.tracks[0].clips[0]
+        clip.clear()
+        for i, note in enumerate([60, 64, 67, 72]):
+            clip.add_sequence_note_event(note, 0.8, i * 0.5, 0.4)  # Note, velocity, start and duration (beats)
+        clip.set_length(2.0)
+        clip.play()
+        session.play()
+        session.set_bpm(100)
+
+    def on_state_update_received(self, update):
+        if update is not None and update.get('propertyName') == 'bpm':
+            print('Tempo:', update['affectedElement'].bpm)
+
+
+App(ws_host='localhost', ws_port=8126)  # The address in Shepherd's About panel
+```
+
+The script keeps running (and reconnects if Shepherd restarts) until you stop it. See the docstrings in
+[pyshepherd.py](pyshepherd/pyshepherd.py) for what else it can do, and [AGENTS.md](AGENTS.md) for its tests.
 
 
 ## Legacy

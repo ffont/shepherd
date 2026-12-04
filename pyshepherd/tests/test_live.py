@@ -112,6 +112,39 @@ def find_empty_midi_clip(app):
     pytest.skip('the session has no empty MIDI clip')
 
 
+def test_connection_of_pyshepherd(live):
+    """pyshepherd's own connection (its threads), as an app uses it: it syncs, sends and receives updates."""
+    import threading
+    from pyshepherd.pyshepherd import ShepherdBackendControllerApp
+
+    class App(ShepherdBackendControllerApp):
+        def __init__(self):
+            self.synced = threading.Event()
+            self.metronome_changes = []
+            super().__init__(ws_port=PORT, verbose_level=0)
+
+        def on_state_first_synced(self):
+            self.synced.set()
+
+        def on_state_update_received(self, update):
+            if update is not None and update.get('propertyName') == 'metronome_on':
+                self.metronome_changes.append(update['affectedElement'].metronome_on)
+
+    app = App()
+    try:
+        assert app.synced.wait(TIMEOUT), 'no full state'
+        assert app.session.uuid == live.session.uuid
+        metronome = app.session.metronome_on
+        app.session.metronome_on_off()
+        app.session.metronome_on_off()
+        end = time.time() + TIMEOUT
+        while len(app.metronome_changes) < 2 and time.time() < end:
+            time.sleep(0.05)
+        assert app.metronome_changes == [not metronome, metronome]
+    finally:
+        app.disconnect()
+
+
 def test_full_state(live):
     state, session = live.state, live.session
     assert state.version and session.uuid and session.tracks

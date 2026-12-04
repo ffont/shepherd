@@ -28,9 +28,10 @@
 class Sequencer; // Forward declaration
 
 /** The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/. It listens on
-    this machine only (127.0.0.1), on the first free port from WEBSOCKETS_SERVER_PORT (8126), so that each running
-    instance has its own (see getPort). Messages received are passed to the sequencer (wsMessageReceived), which
-    handles them on the message thread. */
+    this machine only (127.0.0.1) or, if other devices are allowed (setAllowOtherDevices), on all its network interfaces
+    (0.0.0.0), on the first free port from WEBSOCKETS_SERVER_PORT (8126), so that each running instance has its own
+    (see getPort). Messages received are passed to the sequencer (wsMessageReceived), which handles them on the message
+    thread. */
 class ShepherdWebSocketsServer: public juce::Thread
 {
 public:
@@ -43,6 +44,33 @@ public:
 
     /** The port it listens on (-1 while it isn't listening). */
     int getPort() const { return port.load(); }
+
+    bool getAllowOtherDevices() const { return allowOtherDevices.load(); }
+
+    /** Whether other devices can connect (listening on all the network interfaces) or only this machine. Restarts the
+        server if it is running (on the same port if it is still free). Message thread. */
+    void setAllowOtherDevices (bool shouldAllow)
+    {
+        if (allowOtherDevices.exchange (shouldAllow) == shouldAllow)
+            return;
+        if (isThreadRunning())
+        {
+            stop();
+            start();
+        }
+    }
+
+    /** Starts the server (its thread). */
+    void start()
+    {
+        #if USE_WS_SERVER
+        {
+            const std::lock_guard<std::mutex> lock (serverMutex);
+            stopping = false;
+        }
+        #endif
+        startThread (juce::Thread::Priority::low);
+    }
 
     /** Sends a message to every connected controller (any thread); makeMessage is only called if there is one. */
     template <typename MakeMessage>
@@ -88,8 +116,16 @@ public:
     inline void run() override;  // Implemented after Sequencer is defined
 
 private:
+    static bool isSomethingListening (int portToCheck)
+    {
+        juce::StreamingSocket socket;
+        return socket.connect ("127.0.0.1", portToCheck, 200);
+    }
+
     Sequencer* sequencerPtr = nullptr;
     std::atomic<int> port { -1 };
+    std::atomic<bool> allowOtherDevices { false };
+    int lastPort = -1;  // The port it listened on (to keep it when restarted; server thread)
     #if USE_WS_SERVER
     using WsServer = SimpleWeb::SocketServer<SimpleWeb::WS>;
     std::mutex serverMutex;
@@ -121,6 +157,10 @@ public:
     /** The port of the WebSocket server for external controllers (ws://localhost:<port>/shepherd_coms/), -1 if it
         isn't listening. */
     int getWebSocketsPort() const { return wsServer.getPort(); }
+    /** Whether other devices can connect to the WebSocket server (or only this machine); saved in the settings file
+        (backendSettings.json, "allowOtherDevicesToConnect"). */
+    bool getWebSocketsAllowOtherDevices() const { return wsServer.getAllowOtherDevices(); }
+    void setWebSocketsAllowOtherDevices (bool shouldAllow);
     
     // Direct access for a UI running in the same app (native UI). Both must be used from the message thread: the
     // state is modified there (the audio thread never reads or writes it directly).
@@ -356,12 +396,25 @@ private:
 void ShepherdWebSocketsServer::run()
 {
     #if USE_WS_SERVER
-    for (int candidate = firstPort; candidate < firstPort + numPorts && ! threadShouldExit(); ++candidate)
+    // The port it had (if restarted), then the others
+    std::vector<int> candidates;
+    if (lastPort > 0)
+        candidates.push_back (lastPort);
+    for (int candidatePort = firstPort; candidatePort < firstPort + numPorts; ++candidatePort)
+        if (candidatePort != lastPort)
+            candidates.push_back (candidatePort);
+    for (const int candidate : candidates)
     {
+        if (threadShouldExit())
+            break;
         WsServer ws;
-        ws.config.address = "127.0.0.1";  // This machine only
+        ws.config.address = allowOtherDevices ? "0.0.0.0" : "127.0.0.1";  // All the network interfaces, or this machine
         ws.config.port = (unsigned short) candidate;
-        ws.config.reuse_address = false;  // A port another instance uses is taken
+        // A port another instance listens on is skipped. One that only closed connections hold for a while (TIME_WAIT,
+        // e.g. after the app quit or the server restarted) is reused (reuse_address).
+        if (isSomethingListening (candidate))
+            continue;
+        ws.config.reuse_address = true;
         auto& endpoint = ws.endpoint["^/shepherd_coms/?$"];
         endpoint.on_message = [this] (std::shared_ptr<WsServer::Connection>, std::shared_ptr<WsServer::InMessage> in_message) {
             if (sequencerPtr != nullptr)
@@ -380,6 +433,7 @@ void ShepherdWebSocketsServer::run()
             ws.start ([this, &started] (unsigned short listeningPort) {
                 started = true;
                 port = (int) listeningPort;
+                lastPort = (int) listeningPort;
                 DBG ("- WebSocket server listening at ws://localhost:" << (int) listeningPort << "/shepherd_coms/");
             });
         }
