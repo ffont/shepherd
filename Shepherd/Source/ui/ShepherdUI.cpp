@@ -2754,6 +2754,19 @@ void ShepherdUI::setUpDebugHooks()
         juce::Timer::callAfterDelay (8600, [print] { print ("after undo"); });
         juce::Timer::callAfterDelay (8700, [this, print] { sequencer.redo(); print ("redo"); });
         juce::Timer::callAfterDelay (9100, [print] { print ("after redo"); });
+        // Duplicating the scene: the copy is frozen too
+        juce::Timer::callAfterDelay (9300, [this] { sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { "0" }); });
+        juce::Timer::callAfterDelay (9800, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe == nullptr) return;
+            for (int c = 0; c < 3; ++c)
+            {
+                auto* clip = safe->sequencer.getClipAt (0, c);
+                std::cerr << "FREEZETEST duplicated clip 1-" << (c + 1) << ": file="
+                          << ShepherdModel::getClip (safe->state(), 0, c).getProperty (ShepherdIDs::frozenAudioFile).toString()
+                          << " audio=" << (clip != nullptr && clip->frozenAudio != nullptr ? clip->frozenAudio->getNumSamples() : 0) << std::endl;
+            }
+        });
     }
     // SHEPHERD_DEBUG_AUTOMATION_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): records a sweep of the synth's cutoff in clip 1-1,
     // then prints its lane and the cutoff that the automation plays

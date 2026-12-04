@@ -42,6 +42,13 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
         bpmMultiplier = otherClipState.getProperty(ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier);
         wrapEventsAcrossClipLoop = otherClipState.getProperty(ShepherdIDs::wrapEventsAcrossClipLoop, ShepherdDefaults::wrapEventsAcrossClipLoop);
         replaceSequence(otherClipState, otherClipState.getProperty(ShepherdIDs::clipLengthInBeats));
+        // Frozen clips stay frozen (the frozen audio files are never deleted, so clips can share them)
+        const auto frozenAudioFile = otherClipState.getProperty(ShepherdIDs::frozenAudioFile).toString();
+        if (frozenAudioFile.isNotEmpty()){
+            state.setProperty(ShepherdIDs::frozenAudioFile, frozenAudioFile, nullptr);
+        } else {
+            state.removeProperty(ShepherdIDs::frozenAudioFile, nullptr);
+        }
         updateStateMemberVersions();
     }
 }
