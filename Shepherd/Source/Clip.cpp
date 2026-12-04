@@ -133,6 +133,11 @@ void Clip::timerCallback(){
         shouldUpdateClipLenthInTimerTo = -1.0;
     }
     
+    // A clip that got the fixed length to record in it: empty again if recording ended with nothing recorded
+    if (lengthPresetForRecording && ! isRecording() && ! isCuedToStartRecording()){
+        emptyIfNothingRecorded();
+    }
+    
     // Recreate the MIDI sequence object and add it to the fifo if it has changed
     if (sequenceNeedsUpdate){
         recreateSequenceAndAddToFifo();
@@ -218,8 +223,8 @@ void Clip::clearStopCue()
 
 void Clip::startRecordingNow()
 {
+    recording = true;  // Before clearing the cue: never neither (see timerCallback)
     clearStartRecordingCue();
-    recording = true;
     hasJustStoppedRecordingFlag = false;
     willStopRecordingAt = -1.0;
 }
@@ -270,6 +275,7 @@ void Clip::toggleRecord()
         // If clip is empty and fixed length is set in main componenet, pre-set the length of the clip
         if (hasZeroLength() && getGlobalSettings().fixedLengthRecordingBars > 0){
             setClipLengthToGlobalFixedLength();
+            lengthPresetForRecording = true;
         }
         
         if (isCuedToStartRecording()){
@@ -278,6 +284,7 @@ void Clip::toggleRecord()
             if (isCuedToPlay()){
                 clearPlayCue();
             }
+            emptyIfNothingRecorded();
         } else {
             // Otherwise, cue the clip to start recording
             startRecordingAt(nextBeatPosition);  // Start recording at next beat integer
@@ -404,6 +411,18 @@ void Clip::setClipLength(double newLength)
 
 void Clip::setBpmMultiplier(double newBpmMultiplier){
     bpmMultiplier = newBpmMultiplier;
+}
+
+void Clip::emptyIfNothingRecorded()
+{
+    // Message thread. Not while a note being recorded is still held (it is added when released)
+    if (! lengthPresetForRecording || ! recordedNoteOnMessagesPendingToAdd.empty()){
+        return;
+    }
+    lengthPresetForRecording = false;
+    if (! hasSequenceEvents() && ! hasAudio.load()){
+        setClipLength(0.0);  // Stops it and clears its cues
+    }
 }
 
 void Clip::setClipLengthToGlobalFixedLength()

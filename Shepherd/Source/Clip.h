@@ -179,6 +179,10 @@ private:
     double currentQuantizationStep = ShepherdDefaults::currentQuantizationStep;
     int numSequenceEvents = 0;
     double shouldUpdateClipLenthInTimerTo = -1.0;
+    // The clip was empty and got the fixed length when armed to record (message thread): if recording ends with
+    // nothing recorded, it is empty again (see emptyIfNothingRecorded)
+    bool lengthPresetForRecording = false;
+    void emptyIfNothingRecorded();
     
     std::unique_ptr<Playhead> playhead;
     juce::Range<double> lastSliceInClip;  // The slice processed last (audio thread, see getLastSliceInClip)
