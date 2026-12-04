@@ -38,10 +38,11 @@ public:
         licenses.setReadOnly (true);
         licenses.setCaretVisible (false);
         licenses.setScrollbarsShown (true);
-        licenses.setFont (juce::Font (juce::FontOptions (13.0f)));
-        licenses.setColour (juce::TextEditor::backgroundColourId, ShepherdColours::black);
-        licenses.setColour (juce::TextEditor::outlineColourId, ShepherdColours::control);
-        licenses.setColour (juce::TextEditor::focusedOutlineColourId, ShepherdColours::control);
+        licenses.setFont (juce::Font (juce::FontOptions (16.0f)));
+        licenses.setIndents (0, 0);
+        licenses.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        licenses.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        licenses.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
         licenses.setColour (juce::TextEditor::textColourId, ShepherdColours::dimText);
         licenses.setText (licensesText(), false);
         addAndMakeVisible (licenses);

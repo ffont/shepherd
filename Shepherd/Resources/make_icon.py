@@ -1,5 +1,6 @@
 """Generates the app icon (icon.png, 1024x1024): the 8x8 clip grid with the default track colours (one per column, see
-ShepherdColours::trackColour in Source/ui/ShepherdModel.h) on the UI background.
+ShepherdColours::trackColour in Source/ui/ShepherdModel.h) on the UI background. The grid takes the whole icon (no
+margin): the system's rounded corners cut the corner pads.
 
 Usage: python3 make_icon.py  (no dependencies)
 """
@@ -20,7 +21,7 @@ TRACK_COLOURS = [
     (0x68, 0x21, 0x7a),  # purple
     (0x00, 0x18, 0x8f),  # blue
 ]
-MARGIN = 0.11   # Of the size, around the grid
+MARGIN = 0.0    # Of the size, around the grid (0: the whole icon)
 GAP = 0.018     # Of the size, between pads
 RADIUS = 0.18   # Of the pad size
 
