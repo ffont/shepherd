@@ -94,6 +94,7 @@ public:
         double length = 0.0, playhead = 0.0;
         std::vector<NoteInfo> notes;
         std::vector<float> waveform;  // Audio clips: the peaks (0..1) of the audio, from the clip's start to its end
+        std::vector<float> recordingWaveform;  // Audio clips recording: the peaks of what is recorded (in white), across the pad
     };
     void setPads (std::array<std::array<Pad, 8>, 8>&& newPads, float newPulsePhase);  // [scene][track]
 

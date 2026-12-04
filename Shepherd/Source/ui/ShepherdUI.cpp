@@ -49,7 +49,7 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
     g.fillRoundedRectangle (bounds, 4.0f);
     g.setColour (pad.editing ? ShepherdColours::white : ShepherdColours::control);
     g.drawRoundedRectangle (bounds, 4.0f, pad.editing ? 2.0f : 1.0f);
-    if (pad.length <= 0.0)
+    if (pad.length <= 0.0 && pad.recordingWaveform.empty())
         return;
 
     // The notes (one row per note between the lowest and the highest, as utils.draw_clip), the playhead, the length
@@ -95,7 +95,18 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
             g.fillRect (area.getX() + (float) i * columnWidth, area.getCentreY() - h, juce::jmax (1.0f, columnWidth - 0.5f), 2.0f * h);
         }
     }
-    if (pad.playing)
+    if (! pad.recordingWaveform.empty())
+    {
+        const float columnWidth = area.getWidth() / (float) pad.recordingWaveform.size();
+        g.setColour (ShepherdColours::white.withAlpha (0.9f));  // Over the pad, red while recording
+        for (size_t i = 0; i < pad.recordingWaveform.size(); ++i)
+            if (pad.recordingWaveform[i] > 0.0f)
+            {
+                const float h = juce::jmax (0.5f, pad.recordingWaveform[i] * area.getHeight() * 0.5f);
+                g.fillRect (area.getX() + (float) i * columnWidth, area.getCentreY() - h, juce::jmax (1.0f, columnWidth - 0.5f), 2.0f * h);
+            }
+    }
+    if (pad.playing && pad.length > 0.0)
     {
         const float x = area.getX() + (float) juce::jlimit (0.0, 1.0, pad.playhead / pad.length) * area.getWidth();
         g.setColour (ShepherdColours::white);
@@ -110,6 +121,8 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
         LedButton::drawIcon (g, LedButton::Icon::freeze, iconBounds.reduced (2.0f), ShepherdColours::frozen.withMultipliedAlpha (pad.freezing ? pulse : 1.0f));
     }
     // The length (beats), small at the bottom right
+    if (pad.length <= 0.0)
+        return;
     const auto text = juce::String (pad.length, pad.length == std::floor (pad.length) ? 0 : 1);
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
     const auto textBounds = bounds.reduced (4.0f, 2.0f).removeFromBottom (13.0f).removeFromRight (30.0f);
@@ -907,6 +920,28 @@ void ShepherdUI::update()
                     pad.waveform.resize (columns);
                     for (int i = 0; i < columns; ++i)
                         pad.waveform[(size_t) i] = playback->peakBetween (clip.length * i / columns * secondsPerBeat, clip.length * (i + 1) / columns * secondsPerBeat);
+                }
+            }
+            // Audio clips recording: what they record, as it records (over the clip's length, or up to the next bar)
+            if (clip.recording && audioTrack)
+            {
+                const auto recorded = audioEngine->getRecordedPeaks (sequencer.getClipAt (t, s));
+                if (! recorded.empty())
+                {
+                    double end = 0.0;
+                    for (const auto& [beats, peak] : recorded)
+                        end = juce::jmax (end, beats.getEnd());
+                    const double shown = clip.length > 0.0 ? clip.length : juce::jmax ((double) meter, std::ceil (end / meter) * meter);
+                    constexpr int columns = 48;
+                    pad.recordingWaveform.assign (columns, 0.0f);
+                    for (const auto& [beats, peak] : recorded)
+                    {
+                        const double start = clip.length > 0.0 ? std::fmod (beats.getStart(), clip.length) : beats.getStart();
+                        const int a = juce::jlimit (0, columns - 1, (int) (start / shown * columns));
+                        const int b = juce::jlimit (a, columns - 1, (int) ((start + beats.getLength()) / shown * columns));
+                        for (int i = a; i <= b; ++i)
+                            pad.recordingWaveform[(size_t) i] = juce::jmax (pad.recordingWaveform[(size_t) i], juce::jmin (1.0f, peak));
+                    }
                 }
             }
             anyRecording = anyRecording || clip.isRecordingOrCued();
