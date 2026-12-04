@@ -1,9 +1,5 @@
 # Shepherd
 
-<p align="center">
-<img src="Shepherd/Resources/icon.png" width="96"/>
-</p>
-
 Shepherd is an **open source MIDI and audio sequencer** for **desktop computers (macOS, Windows and Linux) and
 iPad**. I built it to learn how sequencers
 work and to have an open, hackable environment to experiment with music sequencing. It works in an Ableton Live-like

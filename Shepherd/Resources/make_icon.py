@@ -1,6 +1,6 @@
 """Generates the app icon (icon.png, 1024x1024): the 8x8 clip grid with the default track colours (one per column, see
-ShepherdColours::trackColour in Source/ui/ShepherdModel.h) on the UI background. The grid takes almost the whole icon:
-around it, a margin as wide as the gap between pads (the system's rounded corners cut the corner pads).
+ShepherdColours::trackColour in Source/ui/ShepherdModel.h) on the UI background. Around the grid, a black border; the
+grid's outer corners are rounded, following the rounded corners of the icon on iPad (the corner pads get the curve).
 
 Usage: python3 make_icon.py  (no dependencies)
 """
@@ -21,9 +21,10 @@ TRACK_COLOURS = [
     (0x68, 0x21, 0x7a),  # purple
     (0x00, 0x18, 0x8f),  # blue
 ]
-MARGIN = 0.018  # Of the size, around the grid (as GAP)
+MARGIN = 0.075  # Of the size, around the grid (the black border)
 GAP = 0.018     # Of the size, between pads
 RADIUS = 0.18   # Of the pad size
+ICON_RADIUS = 0.2237  # Of the size: the rounded corners of iPad icons (the grid's corners follow them, inside the border)
 
 
 def rounded_rect_coverage(px, py, half, radius):
@@ -39,6 +40,8 @@ def main():
     margin, gap = MARGIN * SIZE, GAP * SIZE
     pad = (SIZE - 2 * margin - 7 * gap) / 8
     half, radius = pad / 2, pad * RADIUS
+    grid_half = SIZE / 2 - margin
+    grid_radius = ICON_RADIUS * SIZE - margin  # Concentric with the icon's corners
     rows = []
     for y in range(SIZE):
         row = bytearray([0])  # Filter type: none
@@ -52,6 +55,7 @@ def main():
                 centre_x = margin + column * (pad + gap) + half
                 centre_y = margin + pad_row * (pad + gap) + half
                 coverage = rounded_rect_coverage(cx - centre_x, cy - centre_y, half, radius)
+                coverage *= rounded_rect_coverage(cx - SIZE / 2, cy - SIZE / 2, grid_half, grid_radius)
                 if coverage > 0.0:
                     fill = TRACK_COLOURS[column]
                     colour = tuple(round(b + (f - b) * coverage) for b, f in zip(BACKGROUND, fill))
