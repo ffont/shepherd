@@ -18,7 +18,7 @@ Shepherd that uses Push2 as the user interface. That *controller script* is prov
 package, [pyshepherd](/tree/main/pyshepherd), which is used by Push2Controller, but that could be easily reuse by 
 other controller scripts interfacing with the backend.
 
-Shepherd is work in progress and will most likely be never finished. It is released under the **GPLv3** open source 
+Shepherd is work in progress and will most likely be never finished. It is released under the **MIT** open source 
 software license (see below) and I can't really provide support for it, but if anyone is trying to reuse it I'll be
 happy to help.
 
@@ -680,13 +680,19 @@ sudo journalctl -fu shepherd_controller
 
 ## License
 
-Shepherd is released under the **GPLv3** open source software license 
-(see [LICENSE](https://github.com/ffont/shepherd/blob/master/LICENSE) file) with the code being available 
-at [https://github.com/ffont/shepherd](https://github.com/ffont/shepherd). Source uses the following open source 
-software libraries: 
+Shepherd is released under the **MIT** open source software license 
+(see [LICENSE](https://github.com/ffont/shepherd/blob/main/LICENSE) file) with the code being available 
+at [https://github.com/ffont/shepherd](https://github.com/ffont/shepherd). Shepherd uses the following software
+libraries, each under its own license:
 
-* [juce](https://juce.com), available under GPLv3 license ([@2f98020](https://github.com/juce-framework/JUCE/tree/2f980209cc4091a4490bb1bafc5d530f16834e58), v6.1.6)
-* [asio](https://github.com/chriskohlhoff/asio), available under Boost Software License] ([@f0a1e1c](https://github.com/chriskohlhoff/asio/tree/f0a1e1c7c0387ad16358c81eb52528f190df625c))
-* [Simple-WebSocket-Server](https://gitlab.com/eidheim/Simple-WebSocket-Server), available under MIT license ([@293a407](https://gitlab.com/eidheim/Simple-WebSocket-Server/-/tree/293a407f39fe50e285c8599b3d98a7da25371d20))
-* [source](https://github.com/ffont/source), available under GPLv3 license ([@ae89f3a](https://github.com/ffont/source/commit/ae89f3a8d48f461a5045fa45ed256637c62825ca)) - Only required if enabling the "sampler" mode
-* [ff_meters](https://github.com/ffAudio/ff_meters), available under BSD 3 clause license ([@968bb8e](https://github.com/ffAudio/ff_meters/tree/968bb8e00c5e47aaf18b388341493edc771a088f) - Only required if enabling the "sampler" mode
+* [JUCE](https://juce.com) (v9), dual licensed under the AGPLv3 and the commercial JUCE licence (Starter, Indie or Pro).
+  Builds distributed as closed binaries (e.g. through the App Store) use JUCE under a JUCE licence. JUCE bundles other
+  libraries (zlib, HarfBuzz, SheenBidi, LunaSVG, PlutoVG, libpng, IJG JPEG, libwebp, FLAC, libogg, libvorbis, Opus,
+  VST3 SDK, Audio Unit SDK, LV2...), listed with their licenses in `Shepherd/3rdParty/JUCE/JUCE.spdx.json`.
+* [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch), available under MIT license.
+* [asio](https://github.com/chriskohlhoff/asio), available under Boost Software License ([@f0a1e1c](https://github.com/chriskohlhoff/asio/tree/f0a1e1c7c0387ad16358c81eb52528f190df625c)) - Used by the WebSocket server (for the Python controllers)
+* [Simple-WebSocket-Server](https://gitlab.com/eidheim/Simple-WebSocket-Server), available under MIT license ([@293a407](https://gitlab.com/eidheim/Simple-WebSocket-Server/-/tree/293a407f39fe50e285c8599b3d98a7da25371d20)) - Used by the WebSocket server (for the Python controllers)
+* [source](https://github.com/ffont/source), available under GPLv3 license ([@ae89f3a](https://github.com/ffont/source/commit/ae89f3a8d48f461a5045fa45ed256637c62825ca)) - Only required if enabling the "sampler" mode (builds with it are GPLv3)
+* [ff_meters](https://github.com/ffAudio/ff_meters), available under BSD 3 clause license ([@968bb8e](https://github.com/ffAudio/ff_meters/tree/968bb8e00c5e47aaf18b388341493edc771a088f)) - Only required if enabling the "sampler" mode
+
+Sounds downloaded from [Freesound](https://freesound.org) are licensed by their authors under Creative Commons licenses.

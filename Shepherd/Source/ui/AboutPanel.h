@@ -5,9 +5,9 @@
 
     About Shepherd, in a panel over the UI (opened from the Rita & Aurora logo
     at the top of the left column): who develops it (with a link to Rita &
-    Aurora's page), its license (GPLv3, with a link to the source code) and the
+    Aurora's page), its license (MIT, with a link to the source code) and the
     licenses of the software it includes (JUCE and the libraries JUCE bundles,
-    Signalsmith Stretch), and of the sounds from Freesound.
+    Signalsmith Stretch, Simple-WebSocket-Server, Asio), and of the sounds from Freesound.
 
   ==============================================================================
 */
@@ -51,17 +51,19 @@ public:
     static juce::String licensesText()
     {
         return juce::String (
-            "Shepherd is free software: you can redistribute it and/or modify it under the terms of the GNU General "
-            "Public License version 3 as published by the Free Software Foundation. It is distributed WITHOUT "
-            "ANY WARRANTY. See the LICENSE file in the source code for the full terms.\n\n"
+            "Shepherd is open source software, released under the MIT license. Copyright (c) 2021-2026 Frederic Font.\n\n"
+            "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND. See the LICENSE file in the source code for "
+            "the full terms.\n\n"
             "It includes:\n\n"
-            "JUCE (juce.com), licensed under the GNU Affero General Public License v3 (AGPLv3). Copyright Raw Material "
-            "Software Limited. JUCE includes: zlib (zlib license), HarfBuzz (MIT), SheenBidi (Apache 2.0), LunaSVG and "
-            "PlutoVG (MIT), libpng (libpng license 2.0), the Independent JPEG Group's JPEG library (IJG license: "
-            "\"this software is based in part on the work of the Independent JPEG Group\"), libwebp, FLAC, libogg, "
-            "libvorbis and Opus (BSD 3-clause), the Chromium cubic bezier code (BSD 3-clause), the VST3 SDK (MIT), the "
-            "Audio Unit SDK (Apache 2.0), and LV2, lilv, serd, sord, sratom and CHOC (ISC).\n\n"
+            "JUCE (juce.com), used under the JUCE licence. Copyright Raw Material Software Limited. JUCE includes: zlib "
+            "(zlib license), HarfBuzz (MIT), SheenBidi (Apache 2.0), LunaSVG and PlutoVG (MIT), libpng (libpng license "
+            "2.0), the Independent JPEG Group's JPEG library (IJG license: \"this software is based in part on the work "
+            "of the Independent JPEG Group\"), libwebp, FLAC, libogg, libvorbis and Opus (BSD 3-clause), the Chromium "
+            "cubic bezier code (BSD 3-clause), the VST3 SDK (MIT), the Audio Unit SDK (Apache 2.0), and LV2, lilv, serd, "
+            "sord, sratom and CHOC (ISC).\n\n"
             "Signalsmith Stretch (MIT license). Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.\n\n"
+            "Simple-WebSocket-Server (MIT license). Copyright (c) 2014-2020 Ole Christian Eidheim.\n\n"
+            "Asio (Boost Software License 1.0). Copyright (c) 2003-2022 Christopher M. Kohlhoff.\n\n"
             "Sounds from Freesound (freesound.org) are licensed by their authors under Creative Commons licenses: the "
             "license of each sound is shown in the search panel (attribution required for CC BY and CC BY-NC sounds, "
             "and no commercial use of CC BY-NC sounds).\n\n"
@@ -114,7 +116,7 @@ public:
     }
 
 private:
-    const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (GNU GPLv3), source code:" };
+    const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (MIT license), source code:" };
     juce::Image logo;
     juce::HyperlinkButton ritaAndAuroraLink { "ritaandaurora.github.io", juce::URL ("https://ritaandaurora.github.io/") };
     juce::HyperlinkButton sourceLink { "github.com/ffont/shepherd", juce::URL ("https://github.com/ffont/shepherd") };
