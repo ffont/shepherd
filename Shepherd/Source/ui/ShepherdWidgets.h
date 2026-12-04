@@ -176,6 +176,7 @@ public:
     std::function<void()> onTap;        // Quick press (released before the long press time)
     std::function<void()> onLongPress;  // Held for longPressSeconds
     std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
+    std::function<void()> onRightClick;      // A right click (or control-click) with the mouse: as a long press on the screen
     std::function<void (bool)> onPressedChanged;
 
     void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
@@ -206,7 +207,7 @@ private:
     Icon icon = Icon::none;
     std::optional<juce::Colour> led;
     juce::Colour labelColour = ShepherdColours::white;
-    bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true, pressedByTouch = false;
+    bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true, pressedByTouch = false, rightClicked = false;
     double pressTime = 0.0;
 };
 
@@ -219,6 +220,7 @@ class TrackButton : public juce::Component,
 public:
     std::function<void()> onTap, onLongPress;
     std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
+    std::function<void()> onRightClick;      // A right click (or control-click) with the mouse
 
     void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
     /** Recording in one of its clips: a red frame (glowing while cued to record, or freezing a clip: blue), and the
@@ -243,7 +245,7 @@ private:
     juce::Colour colour = ShepherdColours::orange;
     Recording recording = Recording::none;
     float progress = -1.0f, progressStart = 0.0f;
-    bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false;
+    bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false, rightClicked = false;
     double pressTime = 0.0;
 };
 

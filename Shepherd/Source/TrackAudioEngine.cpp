@@ -864,6 +864,29 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
     }
     metronomeClick.render (buffer, startSample + position, numSamples - position, outputs);
 
+    // The preview (resampled to the output's rate)
+    if (preview != nullptr && previewPlaying.load())
+    {
+        const auto& audio = *preview;
+        const int length = audio.getNumSamples();
+        const double step = previewRate / currentSampleRate;
+        for (int i = 0; i < numSamples; ++i, previewPosition += step)
+        {
+            const int index = (int) previewPosition;
+            if (index + 1 >= length)
+            {
+                previewPlaying.store (false);
+                break;
+            }
+            const float fraction = (float) (previewPosition - index);
+            for (int c = 0; c < outputs; ++c)
+            {
+                const auto* in = audio.getReadPointer (juce::jmin (c, audio.getNumChannels() - 1));
+                buffer.getWritePointer (c, startSample)[i] += in[index] + fraction * (in[index + 1] - in[index]);
+            }
+        }
+    }
+
     // Master volume and level
     smoothedMasterGain.setTargetValue (masterGain.load());
     if (smoothedMasterGain.isSmoothing())
@@ -1200,6 +1223,24 @@ juce::String TrackAudioEngine::getAudioRecordMode (int trackIndex)
     return mode == "overdub" ? mode : juce::String ("replace");
 }
 
+void TrackAudioEngine::playPreview (std::shared_ptr<const juce::AudioBuffer<float>> audio, double sampleRate)
+{
+    std::shared_ptr<const juce::AudioBuffer<float>> old;
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        old = std::move (preview);
+        preview = std::move (audio);
+        previewRate = sampleRate > 0.0 ? sampleRate : 44100.0;
+        previewPosition = 0.0;
+        previewPlaying.store (preview != nullptr && preview->getNumSamples() > 1);
+    }
+}
+
+void TrackAudioEngine::stopPreview()
+{
+    playPreview (nullptr, 44100.0);
+}
+
 float TrackAudioEngine::getAndResetInputLevel (int trackIndex)
 {
     if (! juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()) || ! renderTracks[(size_t) trackIndex]->useAudio)
@@ -1270,6 +1311,8 @@ bool TrackAudioEngine::loadAudioFile (int trackIndex, int clipIndex, const juce:
         }
     }
     auto& clipState = clip->state;
+    clipState.removeProperty ("audioFreesoundId", nullptr);  // Of a sound from Freesound (set again if this one is)
+    clipState.removeProperty ("audioAttribution", nullptr);
     clipState.setProperty (AudioClipIDs::audioFile, destination.getFileName(), nullptr);
     clipState.setProperty (AudioClipIDs::audioStart, 0.0, nullptr);
     clipState.setProperty (AudioClipIDs::audioSpeed, 1.0, nullptr);

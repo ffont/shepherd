@@ -7,6 +7,7 @@
 */
 
 #include "ClipEditor.h"
+#include "AudioFilePicker.h"
 
 namespace
 {
@@ -222,6 +223,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
 
     // Audio clips: the file, gain, speed, stretch and pitch
     loadAudioButton.onTap = [this] { loadAudioFile(); };
+    freesoundButton.onTap = [this] { if (onImportFromFreesound) onImportFromFreesound (track, scene); };
     auto clipValue = [this] (const juce::Identifier& id, double defaultValue) { return (double) clipState().getProperty (id, defaultValue); };
     gainControl.getText = [clipValue] { const double db = clipValue (AudioClipIDs::audioGain, 0.0); return (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB"; };
     gainControl.getPosition = [clipValue] { return (float) ((clipValue (AudioClipIDs::audioGain, 0.0) + 60.0) / 72.0); };
@@ -304,6 +306,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                           &viewButton, &stepRowsButton })
         addAndMakeVisible (button);
     addChildComponent (loadAudioButton);
+    addChildComponent (freesoundButton);
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
     addChildComponent (audioView);
@@ -1137,7 +1140,7 @@ void ClipEditor::update()
     for (auto [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
              { &gridButton, ! audio && steps }, { &stepRowsButton, ! audio && steps }, { &expressionButton, ! audio && ! steps },
              { &viewButton, ! audio }, { &quantizeButton, ! audio }, { &doubleButton, ! audio }, { &undoButton, ! audio },
-             { &freezeButton, ! audio }, { &generateButton, ! audio }, { &lanesButton, ! audio }, { &loadAudioButton, audio },
+             { &freezeButton, ! audio }, { &generateButton, ! audio }, { &lanesButton, ! audio }, { &loadAudioButton, audio }, { &freesoundButton, audio },
              { &bpmMultiplierButton, ! audio },
              { &roll, ! audio }, { &audioView, audio } })
     {
@@ -1170,8 +1173,14 @@ void ClipEditor::update()
         clearButton.setLabel ("Clear");
         const bool loading = isAudioLoading != nullptr && isAudioLoading (track, scene);
         loadAudioButton.setLed (loading ? colour.darker (0.3f) : ShepherdColours::control, loading);
-        inputMeter.setLevel (getInputLevel != nullptr ? getInputLevel (track) : 0.0f,
-                             info.recording || info.cuedToRecord || info.cuedToStopRecording);
+        // The input meter: only while the clip records or is armed
+        const bool recordingOrArmed = info.recording || info.cuedToRecord || info.cuedToStopRecording;
+        if (recordingOrArmed != meterShown)
+        {
+            meterShown = recordingOrArmed;
+            resized();
+        }
+        inputMeter.setLevel (getInputLevel != nullptr ? getInputLevel (track) : 0.0f, recordingOrArmed);
         recordedPeaks = getRecordedPeaks != nullptr ? getRecordedPeaks (track, scene) : decltype (recordedPeaks) {};
         audioView.repaint();
     }
@@ -1349,7 +1358,7 @@ void ClipEditor::resized()
     header.removeFromRight (10);
     std::vector<LedButton*> buttons;
     for (auto* button : { &playButton, &recordButton, &viewButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &loadAudioButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
+                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &loadAudioButton, &freesoundButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
         if (button->isVisible())
             buttons.push_back (button);
     const int width = juce::jmin (100, header.getWidth() / juce::jmax (1, (int) buttons.size()));
@@ -1357,7 +1366,7 @@ void ClipEditor::resized()
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
     // Audio clips: the input meter in the right of the record button's place
-    inputMeter.setVisible (loadAudioButton.isVisible());
+    inputMeter.setVisible (loadAudioButton.isVisible() && meterShown);
     if (inputMeter.isVisible())
     {
         auto recordArea = recordButton.getBounds();
@@ -2250,6 +2259,19 @@ void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scale
 void ClipEditor::loadAudioFile()
 {
    #if JUCE_IOS
+    // The system's picker (audio files, a copy in the app's sandbox)
+    AudioFilePicker::pick ([safe = juce::Component::SafePointer<ClipEditor> (this)] (const juce::File& file)
+    {
+        if (safe == nullptr || ! file.existsAsFile() || safe->onLoadAudioFile == nullptr)
+            return;
+        safe->onLoadAudioFile (safe->track, safe->scene, juce::URL (file));
+        file.deleteFile();  // The picker's copy (the clip has its own)
+        safe->audioView.fit();
+        safe->update();
+    });
+    return;
+   #endif
+   #if JUCE_IOS
     const juce::String patterns ("*");  // All the files (iOS's document picker by extension can show none)
    #else
     const juce::String patterns ("*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.caf;*.ogg");
@@ -2419,7 +2441,8 @@ void ClipEditor::AudioView::paint (juce::Graphics& g)
     // What it plays
     g.setColour (ShepherdColours::dimText);
     g.setFont (juce::Font (juce::FontOptions (12.0f)));
-    const auto text = file + "   " + juce::String (source.originalSeconds, 2) + " s   start " + juce::String (geo.playback->start, 3) + " s   "
+    const auto attribution = state.getProperty ("audioAttribution").toString();
+    const auto text = (attribution.isNotEmpty() ? attribution : file) + "   " + juce::String (source.originalSeconds, 2) + " s   start " + juce::String (geo.playback->start, 3) + " s   "
                     + lengthLabel (geo.length, meter) + " = " + juce::String (geo.length * geo.secondsPerBeat / juce::jmax (0.001, geo.playback->speed), 2) + " s";
     g.drawText (text, getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredLeft);
     if (owner.isAudioLoading != nullptr && owner.isAudioLoading (owner.track, owner.scene))

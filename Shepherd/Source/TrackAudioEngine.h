@@ -203,6 +203,10 @@ public:
     float getAndResetInputLevel (int trackIndex);
     /** The audio a clip is recording (not saved yet): the peak of each part (beats of the clip, not wrapped). */
     std::vector<std::pair<juce::Range<double>, float>> getRecordedPeaks (const Clip* clip) const;
+    /** Plays a sound to the output (e.g. a Freesound preview), from its start, in place of the one playing (if any). */
+    void playPreview (std::shared_ptr<const juce::AudioBuffer<float>> audio, double sampleRate);
+    void stopPreview();
+    bool isPreviewPlaying() const { return previewPlaying.load(); }
     /** Whether a clip's audio is being loaded or stretched (in the background). */
     bool isClipAudioLoading (const Clip* clip) const;
     /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
@@ -357,6 +361,11 @@ private:
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
     bool needsRebuild = false;
+
+    // Preview (audio thread, set holding the engine lock)
+    std::shared_ptr<const juce::AudioBuffer<float>> preview;
+    double previewRate = 44100.0, previewPosition = 0.0;
+    std::atomic<bool> previewPlaying { false };
 
     // Master bus
     std::atomic<float> masterGain { 1.0f };

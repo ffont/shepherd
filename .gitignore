@@ -14,3 +14,4 @@ Shepherd/build/
 Shepherd/build-ios/
 Shepherd/build-tsan/
 Shepherd/build-release/
+Shepherd/Source/freesound/FreesoundApiKey.h

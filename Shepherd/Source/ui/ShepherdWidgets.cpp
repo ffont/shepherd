@@ -347,8 +347,19 @@ void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r
     }
 }
 
-void LedButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }
-void LedButton::mouseUp (const juce::MouseEvent&) { release(); }
+void LedButton::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() && onRightClick != nullptr)
+    {
+        rightClicked = true;
+        onRightClick();
+        return;
+    }
+    rightClicked = false;
+    press();
+    pressedByTouch = true;
+}
+void LedButton::mouseUp (const juce::MouseEvent&) { if (! rightClicked) release(); rightClicked = false; }
 
 void LedButton::press()
 {
@@ -491,8 +502,24 @@ void TrackButton::paint (juce::Graphics& g)
     }
 }
 
-void TrackButton::mouseDown (const juce::MouseEvent&) { press(); pressedByTouch = true; }
-void TrackButton::mouseUp (const juce::MouseEvent& e) { release (getLocalBounds().contains (e.getPosition())); }
+void TrackButton::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() && onRightClick != nullptr)
+    {
+        rightClicked = true;
+        onRightClick();
+        return;
+    }
+    rightClicked = false;
+    press();
+    pressedByTouch = true;
+}
+void TrackButton::mouseUp (const juce::MouseEvent& e)
+{
+    if (! rightClicked)
+        release (getLocalBounds().contains (e.getPosition()));
+    rightClicked = false;
+}
 
 void TrackButton::press()
 {

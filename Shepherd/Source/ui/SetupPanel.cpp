@@ -7,6 +7,7 @@
 */
 
 #include "SetupPanel.h"
+#include "FreesoundClient.h"
 
 SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callbacksToUse))
 {
@@ -17,6 +18,18 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     addAndMakeVisible (list);
 
     closeButton.onTap = [this] { if (onClose) onClose(); };
+    freesoundLoginButton.onTap = [this] { logInToFreesound(); };
+    freesoundQualityButton.onTap = [this]
+    {
+        if (auto* freesound = callbacks.getFreesound ? callbacks.getFreesound() : nullptr)
+        {
+            freesound->setPreferFullQuality (! freesound->getPreferFullQuality());
+            updateFreesound();
+        }
+    };
+    addAndMakeVisible (freesoundLoginButton);
+    addAndMakeVisible (freesoundQualityButton);
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SetupPanel> (this)] { if (safe != nullptr) safe->updateFreesound(); });
     newButton.onTap = [this]
     {
         if (callbacks.newSession)
@@ -99,6 +112,62 @@ juce::String SetupPanel::selectedSession() const
 {
     const int row = list.getSelectedRow();
     return juce::isPositiveAndBelow (row, (int) sessions.size()) ? sessions[(size_t) row].name : juce::String();
+}
+
+void SetupPanel::updateFreesound()
+{
+    auto* freesound = callbacks.getFreesound ? callbacks.getFreesound() : nullptr;
+    const bool loggedIn = freesound != nullptr && freesound->isLoggedIn();
+    freesoundLoginButton.setLabel (loggedIn ? "Log out" : "Log in");
+    freesoundLoginButton.setEnabledLook (FreesoundClient::canLogIn() || loggedIn);
+    const bool prefer = freesound != nullptr && freesound->getPreferFullQuality();
+    freesoundQualityButton.setLed (prefer ? ShepherdColours::green.darker (0.2f) : ShepherdColours::control);
+    freesoundQualityButton.setLabel (juce::String ("Prefer full quality: ") + (prefer ? "on" : "off"));
+    repaint();
+}
+
+void SetupPanel::logInToFreesound()
+{
+    auto* freesound = callbacks.getFreesound ? callbacks.getFreesound() : nullptr;
+    if (freesound == nullptr)
+        return;
+    if (freesound->isLoggedIn())
+    {
+        freesound->logOut();
+        if (notify) notify ("Logged out of Freesound");
+        updateFreesound();
+        return;
+    }
+    if (! FreesoundClient::canLogIn())
+    {
+        if (notify) notify ("Logging in to Freesound is not available in this build (no client ID in FreesoundApiKey.h)");
+        return;
+    }
+    // Freesound's page to allow Shepherd (in the browser), which then shows a code to paste here
+    juce::URL (freesound->getAuthorizeURL()).launchInDefaultBrowser();
+    auto* window = new juce::AlertWindow ("Log in to Freesound",
+                                          "Allow Shepherd in the Freesound page opened in your browser, then paste here the code that Freesound shows.",
+                                          juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("code", {}, "Code");
+    window->addButton ("Log in", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        auto* client = safe->callbacks.getFreesound ? safe->callbacks.getFreesound() : nullptr;
+        if (client == nullptr)
+            return;
+        if (safe->notify) safe->notify ("Logging in to Freesound...");
+        client->logIn (window->getTextEditorContents ("code"), [safe, client] (juce::String error)
+        {
+            if (safe == nullptr)
+                return;
+            if (safe->notify)
+                safe->notify (error.isEmpty() ? "Logged in to Freesound as " + client->getUsername() : "Could not log in to Freesound: " + error);
+            safe->updateFreesound();
+        });
+    }), true);
 }
 
 void SetupPanel::update()
@@ -366,6 +435,20 @@ void SetupPanel::paint (juce::Graphics& g)
     g.drawText ("SESSIONS", sessionsTitle, juce::Justification::centredLeft, false);
     g.drawText ("HARDWARE DEVICES", devicesTitle, juce::Justification::centredLeft, false);
     g.drawText ("AUDIO", audioTitle, juce::Justification::centredLeft, false);
+    g.drawText ("FREESOUND", freesoundTitle, juce::Justification::centredLeft, false);
+    {
+        auto* freesound = callbacks.getFreesound ? callbacks.getFreesound() : nullptr;
+        juce::String text;
+        if (! FreesoundClient::hasApiKey())
+            text = "Not available in this build (no API key)";
+        else if (freesound != nullptr && freesound->isLoggedIn())
+            text = "Logged in as " + freesound->getUsername() + (freesound->getPreferFullQuality() ? ": sounds download as their original files"
+                                                                                                    : ": sounds download as HQ MP3 previews");
+        else
+            text = "Not logged in: sounds download as HQ MP3 previews. Log in to download the original files.";
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawFittedText (text, freesoundStatusArea, juce::Justification::centredLeft, 2);
+    }
     if (audioSelector == nullptr)
     {
         g.setFont (juce::Font (juce::FontOptions (15.0f)));
@@ -414,6 +497,17 @@ void SetupPanel::resized()
     bluetoothButton.setBounds (buttons.removeFromLeft (addWidth));
     devicesArea.removeFromTop (8);
     deviceList.setBounds (devicesArea);
+
+    // Freesound, at the bottom of the audio column
+    auto freesoundArea = audioArea.removeFromBottom (130);
+    audioArea.removeFromBottom (10);
+    freesoundTitle = freesoundArea.removeFromTop (24);
+    freesoundStatusArea = freesoundArea.removeFromTop (40);
+    freesoundArea.removeFromTop (6);
+    auto freesoundButtons = freesoundArea.removeFromTop (44);
+    freesoundLoginButton.setBounds (freesoundButtons.removeFromLeft (110));
+    freesoundButtons.removeFromLeft (6);
+    freesoundQualityButton.setBounds (freesoundButtons.removeFromLeft (juce::jmin (220, freesoundButtons.getWidth())));
 
     // Audio: the device selector, scrolling if it is taller than the space
     audioViewport.setBounds (audioArea);

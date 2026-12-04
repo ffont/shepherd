@@ -53,6 +53,7 @@ public:
         std::function<juce::var()> getHardwareDevices;                  // The array of hardwareDevices.json
         std::function<bool (const juce::var&, const std::map<juce::String, juce::String>& renamedShortNames)> setHardwareDevices;
         std::function<juce::AudioDeviceManager*()> getAudioDeviceManager;  // nullptr: no audio
+        std::function<class FreesoundClient*()> getFreesound;              // nullptr: no Freesound
     };
 
     explicit SetupPanel (Callbacks callbacksToUse);
@@ -110,6 +111,12 @@ private:
     std::unique_ptr<juce::AudioDeviceSelectorComponent> audioSelector;
     juce::Viewport audioViewport;
     juce::Rectangle<int> sessionsTitle, devicesTitle, audioTitle;
+
+    // Freesound (below the audio): logging in (to download the original files) and preferring them
+    LedButton freesoundLoginButton { "Log in" }, freesoundQualityButton { "Prefer full quality" };
+    juce::Rectangle<int> freesoundTitle, freesoundStatusArea;
+    void logInToFreesound();
+    void updateFreesound();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SetupPanel)
 };

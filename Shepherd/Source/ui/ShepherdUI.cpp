@@ -136,6 +136,15 @@ void ClipGrid::paint (juce::Graphics& g)
 
 void ClipGrid::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu() && onPadRightClicked != nullptr)
+    {
+        // The clip's menu (handled now: the touch is marked long pressed, so its release does nothing)
+        const auto pad = padAt (e.position);
+        touches[e.source.getIndex()] = { pad, nowSeconds(), true };
+        if (pad.x >= 0)
+            onPadRightClicked (pad.x, pad.y);
+        return;
+    }
     touches[e.source.getIndex()] = { padAt (e.position), nowSeconds(), false };
     repaint();
 }
@@ -191,6 +200,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     : sequencer (sequencerToUse), audioEngine (audioEngineToUse)
 {
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+    freesound = std::make_unique<FreesoundClient> (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                                                       .getChildFile ("Application Support/Shepherd/freesound.json"));
     setWantsKeyboardFocus (true);  // Clicks on the buttons (which don't want it) give it the focus
     juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
     {
@@ -232,12 +243,14 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             notify ("Track " + juce::String (i + 1) + " input monitoring: " + (monitoring ? "off" : "on"));
         };
         trackButton.onTouchLongPress = [this, i] { showTrackMenu (i); };
+        trackButton.onRightClick = [this, i] { showTrackMenu (i); };
         addAndMakeVisible (trackButton);
 
         auto& sceneButton = sceneButtons[(size_t) i];
         sceneButton.setLabel ("Scene " + juce::String (i + 1));
         sceneButton.onTap = [this, i] { sceneTapped (i); };
         sceneButton.onTouchLongPress = [this, i] { showSceneMenu (i); };
+        sceneButton.onRightClick = [this, i] { showSceneMenu (i); };
         addAndMakeVisible (sceneButton);
     }
     addAndMakeVisible (display);
@@ -252,6 +265,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         else
             openClipEditor (track, scene);
     };
+    grid.onPadRightClicked = [this] (int track, int scene) { showClipMenu (track, scene); };
     addAndMakeVisible (grid);
 
     playButton.onTap = [this] { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); };
@@ -452,6 +466,8 @@ void ShepherdUI::resized()
     layOutKeyboard();
     if (sheet != nullptr)
         sheet->setBounds (sheetBounds());
+    if (freesoundPanel != nullptr)
+        freesoundPanel->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
     toast.layOut (grid.getBounds());
 }
 
@@ -581,6 +597,7 @@ void ShepherdUI::openClipEditor (int track, int scene)
         else
             copy.deleteFile();
     };
+    editor->onImportFromFreesound = [this] (int t, int s) { showFreesoundPanel (t, s); };
     editor->getInputLevel = [this] (int t) { return audioEngine != nullptr ? audioEngine->getAndResetInputLevel (t) : 0.0f; };
     editor->getRecordedPeaks = [this] (int t, int s)
     {
@@ -588,6 +605,42 @@ void ShepherdUI::openClipEditor (int track, int scene)
     };
     trackPanelTrack = -1;
     showSheet (std::move (editor));
+}
+
+void ShepherdUI::showFreesoundPanel (int track, int scene)
+{
+    if (audioEngine == nullptr || freesound == nullptr)
+        return;
+    freesoundPanel = std::make_unique<FreesoundPanel> (*freesound, audioEngine, audioEngine->getAudioFolder());
+    freesoundPanel->notify = [this] (const juce::String& message) { notify (message); };
+    freesoundPanel->onClose = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe != nullptr)
+                safe->freesoundPanel.reset();
+        });
+    };
+    freesoundPanel->onSoundSelected = [this, track, scene] (const juce::File& file, const FreesoundSound& sound)
+    {
+        // The clip plays it (the file is in the audio folder already); its author and license are kept in the clip
+        if (audioEngine->loadAudioFile (track, scene, file))
+        {
+            if (auto clip = ShepherdModel::getClip (state(), track, scene); clip.isValid())
+            {
+                clip.setProperty ("audioFreesoundId", sound.id, nullptr);  // "audio...": cleared and copied with the audio
+                clip.setProperty ("audioAttribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName(), nullptr);
+            }
+            notify ("Clip " + juce::String (track + 1) + "-" + juce::String (scene + 1) + ": \"" + sound.name + "\" by " + sound.username + " (" + sound.licenseName() + ")");
+        }
+        if (freesoundPanel != nullptr && freesoundPanel->onClose)
+            freesoundPanel->onClose();
+        if (auto* editor = getClipEditor())
+            editor->update();
+    };
+    addAndMakeVisible (*freesoundPanel);
+    resized();
+    freesoundPanel->grabKeyboardFocus();
 }
 
 void ShepherdUI::timerCallback()
@@ -1605,6 +1658,7 @@ void ShepherdUI::toggleSetup()
         return saved;
     };
     callbacks.getAudioDeviceManager = [this] { return audioEngine != nullptr ? &audioEngine->getDeviceManager() : nullptr; };
+    callbacks.getFreesound = [this] { return freesound.get(); };
     showSheet (std::make_unique<SetupPanel> (std::move (callbacks)));
     page = Page::setup;
     update();
@@ -2600,6 +2654,36 @@ void ShepherdUI::setUpDebugHooks()
                                   << " peak=" << peaks.first << std::endl;
                     }
                 });
+        });
+    // SHEPHERD_DEBUG_FREESOUND=<query>: track 1 an audio track, the Freesound panel of clip 1-1 searching for the query;
+    // after 4 s it plays the first result's preview and (SHEPHERD_DEBUG_FREESOUND_SELECT=1) selects it. FREESOUNDTEST lines.
+    const auto freesoundQuery = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREESOUND", {});
+    if (freesoundQuery.isNotEmpty())
+        juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<ShepherdUI> (this), freesoundQuery]
+        {
+            if (safe == nullptr || safe->audioEngine == nullptr)
+                return;
+            safe->audioEngine->setSource (0, "audio");
+            safe->openClipEditor (0, 0);
+            safe->showFreesoundPanel (0, 0);
+            safe->freesoundPanel->searchFor (freesoundQuery);
+            juce::Timer::callAfterDelay (4000, [safe]
+            {
+                if (safe == nullptr || safe->freesoundPanel == nullptr)
+                    return;
+                safe->freesoundPanel->debugPreview (0);
+                if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREESOUND_SELECT", {}) == "1")
+                    safe->freesoundPanel->debugSelect (0);
+            });
+            juce::Timer::callAfterDelay (8000, [safe]
+            {
+                if (safe == nullptr)
+                    return;
+                std::cerr << "FREESOUNDTEST preview playing=" << (int) safe->audioEngine->isPreviewPlaying()
+                          << " panel=" << (int) (safe->freesoundPanel != nullptr)
+                          << " clip file=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty (AudioClipIDs::audioFile).toString()
+                          << " attribution=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty ("audioAttribution").toString() << std::endl;
+            });
         });
     const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");
     if (editClip.size() == 2)

@@ -83,6 +83,7 @@ public:
     std::function<bool (int track)> isAudioTrack;
     std::function<bool (int track, int scene)> isAudioLoading;
     std::function<void (int track, int scene, const juce::URL& file)> onLoadAudioFile;  // A URL: iOS's are security scoped
+    std::function<void (int track, int scene)> onImportFromFreesound;
     std::function<float (int track)> getInputLevel;  // The record input's peak since the last call
     std::function<std::vector<std::pair<juce::Range<double>, float>> (int track, int scene)> getRecordedPeaks;
     int getTrack() const { return track; }
@@ -312,12 +313,13 @@ private:
         bool active = false;
     };
     InputMeter inputMeter;
+    bool meterShown = false;
     bool audioMode() const { return isAudioTrack != nullptr && isAudioTrack (track); }
     void loadAudioFile();
     std::unique_ptr<juce::FileChooser> fileChooser;
     NoteValueControl gainControl { "Gain" }, speedControl { "Speed" }, stretchControl { "Stretch" }, pitchControl { "Pitch" };
     float pendingStretch = -1.0f, pendingPitch = -100.0f;  // While dragging (applied on release: stretching takes a while)
-    LedButton loadAudioButton { "Load\naudio file" };
+    LedButton loadAudioButton { "Load\naudio file" }, freesoundButton { "Import from\nFreesound" };
 
     // Helpers to read the clip and send actions
     juce::ValueTree clipState() const;

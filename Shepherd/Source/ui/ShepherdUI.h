@@ -66,6 +66,8 @@
 #include "KeyboardPanel.h"
 #include "MixerPanel.h"
 #include "SetupPanel.h"
+#include "FreesoundClient.h"
+#include "FreesoundPanel.h"
 #include "DeviceDefinitions.h"
 #include "PluginWindow.h"
 #include "push/Push2Device.h"
@@ -78,6 +80,7 @@ class ClipGrid : public juce::Component
 public:
     std::function<void (int track, int scene)> onPadTapped;
     std::function<void (int track, int scene, bool onScreen)> onPadLongPressed;  // onScreen: a touch (not a Push 2 pad)
+    std::function<void (int track, int scene)> onPadRightClicked;  // A right click (or control-click) with the mouse
 
     struct Pad
     {
@@ -273,6 +276,10 @@ private:
     int countInBeatsShown = 0;  // The count in's notification (beats left), 0: none
 
     std::unique_ptr<BottomSheet> sheet;
+    // Freesound: the client (its login, kept in the app's support folder) and the import panel of an audio clip
+    std::unique_ptr<FreesoundClient> freesound;
+    std::unique_ptr<FreesoundPanel> freesoundPanel;
+    void showFreesoundPanel (int track, int scene);
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;

@@ -72,6 +72,8 @@ target_sources(Shepherd PRIVATE
     Source/HardwareDevice.cpp
     Source/TrackAudioEngine.cpp
     Source/AudioClip.cpp
+    Source/freesound/FreesoundClient.cpp
+    Source/ui/FreesoundPanel.cpp
     Source/ui/ShepherdUI.cpp
     Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp
@@ -86,9 +88,9 @@ target_sources(Shepherd PRIVATE
     Source/push/Push2SimulatorWindow.cpp)
 
 # The Push 2 simulator page (macOS, View menu)
-juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html)
+juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html Resources/freesound_logo.svg)
 
-target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push 3rdParty/signalsmith-stretch)
+target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push Source/ios Source/freesound 3rdParty/signalsmith-stretch)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(SHEPHERD_WEB_BROWSER 0)
@@ -107,6 +109,8 @@ target_compile_definitions(Shepherd PRIVATE
     SHEPHERD_NATIVE_UI=1)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_sources(Shepherd PRIVATE Source/ios/AudioFilePicker.mm)  # The audio file picker (see AudioFilePicker.h)
+    target_link_libraries(Shepherd PRIVATE "-framework UniformTypeIdentifiers")
     target_link_libraries(Shepherd PRIVATE "-framework CoreAudioKit")  # AUv3 views (also when PLUGINHOST_AU is off, see above)
 endif()
 
