@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-# Shepherd: MIDI clip launcher with a native JUCE UI (macOS and iPad standalone app).
+# Shepherd: MIDI clip launcher with a native JUCE UI (standalone app for macOS, Windows, Linux and iPad).
 #
 # The minimum OS versions are set before project(), which would otherwise create CMAKE_OSX_DEPLOYMENT_TARGET as an
 # empty cache entry (empty means "the version of the system building it").
@@ -24,7 +24,13 @@ set(SHEPHERD_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/JUCE" CACHE PATH "JU
 add_subdirectory(${SHEPHERD_JUCE_DIR} JUCE)
 
 set(SHEPHERD_IOS_OPTIONS)
-set(SHEPHERD_PLUGINHOST_AU TRUE)
+set(SHEPHERD_PLUGINHOST_AU ${APPLE})
+# HTTPS requests (Freesound): the system's on macOS, iPad and Windows, libcurl on Linux
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(SHEPHERD_NEEDS_CURL TRUE)
+else()
+    set(SHEPHERD_NEEDS_CURL FALSE)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # On iOS PLUGINHOST_AU also adds the Inter-App Audio entitlement, which is what gives the app access to the AUv3
     # extensions installed in the system (without it AudioComponentFindNext finds Apple's Audio Units only). Wildcard
@@ -60,6 +66,7 @@ juce_add_gui_app(Shepherd
     BLUETOOTH_PERMISSION_ENABLED TRUE    # Bluetooth MIDI controllers (Setup > Bluetooth)
     BLUETOOTH_PERMISSION_TEXT "Shepherd connects to Bluetooth MIDI controllers."
     PLUGINHOST_AU ${SHEPHERD_PLUGINHOST_AU}
+    NEEDS_CURL ${SHEPHERD_NEEDS_CURL}
     ${SHEPHERD_IOS_OPTIONS})
 
 juce_generate_juce_header(Shepherd)
@@ -95,10 +102,28 @@ juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html R
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push Source/ios Source/freesound 3rdParty/signalsmith-stretch)
 
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(SHEPHERD_WEB_BROWSER 0)
-else()
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(SHEPHERD_WEB_BROWSER 1)  # The Push 2 simulator window (WKWebView) on macOS
+else()
+    set(SHEPHERD_WEB_BROWSER 0)
+endif()
+
+# Plugins: Audio Units on macOS and iPad, VST3 on Windows and Linux (and LV2 on Linux)
+if(APPLE)
+    set(SHEPHERD_PLUGIN_FORMATS JUCE_PLUGINHOST_AU=1)
+elseif(WIN32)
+    set(SHEPHERD_PLUGIN_FORMATS JUCE_PLUGINHOST_VST3=1)
+else()
+    set(SHEPHERD_PLUGIN_FORMATS JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=1)
+endif()
+
+# Freesound API credentials: Source/freesound/FreesoundApiKey.h (not committed), or these (e.g. from the secrets of
+# the release workflow). Without them, Shepherd builds without Freesound.
+set(SHEPHERD_FREESOUND_API_KEY "" CACHE STRING "Freesound API key (if empty, Source/freesound/FreesoundApiKey.h)")
+set(SHEPHERD_FREESOUND_CLIENT_ID "" CACHE STRING "Client ID of the Freesound API application (to log in)")
+if(SHEPHERD_FREESOUND_API_KEY)
+    target_compile_definitions(Shepherd PRIVATE FREESOUND_API_KEY="${SHEPHERD_FREESOUND_API_KEY}"
+                                                FREESOUND_CLIENT_ID="${SHEPHERD_FREESOUND_CLIENT_ID}")
 endif()
 
 # The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/, on this machine
@@ -108,16 +133,19 @@ option(SHEPHERD_WS_SERVER "WebSocket server for external controllers such as pys
 if(SHEPHERD_WS_SERVER)
     target_include_directories(Shepherd PRIVATE 3rdParty/Simple-WebSocket-Server 3rdParty/asio/asio/include)
     target_compile_definitions(Shepherd PRIVATE ASIO_STANDALONE=1 USE_STANDALONE_ASIO=1)
+    if(WIN32)
+        target_compile_definitions(Shepherd PRIVATE _WIN32_WINNT=0x0A00)  # Windows 10
+        target_link_libraries(Shepherd PRIVATE ws2_32 mswsock)
+    endif()
 endif()
 
 target_compile_definitions(Shepherd PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_VERSION>"
     JUCE_WEB_BROWSER=${SHEPHERD_WEB_BROWSER}
-    JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
     USE_WS_SERVER=$<BOOL:${SHEPHERD_WS_SERVER}>  # See SHEPHERD_WS_SERVER above
-    JUCE_PLUGINHOST_AU=1               # Hosting Audio Units (AUv3 on iOS) as instruments and effects
+    ${SHEPHERD_PLUGIN_FORMATS}         # Hosting plugins as instruments and effects (see above)
     SHEPHERD_NATIVE_UI=1)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -128,6 +156,10 @@ endif()
 
 if(APPLE)
     target_sources(Shepherd PRIVATE Source/ui/AudioUnitInfo.mm)
+endif()
+
+if(MSVC)
+    target_compile_options(Shepherd PRIVATE /utf-8 /bigobj)  # UTF-8 string literals; asio's large object files
 endif()
 
 target_link_libraries(Shepherd PRIVATE

@@ -1,0 +1,127 @@
+# Builds the Linux (x86_64 and arm64) and Windows (x64) versions of Shepherd (the standalone app) and attaches the zip
+# files to the GitHub release. Runs when a release is published (Shepherd/make_release.sh creates the release with the
+# macOS build). It can also be run manually: to build a branch (e.g. to check the Linux and Windows builds before a
+# release), or to add builds to an existing release, choosing the platforms to build.
+#
+# The Freesound API key is read from the FREESOUND_API_KEY repository secret (without it, these builds have no
+# Freesound), and the client ID of the same application from FREESOUND_CLIENT_ID (without it, logging in to Freesound
+# is not available). Secrets are set in the repository's Settings > Secrets and variables > Actions, never in files.
+
+name: Linux and Windows release builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the builds to (empty: only build)"
+        required: false
+        default: ""
+      platforms:
+        description: "Platforms to build"
+        type: choice
+        options: [all, linux, windows]
+        default: all
+
+permissions:
+  contents: write
+
+env:
+  # Release to attach the builds to (if any). The code built is the release tag, or the branch the workflow runs on.
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Check out the submodules needed by the build
+        run: git submodule update --init --depth 1 Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server Shepherd/3rdParty/asio
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq $(cat Shepherd/linux/dependencies.txt)
+
+      - name: Build and package
+        working-directory: Shepherd
+        env:
+          CC: gcc-12
+          CXX: g++-12
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          FREESOUND_CLIENT_ID: ${{ secrets.FREESOUND_CLIENT_ID }}
+        run: |
+          if [ -n "$FREESOUND_API_KEY" ]; then
+            export CMAKE_ARGS="-DSHEPHERD_FREESOUND_API_KEY=$FREESOUND_API_KEY -DSHEPHERD_FREESOUND_CLIENT_ID=$FREESOUND_CLIENT_ID"
+          else
+            echo "::warning::The FREESOUND_API_KEY secret is not set: this build has no Freesound"
+          fi
+          ./linux/build_linux.sh
+
+      - name: Keep the builds as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shepherd-linux-${{ matrix.arch }}
+          path: Shepherd/dist/*
+
+      - name: Attach the builds to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" Shepherd/dist/* --clobber
+
+  windows:
+    name: Windows x64
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'linux'
+    runs-on: windows-2022
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Check out the submodules needed by the build
+        shell: bash
+        run: git submodule update --init --depth 1 Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server Shepherd/3rdParty/asio
+
+      - name: Build and package
+        shell: bash
+        working-directory: Shepherd
+        env:
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          FREESOUND_CLIENT_ID: ${{ secrets.FREESOUND_CLIENT_ID }}
+        run: |
+          if [ -n "$FREESOUND_API_KEY" ]; then
+            export CMAKE_ARGS="-DSHEPHERD_FREESOUND_API_KEY=$FREESOUND_API_KEY -DSHEPHERD_FREESOUND_CLIENT_ID=$FREESOUND_CLIENT_ID"
+          else
+            echo "::warning::The FREESOUND_API_KEY secret is not set: this build has no Freesound"
+          fi
+          ./windows/build_windows.sh
+
+      - name: Keep the builds as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shepherd-windows-x64
+          path: Shepherd/dist/*
+
+      - name: Attach the builds to the release
+        if: env.TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" Shepherd/dist/* --clobber

@@ -21,7 +21,7 @@ std::shared_ptr<const AudioClipSource> AudioClipSource::make (const juce::File& 
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr || reader->lengthInSamples < 1 || reader->sampleRate <= 0.0)
         return nullptr;
-    const int length = (int) juce::jmin<juce::int64> (reader->lengthInSamples, std::numeric_limits<int>::max() / 4);
+    const int length = (int) std::min<juce::int64> (reader->lengthInSamples, std::numeric_limits<int>::max() / 4);
     juce::AudioBuffer<float> original (2, length);
     reader->read (&original, 0, length, 0, true, true);  // Mono: in both channels
 

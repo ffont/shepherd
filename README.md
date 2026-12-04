@@ -4,7 +4,8 @@
 <img src="Shepherd/Resources/icon.png" width="96"/>
 </p>
 
-Shepherd is an **open source MIDI and audio sequencer** for **macOS and iPad**. I built it to learn how sequencers
+Shepherd is an **open source MIDI and audio sequencer** for **desktop computers (macOS, Windows and Linux) and
+iPad**. I built it to learn how sequencers
 work and to have an open, hackable environment to experiment with music sequencing. It works in an Ableton Live-like
 style: a session is a grid of clips (tracks in columns, scenes in rows) that you trigger, record, edit and play
 together, sending MIDI to your hardware synths or playing instrument plugins, and its interface follows the one
@@ -32,8 +33,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   generators.
 - **Expression**: MPE input and output, per-note pressure, slide and glide curves, and automation lanes (CCs, pitch
   bend, plugin and effect parameters).
-- **Instruments**: external MIDI devices (with definitions of their controls), Audio Unit plugins (AUv3 on iPad) and a
-  built-in test synth.
+- **Instruments**: external MIDI devices (with definitions of their controls), plugins (Audio Units on macOS, AUv3 on
+  iPad, VST3 on Windows and Linux) and a built-in test synth.
 - **Audio tracks**: clips that record and play audio (with time stretching and pitch), and sounds from
   [Freesound](https://freesound.org).
 - **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer, and freezing clips to
@@ -52,9 +53,17 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 | <img src="docs/app/keyboard.png"/> On-screen pads (melodic grid) | |
 
 
+## Download
+
+Builds for macOS (Apple Silicon and Intel), Windows (x64) and Linux (x86_64 and arm64) are in the
+[releases](https://github.com/ffont/shepherd/releases), with instructions to install them. They are not signed by
+Apple or Microsoft, so macOS and Windows ask you to allow them the first time. There is no iPad release yet: build it
+yourself (below).
+
+
 ## Building
 
-You'll need CMake and Ninja, and Xcode. Clone the repository with its submodules (JUCE, and Simple-WebSocket-Server and
+You'll need CMake and Ninja, and Xcode on macOS (Visual Studio 2022 on Windows). Clone the repository with its submodules (JUCE, and Simple-WebSocket-Server and
 asio for the WebSocket server):
 
 ```bash
@@ -71,6 +80,10 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target Shepherd
 open build/Shepherd_artefacts/Release/Shepherd.app
 ```
+
+**Windows and Linux**: the same commands (`Shepherd_artefacts/Release/Shepherd.exe` or `Shepherd`), or the scripts in
+`Shepherd/windows` and `Shepherd/linux` (`linux/dependencies.txt` lists the packages Linux needs, and
+`linux/build_in_docker.sh` builds it in an Ubuntu container).
 
 **iPad** (the script generates the Xcode project, `build-ios/Shepherd.xcodeproj`, and can build and install the app):
 
@@ -91,8 +104,8 @@ in it. Without it, Shepherd builds without Freesound.
 
 ## Getting started
 
-Shepherd keeps its sessions and settings in `~/Documents/Shepherd` on macOS, and in the app's Documents folder on the
-iPad (visible in the Files app). New sessions have 8 tracks and 8 scenes; without any hardware, tracks can play
+Shepherd keeps its sessions and settings in a `Shepherd` folder in your Documents folder (`~/Documents/Shepherd` on
+macOS), and in the app's Documents folder on the iPad (visible in the Files app). New sessions have 8 tracks and 8 scenes; without any hardware, tracks can play
 instrument plugins or the test synth.
 
 Your MIDI devices are set up in **Setup** (the gear button): each output device is a synth that tracks can play

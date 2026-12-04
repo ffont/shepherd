@@ -9,7 +9,8 @@
 #include "FreesoundClient.h"
 #include "FreesoundFilters.h"
 
-#if __has_include("FreesoundApiKey.h")
+// The credentials: FreesoundApiKey.h, or the build's definitions (SHEPHERD_FREESOUND_API_KEY in CMakeLists.txt)
+#if ! defined (FREESOUND_API_KEY) && __has_include("FreesoundApiKey.h")
  #include "FreesoundApiKey.h"
 #endif
 #ifndef FREESOUND_API_KEY
@@ -352,7 +353,7 @@ void FreesoundClient::loadPreview (const FreesoundSound& sound, AudioCallback ca
             formats.registerBasicFormats();
             if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (file) })
             {
-                const int length = (int) juce::jmin<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 600.0));
+                const int length = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 600.0));
                 audio = std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (1, length));
                 reader->read (audio.get(), 0, length, 0, true, true);
                 sampleRate = reader->sampleRate;

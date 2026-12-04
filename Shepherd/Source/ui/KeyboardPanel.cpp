@@ -9,6 +9,7 @@
 #include "KeyboardPanel.h"
 #include "PadLayouts.h"
 #include "../MpeConverter.h"
+#include <bitset>
 
 namespace
 {

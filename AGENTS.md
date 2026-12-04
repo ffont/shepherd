@@ -1,6 +1,6 @@
 # Notes for agents working on Shepherd
 
-Shepherd is a JUCE (v9) standalone app for macOS and iPad: a clip sequencer (MIDI and audio) with a native UI that
+Shepherd is a JUCE (v9) standalone app for macOS, Windows, Linux and iPad: a clip sequencer (MIDI and audio) with a native UI that
 follows the Push 2 controller. See [README.md](README.md) for what it does. This file has the details useful when
 changing it.
 
@@ -12,7 +12,10 @@ changing it.
   engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it while it renders a block, the
   message thread while it changes engine objects (actions, timers, plugin swaps), or reads what the audio thread
   writes. After threading changes, run the ThreadSanitizer build with the stress hook (below).
-- Keep the UI working on both macOS and iPad (touch: long press stands for right click, no hover, multitouch).
+- Keep the UI working on both macOS and iPad (touch: long press stands for right click, no hover, multitouch). Mac-only
+  code (Audio Units, mach calls, the Push 2 simulator's web view) is guarded, so that Windows and Linux still build.
+- The repository is public: no secrets in it (credentials come from the git-ignored header, CMake options or GitHub
+  secrets).
 - Comments and docs: plain, short sentences that say what the code does (see the file headers in `Source/ui`).
 - Commit messages end with a `Co-Authored-By:` line for the agent.
 
@@ -33,6 +36,9 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Resources/               Icon (make_icon.py), Push 2 simulator page, images
   3rdParty/                JUCE, Simple-WebSocket-Server and asio (submodules), Signalsmith Stretch
   build_ios.sh             iPad build (Xcode project, simulator or device)
+  make_release.sh          GitHub release: builds the macOS app here, the workflow adds the Windows and Linux builds
+  linux/, windows/         Linux (also in Docker) and Windows release build scripts
+.github/workflows/         release-builds.yml: the Windows and Linux builds of a release
   Builds/, RaspberryPi/,
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
 pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests)
@@ -54,11 +60,23 @@ TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUIL
 ```
 
 CMake options: `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off
-to sign with free accounts or wildcard profiles, without third-party AUv3s). Build folders configured before
+to sign with free accounts or wildcard profiles, without third-party AUv3s), `SHEPHERD_FREESOUND_API_KEY` and
+`SHEPHERD_FREESOUND_CLIENT_ID` (the Freesound credentials, instead of `FreesoundApiKey.h`; used by the release workflow).
+Plugin formats: Audio Units on Apple, VST3 on Windows, VST3 and LV2 on Linux. Build folders configured before
 `SHEPHERD_WS_SERVER` defaulted to on keep it off in their cache: reconfigure them with `-DSHEPHERD_WS_SERVER=ON`.
 
 To install a macOS build over the one in `/Applications`, quit Shepherd, replace the bundle (`ditto`) and sign it
 ad hoc (`codesign --force --deep -s - /Applications/Shepherd.app`).
+
+## Releases
+
+`Shepherd/make_release.sh <version>` (see its header; `--dry-run` builds and packages without publishing) builds the
+universal macOS app, zips it to `Shepherd/dist`, creates the GitHub release `v<version>` and waits for the "Linux and
+Windows release builds" workflow, which the published release starts: it builds Linux x86_64 and arm64 (Ubuntu 22.04)
+and Windows x64, and uploads their zips to the release (it can also be run by hand, without a tag, to check the
+builds). The workflow reads the Freesound credentials from the repository secrets `FREESOUND_API_KEY` and
+`FREESOUND_CLIENT_ID` (without them the builds have no Freesound). The version is `project(Shepherd VERSION ...)` in
+`CMakeLists.txt`.
 
 ## State and actions
 
