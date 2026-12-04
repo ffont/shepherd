@@ -181,6 +181,12 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     : sequencer (sequencerToUse), audioEngine (audioEngineToUse)
 {
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+    setWantsKeyboardFocus (true);  // Clicks on the buttons (which don't want it) give it the focus
+    juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
+    {
+        if (safe != nullptr && safe->isShowing())
+            safe->grabKeyboardFocus();
+    });
     for (int i = 0; i < 8; ++i)
     {
         knobs[(size_t) i].onIncrement = [this, i] (int increment) { appKnobIncrement (i, increment); };
@@ -1437,6 +1443,19 @@ void ShepherdUI::appKnobIncrement (int knob, int increment)
 void ShepherdUI::appKnobTapped (int)
 {
     // The instrument's knobs: nothing on a tap
+}
+
+bool ShepherdUI::keyPressed (const juce::KeyPress& key)
+{
+    if (key != juce::KeyPress::backspaceKey && key != juce::KeyPress::deleteKey)
+        return false;
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->deleteSelectedNote())
+        return true;
+    // As a tap on the Delete button (latches it: tap a clip to clear it)
+    clearButton.press();
+    clearButton.release();
+    update();
+    return true;
 }
 
 void ShepherdUI::undo()

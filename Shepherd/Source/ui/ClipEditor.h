@@ -90,6 +90,16 @@ public:
             std::cerr << "GENTEST " << i << ": notes=" << ClipInfo::getNoteEvents (clipState()).size() << " length=" << length() << std::endl;
         }
     }
+    /** Deletes the selected note (false if none is selected). */
+    bool deleteSelectedNote()
+    {
+        if (selectedNote.isEmpty())
+            return false;
+        removeNote (selectedNote);
+        selectNote ({});
+        if (notify) notify ("Deleted note");
+        return true;
+    }
     /** Selects the clip's first note (none if it has no notes). */
     void selectFirstNote() { const auto notes = ClipInfo::getNoteEvents (clipState()); selectNote (notes.empty() ? juce::String() : notes.front().uuid); update(); }
     int getScene() const { return scene; }

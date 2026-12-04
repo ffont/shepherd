@@ -124,6 +124,8 @@ public:
 
     void paint (juce::Graphics& g) override;
     void resized() override;
+    /** Backspace (or Delete): deletes the clip editor's selected note, otherwise taps the Delete button. */
+    bool keyPressed (const juce::KeyPress& key) override;
 
     /** Renders the UI to an image (debug snapshots). */
     juce::Image createSnapshot (float scale);

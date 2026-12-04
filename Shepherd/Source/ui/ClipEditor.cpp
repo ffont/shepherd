@@ -133,6 +133,31 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                 if (safe->notify)
                     safe->notify ("BPM multiplier: " + multiplierLabel (multiplier));
             });
+        menu.addSeparator();
+        menu.addItem ("Other value...", [safe = juce::Component::SafePointer<ClipEditor> (this), current]
+        {
+            if (safe == nullptr)
+                return;
+            auto* window = new juce::AlertWindow ("BPM multiplier", "The clip plays at the session's tempo multiplied by this value (0.01 to 16)", juce::MessageBoxIconType::NoIcon);
+            window->addTextEditor ("value", multiplierLabel (current).substring (1), "Multiplier");
+            window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window] (int result)
+            {
+                if (safe == nullptr || result != 1)
+                    return;
+                const auto text = window->getTextEditorContents ("value").trim().trimCharactersAtStart ("xX");
+                const double value = text.getDoubleValue();
+                if (value < 0.01 || value > 16.0)
+                {
+                    if (safe->notify) safe->notify ("The BPM multiplier must be between 0.01 and 16");
+                    return;
+                }
+                safe->clipAction (ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER, { juce::String (value, 4) });
+                if (safe->notify)
+                    safe->notify ("BPM multiplier: " + multiplierLabel (value));
+            }), true);
+        });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bpmMultiplierButton));
     };
     zoomInButton.onTap = [this] { zoom (0.5); };
