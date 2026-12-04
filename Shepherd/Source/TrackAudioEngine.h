@@ -49,7 +49,9 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (mute)
     DECLARE_TRACK_AUDIO_ID (solo)
     DECLARE_TRACK_AUDIO_ID (instrumentMpe)      // Whether the instrument plugin receives MPE (see MpeConverter)
-    DECLARE_TRACK_AUDIO_ID (shownParameters)    // Instrument plugin parameters shown in the track panel ("0,1,5"; none: the first 8)
+    DECLARE_TRACK_AUDIO_ID (shownParameters)    // Old: the plugin parameters chosen to be shown (now all are, in pages)
+    DECLARE_TRACK_AUDIO_ID (parameterPage)      // The page (of 8) of a plugin's parameters shown (instrument or effect plugin)
+    DECLARE_TRACK_AUDIO_ID (masterKnobs)        // The parameters assigned to the 8 knobs at the top ("|"-separated controllers; "": the default)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
     DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "eq", "delay", "reverb", "drive", "compressor", "plugin"
     DECLARE_TRACK_AUDIO_ID (bypassed)
@@ -234,12 +236,35 @@ public:
     std::shared_ptr<PluginSlot> getInstrumentSlot (int trackIndex) const;
     std::shared_ptr<PluginSlot> getEffectPluginSlot (int trackIndex, const juce::String& effectUuid) const;
 
-    /** The instrument plugin parameters shown in the track panel (indices; by default the first 8). */
-    juce::Array<int> getShownInstrumentParameters (int trackIndex);
-    void setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices);
-    /** The same for a plugin of the track: its instrument (effectUuid empty) or an effect plugin. */
+    /** The parameters of a plugin of the track (its instrument, effectUuid empty, or an effect plugin) are shown in
+        pages of 8 (in the track panel and on the Push 2): the page shown, the number of pages and its parameters. */
+    int getPluginParameterPage (int trackIndex, const juce::String& effectUuid);
+    void setPluginParameterPage (int trackIndex, const juce::String& effectUuid, int page);
+    int getNumPluginParameterPages (int trackIndex, const juce::String& effectUuid) const;
     juce::Array<int> getShownPluginParameters (int trackIndex, const juce::String& effectUuid);
-    void setShownPluginParameters (int trackIndex, const juce::String& effectUuid, const juce::Array<int>& parameterIndices);
+    juce::Array<int> getShownInstrumentParameters (int trackIndex) { return getShownPluginParameters (trackIndex, {}); }
+
+    /** A parameter of the track by its controller (see parameterChangedByUser): its name, value (0..1) and text. */
+    struct ControllerInfo
+    {
+        bool valid = false;
+        juce::String name, valueText;
+        float value = 0.0f;
+        int numSteps = 0;  // > 1: discrete (choices or steps)
+    };
+    ControllerInfo getControllerInfo (int trackIndex, const juce::String& controller);
+    /** Sets a parameter by its controller (0..1), as its knob in the track panel does (automation recording included). */
+    void setControllerValue (int trackIndex, const juce::String& controller, float normalisedValue);
+
+    /** The 8 knobs at the top: a parameter assigned to each (a controller; "" if none: the default). A parameter is
+        assigned to one knob at most (assigning it moves it). */
+    juce::String getMasterKnob (int trackIndex, int knob);
+    void setMasterKnob (int trackIndex, int knob, const juce::String& controller);
+    /** The knob a parameter is assigned to (-1 if none). */
+    int getMasterKnobOf (int trackIndex, const juce::String& controller);
+    /** The default parameters of the knobs (the first 8 it finds): the instrument plugin's, the test synth's or, for
+        tracks without them, the ones of the first effects. Empty for external devices (their definition's page). */
+    juce::StringArray getDefaultMasterControllers (int trackIndex);
 
     /** Input level (RMS dBFS of the last block) of a built-in effect, -100 if none. */
     float getEffectInputLevel (const juce::String& effectUuid) const;

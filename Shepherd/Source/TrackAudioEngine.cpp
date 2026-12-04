@@ -2139,7 +2139,16 @@ void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescript
     if (auto xml = description.createXml())
         audio.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
     audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
-    audio.removeProperty (TrackAudioIDs::shownParameters, nullptr);  // The first 8 of the new plugin
+    audio.removeProperty (TrackAudioIDs::shownParameters, nullptr);
+    audio.removeProperty (TrackAudioIDs::parameterPage, nullptr);  // The first page of the new plugin
+    {
+        // The knobs assigned to the old plugin's parameters go back to their default
+        auto knobs = juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::masterKnobs).toString(), "|", "");
+        for (auto& knob : knobs)
+            if (knob.startsWith ("param:"))
+                knob = {};
+        audio.setProperty (TrackAudioIDs::masterKnobs, knobs.joinIntoString ("|"), nullptr);
+    }
     audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
     pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
     rebuild();
@@ -2213,41 +2222,216 @@ std::pair<float, float> TrackAudioEngine::getAndResetMasterPeakLevels()
     return { masterPeakLeft.exchange (0.0f), masterPeakRight.exchange (0.0f) };
 }
 
-juce::Array<int> TrackAudioEngine::getShownInstrumentParameters (int trackIndex)
+int TrackAudioEngine::getNumPluginParameterPages (int trackIndex, const juce::String& effectUuid) const
 {
-    return getShownPluginParameters (trackIndex, {});
+    const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid);
+    if (slot == nullptr || slot->instance == nullptr)
+        return 1;
+    return juce::jmax (1, (slot->instance->getParameters().size() + 7) / 8);
 }
 
-void TrackAudioEngine::setShownInstrumentParameters (int trackIndex, const juce::Array<int>& parameterIndices)
+int TrackAudioEngine::getPluginParameterPage (int trackIndex, const juce::String& effectUuid)
 {
-    setShownPluginParameters (trackIndex, {}, parameterIndices);
+    const auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
+    return juce::jlimit (0, getNumPluginParameterPages (trackIndex, effectUuid) - 1, (int) audio.getProperty (TrackAudioIDs::parameterPage, 0));
+}
+
+void TrackAudioEngine::setPluginParameterPage (int trackIndex, const juce::String& effectUuid, int page)
+{
+    auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex) : getEffectState (trackIndex, effectUuid);
+    if (audio.isValid())
+        audio.setProperty (TrackAudioIDs::parameterPage, juce::jlimit (0, getNumPluginParameterPages (trackIndex, effectUuid) - 1, page), nullptr);
 }
 
 juce::Array<int> TrackAudioEngine::getShownPluginParameters (int trackIndex, const juce::String& effectUuid)
 {
-    const auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
+    const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid);
     juce::Array<int> indices;
-    if (audio.hasProperty (TrackAudioIDs::shownParameters))
-    {
-        for (const auto& token : juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::shownParameters).toString(), ",", ""))
-            if (token.trim().isNotEmpty())
-                indices.addIfNotAlreadyThere (token.getIntValue());
+    if (slot == nullptr || slot->instance == nullptr)
         return indices;
-    }
-    for (int i = 0; i < 8; ++i)
+    const int numParameters = slot->instance->getParameters().size();
+    const int first = getPluginParameterPage (trackIndex, effectUuid) * 8;
+    for (int i = first; i < juce::jmin (numParameters, first + 8); ++i)
         indices.add (i);
     return indices;
 }
 
-void TrackAudioEngine::setShownPluginParameters (int trackIndex, const juce::String& effectUuid, const juce::Array<int>& parameterIndices)
+TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackIndex, const juce::String& controller)
 {
-    auto audio = effectUuid.isEmpty() ? getTrackAudioState (trackIndex) : getEffectState (trackIndex, effectUuid);
-    if (! audio.isValid())
+    ControllerInfo info;
+    auto fromPlugin = [&info] (PluginSlot* slot, int index)
+    {
+        if (slot == nullptr || slot->instance == nullptr || ! juce::isPositiveAndBelow (index, slot->instance->getParameters().size()))
+            return;
+        auto* parameter = slot->instance->getParameters()[index];
+        const auto label = parameter->getLabel();
+        info.valid = true;
+        info.name = parameter->getName (30);
+        info.value = parameter->getValue();
+        info.valueText = parameter->getCurrentValueAsText() + (label.isNotEmpty() ? " " + label : juce::String());
+        info.numSteps = parameter->getNumSteps() > 1 && parameter->getNumSteps() < 128 ? parameter->getNumSteps() : 0;
+    };
+    auto fromSpec = [&info] (const EffectParameterSpec& spec, float value)
+    {
+        info.valid = true;
+        info.name = spec.name;
+        info.value = spec.choices.isEmpty() ? rangeFor (spec).convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value))
+                                            : value / (float) juce::jmax (1, spec.choices.size() - 1);
+        info.numSteps = spec.choices.size();
+        const int index = juce::roundToInt (value);
+        info.valueText = spec.choices.isEmpty() ? juce::String (value, std::abs (spec.maximum - spec.minimum) > 50.0f ? 0 : 2) + spec.suffix
+                                                : spec.choices[juce::jlimit (0, spec.choices.size() - 1, index)];
+    };
+    if (controller.startsWith ("param:"))
+        fromPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+    else if (controller.startsWith ("synth:"))
+    {
+        const auto id = controller.substring (6);
+        for (const auto& spec : TestSynthSpec::getParameters())
+            if (spec.id == id)
+            {
+                fromSpec (spec, getTestSynthParameter (trackIndex, id));
+                info.valueText = TestSynthSpec::valueText (spec, getTestSynthParameter (trackIndex, id));
+            }
+    }
+    else if (controller.startsWith ("fx:"))
+    {
+        const auto rest = controller.substring (3);
+        const auto effectUuid = rest.upToFirstOccurrenceOf (":", false, false);
+        const auto id = rest.fromFirstOccurrenceOf (":", false, false);
+        const auto effect = getEffectState (trackIndex, effectUuid);
+        if (! effect.isValid())
+            return info;
+        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (type == "plugin")
+            fromPlugin (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
+        else
+            for (const auto& spec : BuiltInEffects::getParameters (type))
+                if (spec.id == id)
+                {
+                    fromSpec (spec, (float) effect.getProperty (spec.id, spec.defaultValue));
+                    info.name = BuiltInEffects::getName (type) + " " + spec.name;
+                }
+    }
+    return info;
+}
+
+void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& controller, float value)
+{
+    value = juce::jlimit (0.0f, 1.0f, value);
+    auto setPlugin = [this, trackIndex, controller, value] (PluginSlot* slot, int index)
+    {
+        if (slot == nullptr || slot->instance == nullptr || ! juce::isPositiveAndBelow (index, slot->instance->getParameters().size()))
+            return;
+        auto* parameter = slot->instance->getParameters()[index];
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost (value);
+        parameter->endChangeGesture();
+        parameterChangedByUser (trackIndex, controller, parameter->getValue());
+    };
+    auto denormalise = [value] (const EffectParameterSpec& spec)
+    {
+        return spec.choices.isEmpty() ? rangeFor (spec).convertFrom0to1 (value) : (float) juce::roundToInt (value * (float) (spec.choices.size() - 1));
+    };
+    if (controller.startsWith ("param:"))
+        setPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+    else if (controller.startsWith ("synth:"))
+    {
+        const auto id = controller.substring (6);
+        for (const auto& spec : TestSynthSpec::getParameters())
+            if (spec.id == id)
+                setTestSynthParameter (trackIndex, id, denormalise (spec));
+    }
+    else if (controller.startsWith ("fx:"))
+    {
+        const auto rest = controller.substring (3);
+        const auto effectUuid = rest.upToFirstOccurrenceOf (":", false, false);
+        const auto id = rest.fromFirstOccurrenceOf (":", false, false);
+        const auto effect = getEffectState (trackIndex, effectUuid);
+        if (! effect.isValid())
+            return;
+        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (type == "plugin")
+            setPlugin (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
+        else
+            for (const auto& spec : BuiltInEffects::getParameters (type))
+                if (spec.id == id)
+                    setEffectParameter (trackIndex, effectUuid, id, denormalise (spec));
+    }
+}
+
+static juce::StringArray masterKnobsOf (const juce::ValueTree& audio)
+{
+    auto knobs = juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::masterKnobs).toString(), "|", "");
+    while (knobs.size() < 8)
+        knobs.add ({});
+    knobs.removeRange (8, knobs.size());
+    return knobs;
+}
+
+juce::String TrackAudioEngine::getMasterKnob (int trackIndex, int knob)
+{
+    return masterKnobsOf (getTrackAudioState (trackIndex, false))[knob];
+}
+
+int TrackAudioEngine::getMasterKnobOf (int trackIndex, const juce::String& controller)
+{
+    return controller.isEmpty() ? -1 : masterKnobsOf (getTrackAudioState (trackIndex, false)).indexOf (controller);
+}
+
+void TrackAudioEngine::setMasterKnob (int trackIndex, int knob, const juce::String& controller)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid() || ! juce::isPositiveAndBelow (knob, 8))
         return;
-    juce::StringArray tokens;
-    for (auto index : parameterIndices)
-        tokens.add (juce::String (index));
-    audio.setProperty (TrackAudioIDs::shownParameters, tokens.joinIntoString (","), nullptr);
+    auto knobs = masterKnobsOf (audio);
+    for (auto& other : knobs)
+        if (other == controller)
+            other = {};  // One knob per parameter
+    knobs.set (knob, controller);
+    audio.setProperty (TrackAudioIDs::masterKnobs, knobs.joinIntoString ("|"), nullptr);
+}
+
+juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
+{
+    juce::StringArray controllers;
+    const auto audio = getTrackAudioState (trackIndex, false);
+    const auto source = audio.getProperty (TrackAudioIDs::source).toString();
+    if (source == "plugin")
+    {
+        if (auto slot = getInstrumentSlot (trackIndex); slot != nullptr && slot->instance != nullptr)
+            for (int i = 0; i < juce::jmin (8, slot->instance->getParameters().size()); ++i)
+                controllers.add ("param:" + juce::String (i));
+        return controllers;
+    }
+    if (source == "synth")
+    {
+        for (const auto& spec : TestSynthSpec::getParameters())
+            if (controllers.size() < 8)
+                controllers.add ("synth:" + spec.id);
+        return controllers;
+    }
+    if (source == "device" || source.isEmpty())
+        return controllers;
+    // Audio tracks: the parameters of the effects, in order
+    for (const auto& effect : audio)
+    {
+        if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
+            continue;
+        const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (type == "plugin")
+        {
+            if (auto slot = getEffectPluginSlot (trackIndex, uuid); slot != nullptr && slot->instance != nullptr)
+                for (int i = 0; i < slot->instance->getParameters().size() && controllers.size() < 8; ++i)
+                    controllers.add ("fx:" + uuid + ":" + juce::String (i));
+        }
+        else
+            for (const auto& spec : BuiltInEffects::getParameters (type))
+                if (controllers.size() < 8)
+                    controllers.add ("fx:" + uuid + ":" + spec.id);
+    }
+    return controllers;
 }
 
 float TrackAudioEngine::getEffectInputLevel (const juce::String& effectUuid) const

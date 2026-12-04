@@ -1091,6 +1091,13 @@ void ShepherdUI::pushButtonPressed (int cc)
                 notify (instrumentControlsText());
                 update();
             }
+            else if (instrumentControlsActive() && getSelectedInstrumentPlugin() != nullptr)
+            {
+                // The instrument plugin's parameters, a page of 8 at a time
+                audioEngine->setPluginParameterPage (selectedTrack, {}, audioEngine->getPluginParameterPage (selectedTrack, {}) + (cc == Push2::pageRight ? 1 : -1));
+                notify (instrumentControlsText());
+                update();
+            }
             return;
         case Push2::accent:
         {
@@ -1630,15 +1637,57 @@ void ShepherdUI::knobTapped (int knob)
         setup->refreshSessions();
 }
 
+juce::String ShepherdUI::getMasterKnobController (int knob) const
+{
+    // The parameter assigned to the knob, or the knob's default (the first 8 parameters of the track)
+    if (audioEngine == nullptr)
+        return {};
+    const auto assigned = audioEngine->getMasterKnob (selectedTrack, knob);
+    if (assigned.isNotEmpty() && audioEngine->getControllerInfo (selectedTrack, assigned).valid)
+        return assigned;
+    return audioEngine->getDefaultMasterControllers (selectedTrack)[knob];
+}
+
 std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
 {
-    // The selected track's instrument, whatever is open (the clip editor has its own controls)
-    return getInstrumentKnobs();
+    // The selected track's master knobs, whatever is open (the clip editor has its own controls): the parameters
+    // assigned to them (in the track panel), or the first 8 of the track; for external devices, the page of their
+    // definition (unless assigned)
+    const auto instrument = getInstrumentKnobs();
+    std::array<PushDisplay::KnobInfo, 8> knobInfo {};
+    const auto colour = ShepherdColours::trackColour (selectedTrack);
+    const bool device = selectedTrackUsesDevice();
+    for (int k = 0; k < 8; ++k)
+    {
+        const auto controller = getMasterKnobController (k);
+        if (controller.isEmpty())
+        {
+            if (device)
+                knobInfo[(size_t) k] = instrument[(size_t) k];
+            continue;
+        }
+        const auto info = audioEngine->getControllerInfo (selectedTrack, controller);
+        if (info.valid)
+            knobInfo[(size_t) k] = { info.name.toUpperCase().substring (0, 16), info.valueText, colour, info.value };
+    }
+    return knobInfo;
 }
 
 void ShepherdUI::appKnobIncrement (int knob, int increment)
 {
-    instrumentKnobIncrement (knob, increment);
+    const auto controller = getMasterKnobController (knob);
+    if (controller.isEmpty())
+    {
+        if (selectedTrackUsesDevice())
+            instrumentKnobIncrement (knob, increment);
+        update();
+        return;
+    }
+    const auto info = audioEngine->getControllerInfo (selectedTrack, controller);
+    if (! info.valid)
+        return;
+    const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : 0.01f;
+    audioEngine->setControllerValue (selectedTrack, controller, info.value + step * (float) increment);
     update();
 }
 
@@ -2385,7 +2434,10 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
 juce::String ShepherdUI::instrumentControlsText() const
 {
     if (auto slot = getSelectedInstrumentPlugin())
-        return slot->description.name;
+    {
+        const int pages = audioEngine->getNumPluginParameterPages (selectedTrack, {});
+        return slot->description.name + (pages > 1 ? " (" + juce::String (audioEngine->getPluginParameterPage (selectedTrack, {}) + 1) + "/" + juce::String (pages) + ")" : juce::String());
+    }
     if (getSelectedTrackSource() == "synth")
         return "Test Synth";
     if (! selectedTrackUsesDevice())
@@ -2716,7 +2768,8 @@ void ShepherdUI::setUpDebugHooks()
     //  SHEPHERD_DEBUG_PLUGIN_UI=1        also shows the plugin UI of the track's instrument (with the track panel),
     //                                    sized SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h> (resized as with its corner)
     // SHEPHERD_DEBUG_MENU=clip|track|scene|tempo  opens the menu of clip 1-1, track 1 or scene 1 (as a long press), or
-    //                                             the tempo popup
+    //                                             the tempo popup; =assign: with the track panel, the master knob menu
+    //                                             of its 2nd parameter knob (after 5 s)
     const auto debugMenu = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MENU", {});
     if (debugMenu.isNotEmpty())
         juce::Timer::callAfterDelay (1200, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugMenu]
@@ -2728,6 +2781,14 @@ void ShepherdUI::setUpDebugHooks()
             else if (debugMenu == "track") safe->showTrackMenu (0);
             else if (debugMenu == "scene") safe->showSceneMenu (0);
             else if (debugMenu == "tempo") safe->showTempoPopup();
+            else if (debugMenu == "assign")
+                juce::Timer::callAfterDelay (4000, [safe]
+                {
+                    juce::Process::makeForegroundProcess();
+                    if (safe != nullptr)
+                        if (auto* panel = dynamic_cast<TrackPanel*> (safe->sheet.get()))
+                            panel->debugShowAssignMenu (1);
+                });
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleSetup(); });

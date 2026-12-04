@@ -10,15 +10,17 @@
       the audio inputs where its audio comes in, its device definition, which
       can be a new one, and knobs for the MIDI CCs of a page of its
       definition's sections; see DeviceDefinitions), or an instrument plugin
-      (AUv3 / Audio Unit), with a button to show its UI and knobs for up to 8
-      of its parameters (the first 8, or the ones ticked in the "Parameters"
-      menu).
+      (AUv3 / Audio Unit), with a button to show its UI and knobs for its
+      parameters, a page of 8 at a time.
     - The audio effects: built-in ones (filter, EQ, delay, reverb, drive,
       compressor), each with a visualization (FxVisualizations.h), and effect
       plugins, which can be bypassed, moved and removed; and buttons to add
       more. With many effects the row scrolls.
     - The output: the track's strip of the mixer without its name (pan, mute,
       solo, volume fader and level meter), always visible on the right.
+
+    The knobs of the parameters (of plugins, effects and the test synth) can be
+    assigned to the 8 knobs at the top (right click or long press on one).
 
     And a floating panel (for plugin UIs and the audio settings).
 
@@ -89,6 +91,8 @@ public:
     std::function<void (PluginSlot*)> closePluginEditor;
 
     void update() override;
+    /** Debug: the master knob menu of a parameter knob (by its order in the panel), as a right click on it. */
+    void debugShowAssignMenu (int index);
     void paint (juce::Graphics& g) override;
     void resized() override;
 
@@ -99,9 +103,15 @@ private:
     juce::String getStructureSignature() const;
     void sliderValueChanged (juce::Slider* slider) override;
     void layoutCards();
-    /** The menu to choose the (up to 8) parameters shown of a plugin: the instrument (effectUuid empty) or an effect. */
-    void showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target, const juce::String& effectUuid = {});
-    /** Knobs (and their names) for the shown parameters of a plugin, added to a card. */
+    /** "< Page 2/9 >" for the parameters of a plugin with more than 8 (the instrument: effectUuid empty, or an effect):
+        added to the card (nullptr if it has 8 or fewer). */
+    LedButton* makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid);
+    /** Parameter knobs can be assigned to the 8 knobs at the top (right click or long press): their menu. */
+    void makeAssignable (juce::Slider& slider, const juce::String& controller);
+    void showAssignMenu (const juce::String& controller, juce::Component* target);
+    /** "  ->K3" if the parameter is assigned to a knob at the top. */
+    juce::String knobSuffix (const juce::String& controller);
+    /** Knobs (and their names) for the shown parameters of a plugin (its page), added to a card. */
     std::vector<std::pair<juce::Slider*, juce::Label*>> addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour);
     /** Refreshes plugin parameter knobs from the plugin (its own UI and automation change them too). */
     static void refreshPluginParameterKnobs (const std::vector<std::pair<juce::Slider*, juce::Label*>>& knobs, PluginSlot& slot);

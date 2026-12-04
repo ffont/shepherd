@@ -225,47 +225,53 @@ namespace
         return label;
     }
 
-    /** A menu item with a tick box that toggles without closing the menu. onToggle returns whether it changed. */
-    class ParameterToggleItem : public juce::PopupMenu::CustomComponent
+    /** A knob of a parameter that can be assigned to one of the 8 knobs at the top: a right click or a long press
+        (without moving) calls onAssign. */
+    class AssignableSlider : public juce::Slider,
+                             private juce::Timer
     {
     public:
-        ParameterToggleItem (const juce::String& nameToUse, bool isOn, std::function<bool (bool)> onToggleToUse)
-            : juce::PopupMenu::CustomComponent (false), name (nameToUse), on (isOn), onToggle (std::move (onToggleToUse)) {}
+        AssignableSlider() : juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow) {}
 
-        void getIdealSize (int& idealWidth, int& idealHeight) override { idealWidth = 260; idealHeight = 30; }
+        juce::String controller;  // The parameter (see TrackAudioEngine::parameterChangedByUser)
+        std::function<void()> onAssign;
 
-        void paint (juce::Graphics& g) override
+        void mouseDown (const juce::MouseEvent& e) override
         {
-            if (isItemHighlighted())
+            if (e.mods.isPopupMenu())
             {
-                g.setColour (ShepherdColours::control);
-                g.fillRect (getLocalBounds());
+                if (onAssign)
+                    onAssign();
+                return;
             }
-            auto b = getLocalBounds().reduced (10, 0);
-            const auto box = b.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat();
-            g.setColour (on ? ShepherdColours::white : ShepherdColours::dimText);
-            g.drawRoundedRectangle (box, 3.0f, 1.5f);
-            if (on)
-                g.fillRoundedRectangle (box.reduced (4.0f), 1.5f);
-            b.removeFromLeft (10);
-            g.setColour (ShepherdColours::white);
-            g.setFont (juce::Font (juce::FontOptions (14.0f)));
-            g.drawText (name, b, juce::Justification::centredLeft, true);
+            start = e.position;
+            startTimer ((int) (LedButton::longPressSeconds * 1000.0));
+            juce::Slider::mouseDown (e);
         }
-
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                return;
+            if (e.position.getDistanceFrom (start) > 6.0f)
+                stopTimer();
+            juce::Slider::mouseDrag (e);
+        }
         void mouseUp (const juce::MouseEvent& e) override
         {
-            if (getLocalBounds().contains (e.getPosition()) && onToggle && onToggle (! on))
-            {
-                on = ! on;
-                repaint();
-            }
+            stopTimer();
+            if (! e.mods.isPopupMenu())
+                juce::Slider::mouseUp (e);
         }
 
     private:
-        juce::String name;
-        bool on = false;
-        std::function<bool (bool)> onToggle;
+        void timerCallback() override
+        {
+            stopTimer();
+            if (onAssign)
+                onAssign();
+        }
+
+        juce::Point<float> start;
     };
 
     std::unique_ptr<LedButton> makeButton (const juce::String& text, std::function<void()> onTap)
@@ -331,7 +337,9 @@ juce::String TrackPanel::getStructureSignature() const
                            + juce::String (audio.getProperty (TrackAudioIDs::pluginDescription).toString().hashCode64()) + "|"
                            + audio.getProperty (TrackAudioIDs::audioInput).toString() + "|"
                            + trackState.getProperty (ShepherdIDs::outputHardwareDeviceName).toString() + "|"
-                           + engine.getInputChannelNames().joinIntoString (",") + "|";
+                           + engine.getInputChannelNames().joinIntoString (",") + "|"
+                           + audio.getProperty (TrackAudioIDs::parameterPage).toString() + "|"
+                           + audio.getProperty (TrackAudioIDs::masterKnobs).toString() + "|";  // Page and "->K3" labels
     if (auto slot = engine.getInstrumentSlot (track))
         signature << (slot->instance != nullptr ? "ok" : slot->loading ? "loading" : "error");
     if (deviceDefinitions != nullptr)
@@ -343,7 +351,8 @@ juce::String TrackPanel::getStructureSignature() const
     for (const auto& effect : audio)
     {
         const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
-        signature << "|" << uuid << ((bool) effect.getProperty (TrackAudioIDs::bypassed, false) ? "b" : "");
+        signature << "|" << uuid << ((bool) effect.getProperty (TrackAudioIDs::bypassed, false) ? "b" : "")
+                  << "p" << effect.getProperty (TrackAudioIDs::parameterPage).toString();
         if (auto slot = engine.getEffectPluginSlot (track, uuid))
             signature << (slot->instance != nullptr ? "ok" : slot->loading ? "loading" : "error");
     }
@@ -457,7 +466,8 @@ void TrackPanel::rebuildCards()
             {
                 if (spec.id == "mpe")
                     continue;
-                auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+                auto* slider = card->add (std::make_unique<AssignableSlider>());
+                makeAssignable (*slider, "synth:" + spec.id);
                 slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
                 slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
                 slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
@@ -473,7 +483,7 @@ void TrackPanel::rebuildCards()
                 slider->updateText();
                 const auto id = spec.id;
                 slider->onValueChange = [this, slider, id] { engine.setTestSynthParameter (track, id, (float) slider->getValue()); };
-                auto* label = card->add (makeLabel (spec.name, 11.0f));
+                auto* label = card->add (makeLabel (spec.name + knobSuffix ("synth:" + spec.id), 11.0f));
                 label->setJustificationType (juce::Justification::centred);
                 parameterKnobs.push_back ({ slider, label });
             }
@@ -721,15 +731,10 @@ void TrackPanel::rebuildCards()
             {
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
 
-                // Up to 8 of its parameters (chosen with the "Parameters" menu; by default the first 8)
-                const auto& parameters = slot->instance->getParameters();
+                // Its parameters, a page of 8 at a time
                 for (const auto& knob : addPluginParameterKnobs (*card, slot, {}, colour))
                     parameterKnobs.push_back (knob);
-                if (! parameters.isEmpty())
-                {
-                    parametersButton = card->add (makeButton ("Parameters", {}));
-                    parametersButton->onTap = [this, slot, parametersButton] { showParametersMenu (slot, parametersButton); };
-                }
+                parametersButton = makePageBox (*card, slot, {});
                 card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * juce::jmin (4, (int) parameterKnobs.size()) + 6);
                 card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
             }
@@ -737,7 +742,7 @@ void TrackPanel::rebuildCards()
         card->layout = [deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
-                parametersButton->setBounds (header.removeFromRight (100));
+                parametersButton->setBounds (header.removeFromRight (150));
             if (! definitionRow.empty())
             {
                 // External device: its definition and the section shown above its CC knobs (on the right)
@@ -867,7 +872,8 @@ void TrackPanel::rebuildCards()
         };
         auto makeSlider = [&] (const EffectParameterSpec& spec, const juce::String& label)
         {
-            auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+            auto* slider = card->add (std::make_unique<AssignableSlider>());
+            makeAssignable (*slider, "fx:" + uuid + ":" + spec.id);
             // The text box is created before the slider is in the panel (with its look and feel)
             slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
@@ -880,9 +886,9 @@ void TrackPanel::rebuildCards()
             slider->getProperties().set ("effect", uuid);
             slider->addListener (this);
             sliders.push_back (slider);
-            controls.push_back ({ slider, card->add (makeLabel (label, 12.0f)) });
+            controls.push_back ({ slider, card->add (makeLabel (label + knobSuffix ("fx:" + uuid + ":" + spec.id), 12.0f)) });
             controls.back().second->setJustificationType (juce::Justification::centred);
-            return slider;
+            return (juce::Slider*) slider;
         };
 
         if (type == "plugin")
@@ -894,14 +900,10 @@ void TrackPanel::rebuildCards()
             if (slot != nullptr && slot->instance != nullptr)
             {
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
-                // Up to 8 of its parameters, on the right (chosen with the "Parameters" button)
+                // Its parameters, on the right, a page of 8 at a time
                 pluginKnobs = addPluginParameterKnobs (*card, slot, uuid, colour);
-                if (! slot->instance->getParameters().isEmpty())
-                {
-                    auto* parametersButton = card->add (makeButton ("Parameters", {}));
-                    parametersButton->onTap = [this, slot, parametersButton, uuid] { showParametersMenu (slot, parametersButton, uuid); };
-                    rows.push_back (parametersButton);
-                }
+                if (auto* pageBox = makePageBox (*card, slot, uuid))
+                    rows.push_back (pageBox);
                 card->width = width = 230 + (pluginKnobs.empty() ? 0 : 84 * juce::jmin (4, (int) pluginKnobs.size()) + 6);
             }
         }
@@ -1143,7 +1145,9 @@ std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParamet
         if (! juce::isPositiveAndBelow (index, parameters.size()) || knobs.size() >= 8)
             continue;
         auto* parameter = parameters[index];
-        auto* slider = card.add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+        const auto controller = effectUuid.isEmpty() ? "param:" + juce::String (index) : "fx:" + effectUuid + ":" + juce::String (index);
+        auto* slider = card.add (std::make_unique<AssignableSlider>());
+        makeAssignable (*slider, controller);
         slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
@@ -1163,13 +1167,12 @@ std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParamet
         slider->setDoubleClickReturnValue (true, parameter->getDefaultValue());
         slider->onDragStart = [parameter] { parameter->beginChangeGesture(); };
         slider->onDragEnd = [parameter] { parameter->endChangeGesture(); };
-        const auto controller = effectUuid.isEmpty() ? "param:" + juce::String (index) : "fx:" + effectUuid + ":" + juce::String (index);
         slider->onValueChange = [this, parameter, slider, controller]
         {
             parameter->setValueNotifyingHost ((float) slider->getValue());
             engine.parameterChangedByUser (track, controller, (float) slider->getValue());
         };
-        auto* label = card.add (makeLabel (parameter->getName (20), 11.0f));
+        auto* label = card.add (makeLabel (parameter->getName (20) + knobSuffix (controller), 11.0f));
         label->setJustificationType (juce::Justification::centred);
         knobs.push_back ({ slider, label });
     }
@@ -1193,47 +1196,96 @@ void TrackPanel::refreshPluginParameterKnobs (const std::vector<std::pair<juce::
     }
 }
 
-void TrackPanel::showParametersMenu (std::shared_ptr<PluginSlot> slot, juce::Component* target, const juce::String& effectUuid)
+void TrackPanel::debugShowAssignMenu (int index)
 {
-    if (slot == nullptr || slot->instance == nullptr)
+    std::vector<AssignableSlider*> found;
+    std::function<void (juce::Component&)> collect = [&] (juce::Component& parent)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (auto* slider = dynamic_cast<AssignableSlider*> (child); slider != nullptr && slider->isVisible())
+                found.push_back (slider);
+            collect (*child);
+        }
+    };
+    collect (*this);
+    if (juce::isPositiveAndBelow (index, (int) found.size()) && found[(size_t) index]->onAssign)
+        found[(size_t) index]->onAssign();
+}
+
+juce::String TrackPanel::knobSuffix (const juce::String& controller)
+{
+    const int knob = engine.getMasterKnobOf (track, controller);
+    return knob >= 0 ? juce::String::fromUTF8 ("  \xe2\x86\x92 K") + juce::String (knob + 1) : juce::String();
+}
+
+void TrackPanel::makeAssignable (juce::Slider& slider, const juce::String& controller)
+{
+    auto* assignable = dynamic_cast<AssignableSlider*> (&slider);
+    if (assignable == nullptr)
         return;
-    // A tick box per parameter: the menu stays open while ticking them (at most 8), the cards are rebuilt when it closes
+    assignable->controller = controller;
+    assignable->onAssign = [this, safe = juce::Component::SafePointer<juce::Slider> (&slider), controller]
+    {
+        if (safe != nullptr)
+            showAssignMenu (controller, safe);
+    };
+}
+
+void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component* target)
+{
+    // "Assign to master knob 1-8" (one parameter per knob: it replaces the one there)
+    const auto info = engine.getControllerInfo (track, controller);
     juce::PopupMenu menu;
     menu.setLookAndFeel (lookAndFeel.get());
-    auto selection = std::make_shared<juce::Array<int>> (engine.getShownPluginParameters (track, effectUuid));
-    selection->removeIf ([numParameters = slot->instance->getParameters().size()] (int index) { return ! juce::isPositiveAndBelow (index, numParameters); });
-    menu.addSectionHeader ("Parameters shown (up to 8)");
-    const auto& parameters = slot->instance->getParameters();
-    for (int i = 0; i < parameters.size(); ++i)
+    menu.addSectionHeader ("Assign " + (info.name.isNotEmpty() ? info.name : controller) + " to master knob");
+    const int current = engine.getMasterKnobOf (track, controller);
+    for (int k = 0; k < 8; ++k)
     {
-        const auto name = parameters[i]->getName (60);
-        menu.addCustomItem (i + 1, std::make_unique<ParameterToggleItem> (name.isNotEmpty() ? name : "Parameter " + juce::String (i + 1), selection->contains (i),
-            [this, safe = juce::Component::SafePointer<TrackPanel> (this), selection, i, effectUuid] (bool on)
-            {
-                if (safe == nullptr)
-                    return false;
-                if (on && selection->size() >= 8)
-                {
-                    if (notify)
-                        notify ("Up to 8 parameters: untick one first");
-                    return false;
-                }
-                if (on)
-                    selection->add (i);
-                else
-                    selection->removeFirstMatchingValue (i);
-                juce::Array<int> sorted (*selection);
-                sorted.sort();
-                engine.setShownPluginParameters (track, effectUuid, sorted);
-                return true;
-            }), nullptr);
+        const auto assigned = engine.getMasterKnob (track, k);
+        const auto assignedName = assigned.isNotEmpty() ? engine.getControllerInfo (track, assigned).name : juce::String();
+        menu.addItem ("Knob " + juce::String (k + 1) + (assignedName.isNotEmpty() && k != current ? "  (replaces " + assignedName + ")" : juce::String()),
+                      true, k == current, [this, controller, k, name = info.name]
+                      {
+                          engine.setMasterKnob (track, k, controller);
+                          if (notify)
+                              notify ("Master knob " + juce::String (k + 1) + ": " + name);
+                          rebuildCards();
+                      });
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (3),
-                        [safe = juce::Component::SafePointer<TrackPanel> (this)] (int)
-                        {
-                            if (safe != nullptr)
-                                safe->rebuildCards();
-                        });
+    if (current >= 0)
+    {
+        menu.addSeparator();
+        menu.addItem ("Unassign from knob " + juce::String (current + 1), [this, current]
+        {
+            engine.setMasterKnob (track, current, {});
+            rebuildCards();
+        });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+}
+
+LedButton* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid)
+{
+    // "< Page 2/9 >": a tap on its left half goes back, on its right half forward (wrapping)
+    if (slot == nullptr || slot->instance == nullptr || slot->instance->getParameters().size() <= 8)
+        return nullptr;
+    const int pages = engine.getNumPluginParameterPages (track, effectUuid);
+    const int page = engine.getPluginParameterPage (track, effectUuid);
+    auto* button = card.add (makeButton ("<  Page " + juce::String (page + 1) + "/" + juce::String (pages) + "  >", {}));
+    button->onTap = [this, button, effectUuid, pages, page]
+    {
+        const bool forward = button->getMouseXYRelative().x >= button->getWidth() / 2;
+        const int newPage = (page + (forward ? 1 : -1) + pages) % pages;
+        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), effectUuid, newPage]
+        {
+            if (safe == nullptr)
+                return;
+            engine.setPluginParameterPage (track, effectUuid, newPage);
+            rebuildCards();
+        });
+    };
+    return button;
 }
 
 void TrackPanel::createDeviceDefinition (const juce::String& deviceName)
