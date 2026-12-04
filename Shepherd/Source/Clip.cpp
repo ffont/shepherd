@@ -53,6 +53,20 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
     }
 }
 
+void Clip::pasteFromClipState(const juce::ValueTree& copiedClipState, bool keepFrozen)
+{
+    // NOTE: this should NOT be called from RT thread
+    if (!copiedClipState.hasType(ShepherdIDs::CLIP)){
+        return;
+    }
+    saveToUndoStack();
+    auto copy = copiedClipState.createCopy();  // New UUIDs for its events
+    if (!keepFrozen){
+        copy.removeProperty(ShepherdIDs::frozenAudioFile, nullptr);
+    }
+    loadStateFromOtherClipState(copy, true);
+}
+
 void Clip::bindState()
 {
     uuid.referTo(state, ShepherdIDs::uuid, nullptr, ShepherdDefaults::emptyString);

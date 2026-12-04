@@ -57,6 +57,9 @@ public:
          std::function<MusicalContext*()> musicalContextGetter
          );
     void loadStateFromOtherClipState(const juce::ValueTree& _state, bool replaceSequenceEventUUIDs);
+    /** Paste: the content of a copied clip replaces this one's (it can be undone with the clip's undo). Its frozen audio
+        only with keepFrozen (pasted in the same track; in another one it plays the MIDI). */
+    void pasteFromClipState(const juce::ValueTree& copiedClipState, bool keepFrozen);
     void bindState();
     void updateStateMemberVersions();
     juce::ValueTree state;

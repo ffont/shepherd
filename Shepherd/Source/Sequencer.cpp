@@ -537,6 +537,54 @@ Clip* Sequencer::getTrackPlayingClip (int trackIndex)
     return tracks->objects[trackIndex]->getPlayingClip();
 }
 
+Sequencer::CopiedClip Sequencer::copyOfClip (int trackIndex, int clipIndex)
+{
+    CopiedClip copied;
+    if (auto* clip = getClipAt (trackIndex, clipIndex)){
+        copied.state = clip->state.createCopy();
+        copied.trackUuid = tracks->objects[trackIndex]->getUUID();
+    }
+    return copied;
+}
+
+void Sequencer::pasteClipCopy (const CopiedClip& copied, int trackIndex, int clipIndex)
+{
+    auto* clip = getClipAt (trackIndex, clipIndex);
+    if (clip == nullptr || ! copied.state.isValid())
+        return;
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    clip->pasteFromClipState (copied.state, copied.trackUuid == tracks->objects[trackIndex]->getUUID());
+}
+
+void Sequencer::copyClip (int trackIndex, int clipIndex)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    copiedClip = copyOfClip (trackIndex, clipIndex);
+}
+
+void Sequencer::pasteClip (int trackIndex, int clipIndex)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    pasteClipCopy (copiedClip, trackIndex, clipIndex);
+}
+
+void Sequencer::copySceneClips (int sceneIndex)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    copiedSceneClips.clear();
+    if (tracks == nullptr)
+        return;
+    for (int t = 0; t < tracks->objects.size(); ++t)
+        copiedSceneClips.push_back (copyOfClip (t, sceneIndex));
+}
+
+void Sequencer::pasteSceneClips (int sceneIndex)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    for (int t = 0; t < (int) copiedSceneClips.size(); ++t)
+        pasteClipCopy (copiedSceneClips[(size_t) t], t, sceneIndex);
+}
+
 Clip* Sequencer::getClipAt (int trackIndex, int clipIndex)
 {
     if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))

@@ -1720,6 +1720,12 @@ void ShepherdUI::showClipMenu (int track, int scene)
                       [this, track, scene] { toggleFreeze (track, scene); });
     menu.addItem ("Undo", [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene); notify ("Undo clip: " + name); });
     menu.addSeparator();
+    menu.addItem ("Copy", hasNotes, false, [this, track, scene, name] { sequencer.copyClip (track, scene); notify ("Copied clip: " + name); });
+    menu.addItem ("Paste", sequencer.hasCopiedClip() && ! clip.recording && ! clip.cuedToRecord, false, [this, track, scene, name]
+    {
+        sequencer.pasteClip (track, scene);
+        notify ("Pasted clip: " + name);
+    });
     menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
     showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
 }
@@ -1875,6 +1881,14 @@ void ShepherdUI::showSceneMenu (int scene)
         sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) });
         selectedScene = scene + 1;
         notify ("Duplicated scene: " + juce::String (scene + 1));
+    });
+    menu.addSeparator();
+    const auto sceneLabel = sceneName.isNotEmpty() ? sceneName : "scene " + juce::String (scene + 1);
+    menu.addItem ("Copy clips", [this, scene, sceneLabel] { sequencer.copySceneClips (scene); notify ("Copied the clips of " + sceneLabel); });
+    menu.addItem ("Paste clips", sequencer.hasCopiedSceneClips(), false, [this, scene, sceneLabel]
+    {
+        sequencer.pasteSceneClips (scene);
+        notify ("Pasted clips in " + sceneLabel);
     });
     menu.addSeparator();
     menu.addItem ("Clear its clips", [this, scene]
@@ -2754,6 +2768,29 @@ void ShepherdUI::setUpDebugHooks()
         juce::Timer::callAfterDelay (8600, [print] { print ("after undo"); });
         juce::Timer::callAfterDelay (8700, [this, print] { sequencer.redo(); print ("redo"); });
         juce::Timer::callAfterDelay (9100, [print] { print ("after redo"); });
+        // Copy and paste: frozen in the same track, a normal clip in another track
+        juce::Timer::callAfterDelay (10000, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe == nullptr) return;
+            safe->sequencer.copyClip (0, 0);
+            safe->sequencer.pasteClip (0, 5);
+            safe->sequencer.pasteClip (1, 5);
+            safe->sequencer.copySceneClips (0);
+            safe->sequencer.pasteSceneClips (6);
+        });
+        juce::Timer::callAfterDelay (10500, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe == nullptr) return;
+            for (auto [t, c] : { std::pair<int, int> { 0, 5 }, { 1, 5 }, { 0, 6 }, { 1, 6 }, { 1, 0 } })
+            {
+                auto* clip = safe->sequencer.getClipAt (t, c);
+                const auto clipState = ShepherdModel::getClip (safe->state(), t, c);
+                std::cerr << "FREEZETEST pasted clip " << (t + 1) << "-" << (c + 1) << ": events=" << clipState.getNumChildren()
+                          << " length=" << (double) clipState.getProperty (ShepherdIDs::clipLengthInBeats)
+                          << " file=" << clipState.getProperty (ShepherdIDs::frozenAudioFile).toString()
+                          << " audio=" << (clip != nullptr && clip->frozenAudio != nullptr ? clip->frozenAudio->getNumSamples() : 0) << std::endl;
+            }
+        });
         // Duplicating the scene: the copy is frozen too
         juce::Timer::callAfterDelay (9300, [this] { sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { "0" }); });
         juce::Timer::callAfterDelay (9800, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
