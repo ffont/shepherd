@@ -1,0 +1,125 @@
+/*
+  ==============================================================================
+
+    AboutPanel.h
+
+    About Shepherd, in a panel over the UI (opened from the Rita & Aurora logo
+    at the top of the left column): who develops it (with a link to Rita &
+    Aurora's page), its license (GPLv3, with a link to the source code) and the
+    licenses of the software it includes (JUCE and the libraries JUCE bundles,
+    Signalsmith Stretch), and of the sounds from Freesound.
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <JuceHeader.h>
+#include "ShepherdWidgets.h"
+
+class AboutPanel : public juce::Component
+{
+public:
+    std::function<void()> onClose;
+
+    AboutPanel()
+    {
+        logo = juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize);
+        for (auto* link : { &ritaAndAuroraLink, &sourceLink })
+        {
+            link->setFont (juce::Font (juce::FontOptions (15.0f)), false, juce::Justification::centredLeft);
+            link->setColour (juce::HyperlinkButton::textColourId, ShepherdColours::white.withAlpha (0.9f));
+            addAndMakeVisible (link);
+        }
+        closeButton.onTap = [this] { if (onClose) onClose(); };
+        addAndMakeVisible (closeButton);
+
+        licenses.setMultiLine (true, true);
+        licenses.setReadOnly (true);
+        licenses.setCaretVisible (false);
+        licenses.setScrollbarsShown (true);
+        licenses.setFont (juce::Font (juce::FontOptions (13.0f)));
+        licenses.setColour (juce::TextEditor::backgroundColourId, ShepherdColours::black);
+        licenses.setColour (juce::TextEditor::outlineColourId, ShepherdColours::control);
+        licenses.setColour (juce::TextEditor::focusedOutlineColourId, ShepherdColours::control);
+        licenses.setColour (juce::TextEditor::textColourId, ShepherdColours::dimText);
+        licenses.setText (licensesText(), false);
+        addAndMakeVisible (licenses);
+    }
+
+    static juce::String licensesText()
+    {
+        return juce::String (
+            "Shepherd is free software: you can redistribute it and/or modify it under the terms of the GNU General "
+            "Public License version 3 as published by the Free Software Foundation. It is distributed WITHOUT "
+            "ANY WARRANTY. See the LICENSE file in the source code for the full terms.\n\n"
+            "It includes:\n\n"
+            "JUCE (juce.com), licensed under the GNU Affero General Public License v3 (AGPLv3). Copyright Raw Material "
+            "Software Limited. JUCE includes: zlib (zlib license), HarfBuzz (MIT), SheenBidi (Apache 2.0), LunaSVG and "
+            "PlutoVG (MIT), libpng (libpng license 2.0), the Independent JPEG Group's JPEG library (IJG license: "
+            "\"this software is based in part on the work of the Independent JPEG Group\"), libwebp, FLAC, libogg, "
+            "libvorbis and Opus (BSD 3-clause), the Chromium cubic bezier code (BSD 3-clause), the VST3 SDK (MIT), the "
+            "Audio Unit SDK (Apache 2.0), and LV2, lilv, serd, sord, sratom and CHOC (ISC).\n\n"
+            "Signalsmith Stretch (MIT license). Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.\n\n"
+            "Sounds from Freesound (freesound.org) are licensed by their authors under Creative Commons licenses: the "
+            "license of each sound is shown in the search panel (attribution required for CC BY and CC BY-NC sounds, "
+            "and no commercial use of CC BY-NC sounds).\n\n"
+            "The full texts of these licenses are in the source code (3rdParty folder, and JUCE's JUCE.spdx.json).");
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (ShepherdColours::black.withAlpha (0.97f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
+        g.setColour (ShepherdColours::control);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 10.0f, 1.0f);
+        if (logo.isValid())
+            g.drawImage (logo, logoArea.toFloat(), juce::RectanglePlacement::centred);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (24.0f, juce::Font::bold)));
+        auto title = titleArea;
+        g.drawText ("Shepherd", title.removeFromTop (30), juce::Justification::centredLeft);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawText ("Version " + juce::String (JUCE_APPLICATION_VERSION_STRING), title, juce::Justification::topLeft);
+        g.setColour (ShepherdColours::white.withAlpha (0.85f));
+        g.setFont (juce::Font (juce::FontOptions (15.0f)));
+        g.drawText (developedText, developedArea, juce::Justification::centredLeft);
+        g.drawText (sourceText, sourceArea, juce::Justification::centredLeft);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawText ("LICENSES", licensesLabelArea, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (20, 16);
+        auto top = b.removeFromTop (100);
+        closeButton.setBounds (top.removeFromRight (90).removeFromTop (40));
+        logoArea = top.removeFromLeft (124);
+        top.removeFromLeft (16);
+        titleArea = top.withSizeKeepingCentre (top.getWidth(), 54);
+        b.removeFromTop (12);
+        auto row = b.removeFromTop (28);
+        const auto font = juce::Font (juce::FontOptions (15.0f));
+        developedArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, developedText) + 6);
+        ritaAndAuroraLink.setBounds (row.withWidth (juce::jmin (row.getWidth(), 260)));
+        row = b.removeFromTop (28);
+        sourceArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, sourceText) + 6);
+        sourceLink.setBounds (row.withWidth (juce::jmin (row.getWidth(), 260)));
+        b.removeFromTop (12);
+        licensesLabelArea = b.removeFromTop (22);
+        licenses.setBounds (b);
+    }
+
+private:
+    const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (GNU GPLv3), source code:" };
+    juce::Image logo;
+    juce::HyperlinkButton ritaAndAuroraLink { "ritaandaurora.github.io", juce::URL ("https://ritaandaurora.github.io/") };
+    juce::HyperlinkButton sourceLink { "github.com/ffont/shepherd", juce::URL ("https://github.com/ffont/shepherd") };
+    LedButton closeButton { "Close" };
+    juce::TextEditor licenses;
+    juce::Rectangle<int> logoArea, titleArea, developedArea, sourceArea, licensesLabelArea;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)
+};

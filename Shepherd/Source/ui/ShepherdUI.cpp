@@ -456,6 +456,13 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     meterLabel.setColour (juce::Label::textColourId, ShepherdColours::grayLight);
     meterLabel.setInterceptsMouseClicks (true, false);
     meterLabel.onTap = [this] { showTempoPopup(); };
+    {
+        const auto logo = juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize);
+        logoButton.setImages (false, true, true, logo, 0.75f, {}, logo, 1.0f, {}, logo, 0.5f, {});
+        logoButton.setTooltip ("About Shepherd");
+        logoButton.onClick = [this] { showAbout(); };
+        addAndMakeVisible (logoButton);
+    }
     addChildComponent (toast);
     addAndMakeVisible (loadMeter);
     loadMeter.getCpu = [this] { return audioEngine != nullptr ? audioEngine->getDeviceManager().getCpuUsage() : 0.0; };
@@ -546,7 +553,9 @@ void ShepherdUI::resized()
     for (int i = 0; i < 8; ++i)
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
-    // Left column: 12 buttons (Undo and Redo share one place)
+    // Left column: the Rita & Aurora logo (About), then 12 buttons (Undo and Redo share one place)
+    logoButton.setBounds (left.removeFromTop (juce::jlimit (30, 46, left.getHeight() / 18)).withSizeKeepingCentre (left.getWidth(), juce::jlimit (30, 46, left.getHeight() / 18) - 4));
+    left.removeFromTop (gap);
     std::array<LedButton*, 12> leftButtons { &setupButton, &mixerButton, &undoButton, &clearButton, &doubleButton,
                                              &quantizeButton, &duplicateButton, &keysButton, &metronomeButton,
                                              &fixedLengthButton, &recordButton, &playButton };
@@ -570,6 +579,8 @@ void ShepherdUI::resized()
         sheet->setBounds (sheetBounds());
     if (freesoundPanel != nullptr)
         freesoundPanel->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
+    if (aboutPanel != nullptr)
+        aboutPanel->setBounds (getLocalBounds().withSizeKeepingCentre (juce::jmin (860, getWidth() - 40), juce::jmin (560, getHeight() - 40)));
     if (definitionEditor != nullptr)
         definitionEditor->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
     toast.layOut (knobs.front().getBounds().getUnion (knobs.back().getBounds()));  // Over the knobs, above the clips
@@ -741,6 +752,21 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
     addAndMakeVisible (*freesoundPanel);
     resized();
     freesoundPanel->grabKeyboardFocus();
+}
+
+void ShepherdUI::showAbout()
+{
+    aboutPanel = std::make_unique<AboutPanel>();
+    aboutPanel->onClose = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe != nullptr)
+                safe->aboutPanel.reset();
+        });
+    };
+    addAndMakeVisible (*aboutPanel);
+    resized();
 }
 
 void ShepherdUI::showDefinitionEditor (const juce::String& deviceName)

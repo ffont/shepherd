@@ -69,6 +69,7 @@
 #include "FreesoundClient.h"
 #include "FreesoundPanel.h"
 #include "DefinitionEditor.h"
+#include "AboutPanel.h"
 #include "DeviceDefinitions.h"
 #include "PluginWindow.h"
 #include "push/Push2Device.h"
@@ -304,6 +305,9 @@ private:
     std::unique_ptr<FreesoundPanel> freesoundPanel;
     /** Editing an output device's definition (its controls: names and MIDI CCs), from Setup. */
     std::unique_ptr<DefinitionEditor> definitionEditor;
+    juce::ImageButton logoButton;              // Rita & Aurora, above Setup: the About panel
+    std::unique_ptr<AboutPanel> aboutPanel;
+    void showAbout();
     void showDefinitionEditor (const juce::String& deviceName);
     /** The Freesound sounds being downloaded into clips (track, scene): their name and progress (0 to 1). */
     std::map<std::pair<int, int>, std::pair<juce::String, float>> freesoundDownloads;

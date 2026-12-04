@@ -89,7 +89,7 @@ target_sources(Shepherd PRIVATE
     Source/push/Push2SimulatorWindow.cpp)
 
 # The Push 2 simulator page (macOS, View menu)
-juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html Resources/freesound_logo.svg)
+juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html Resources/freesound_logo.svg Resources/rita_aurora_hens.png)
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push Source/ios Source/freesound 3rdParty/signalsmith-stretch)
 
