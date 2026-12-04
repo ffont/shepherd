@@ -1424,15 +1424,16 @@ void ShepherdUI::knobTapped (int knob)
 
 std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
 {
-    // The clip editor's (it has no other place for them); otherwise the selected track's instrument, whatever is open
-    if (getClipEditor() != nullptr)
+    // The selected track's instrument, whatever is open (the clip editor has its own controls; only its generator uses
+    // the knobs)
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
         return sheet->getKnobs();
     return getInstrumentKnobs();
 }
 
 void ShepherdUI::appKnobIncrement (int knob, int increment)
 {
-    if (getClipEditor() != nullptr)
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
         sheet->knobIncrement (knob, increment);
     else
         instrumentKnobIncrement (knob, increment);
@@ -1441,7 +1442,7 @@ void ShepherdUI::appKnobIncrement (int knob, int increment)
 
 void ShepherdUI::appKnobTapped (int knob)
 {
-    if (getClipEditor() != nullptr)
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
     {
         sheet->knobTapped (knob);
         update();
@@ -2488,8 +2489,13 @@ void ShepherdUI::setUpDebugHooks()
     if (editClip.size() == 2)
         juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), editClip]
         {
-            if (safe != nullptr)
-                safe->openClipEditor (editClip[0].getIntValue() - 1, editClip[1].getIntValue() - 1);
+            if (safe == nullptr)
+                return;
+            safe->openClipEditor (editClip[0].getIntValue() - 1, editClip[1].getIntValue() - 1);
+            // SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1: with its first note selected
+            if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_NOTE", {}) == "1")
+                if (auto* editor = safe->getClipEditor())
+                    editor->selectFirstNote();
         });
     const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
     if (trackPanel > 0)

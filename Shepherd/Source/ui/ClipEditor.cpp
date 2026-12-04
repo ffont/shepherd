@@ -31,6 +31,46 @@ namespace
     juce::String noteName (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 3); }
 
     bool isBlackKey (int note) { const int n = note % 12; return n == 1 || n == 3 || n == 6 || n == 8 || n == 10; }
+
+    juce::String multiplierLabel (double multiplier)
+    {
+        auto text = juce::String (multiplier, 3);
+        while (text.containsChar ('.') && (text.endsWithChar ('0') || text.endsWithChar ('.')))
+            text = text.dropLastCharacters (1);
+        return "x" + text;
+    }
+
+    juce::String lengthLabel (double beats, int meter)
+    {
+        const auto text = juce::String (beats, beats == std::round (beats) ? 0 : 2) + (beats == 1.0 ? " beat" : " beats");
+        const double bars = beats / juce::jmax (1, meter);
+        return bars == std::round (bars) ? text + " (" + juce::String ((int) bars) + (bars == 1.0 ? " bar)" : " bars)") : text;
+    }
+
+    constexpr double maxUTime = 0.5;  // Beats, either way (the note controls' range)
+}
+
+void ClipEditor::NoteValueControl::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.8f));
+    g.fillRoundedRectangle (b, 5.0f);
+    g.setColour (colour.withAlpha (0.8f));
+    g.drawRoundedRectangle (b, 5.0f, 1.5f);
+    // The value as a bar at the bottom
+    const float position = getPosition ? juce::jlimit (0.0f, 1.0f, getPosition()) : 0.0f;
+    auto bar = b.reduced (6.0f, 4.0f).removeFromBottom (3.0f);
+    g.setColour (ShepherdColours::white.withAlpha (0.15f));
+    g.fillRoundedRectangle (bar, 1.5f);
+    g.setColour (colour);
+    g.fillRoundedRectangle (bar.withWidth (juce::jmax (3.0f, bar.getWidth() * position)), 1.5f);
+    auto text = b.reduced (8.0f, 0.0f).withTrimmedBottom (6.0f);
+    g.setColour (ShepherdColours::dimText);
+    g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+    g.drawText (title.toUpperCase(), text, juce::Justification::centredLeft);
+    g.setColour (ShepherdColours::white);
+    g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
+    g.drawText (getText ? getText() : juce::String(), text, juce::Justification::centredRight);
 }
 
 ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
@@ -72,6 +112,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         mode = mode == Mode::generator ? (selectedNote.isNotEmpty() ? Mode::note : Mode::clip) : Mode::generator;
         if (mode == Mode::generator && notify)
             notify ("Generator: tap the first knob to generate");
+        layoutOverlays();
     };
     gridButton.onTap = [this] { snapIndex = (snapIndex + 1) % (int) snaps.size(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
@@ -84,11 +125,102 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         if (onLayoutChanged)
             onLayoutChanged();
     };
+    bpmMultiplierButton.onTap = [this]
+    {
+        const double current = clipInfo().bpmMultiplier;
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("BPM multiplier");
+        for (double multiplier : { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0 })
+            menu.addItem (multiplierLabel (multiplier), true, std::abs (current - multiplier) < 0.0005, [safe = juce::Component::SafePointer<ClipEditor> (this), multiplier]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->clipAction (ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER, { juce::String (multiplier) });
+                if (safe->notify)
+                    safe->notify ("BPM multiplier: " + multiplierLabel (multiplier));
+            });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bpmMultiplierButton));
+    };
+    zoomInButton.onTap = [this] { zoom (0.5); };
+    zoomOutButton.onTap = [this] { zoom (2.0); };
+    zoomFitButton.onTap = [this] { viewScale = 0.0; viewStart = 0.0; update(); };
+
+    // The selected note's velocity, chance and micro time
+    auto editSelected = [this] (const char* property, juce::var value)
+    {
+        juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+        properties->setProperty (property, value);
+        editNote (selectedNote, properties);
+    };
+    velocityControl.getText = [this] { const auto note = getNote (selectedNote); return note ? juce::String (juce::roundToInt (note->velocity * 127.0f)) : juce::String(); };
+    velocityControl.getPosition = [this] { const auto note = getNote (selectedNote); return note ? note->velocity : 0.0f; };
+    velocityControl.onDrag = [this, editSelected] (float pixels)
+    {
+        if (const auto note = getNote (selectedNote))
+        {
+            lastVelocity = juce::jlimit (1.0f / 127.0f, 1.0f, note->velocity + pixels * 0.5f / 127.0f);  // New notes too
+            editSelected ("midiVelocity", lastVelocity);
+        }
+    };
+    velocityControl.onReset = [this, editSelected] { lastVelocity = 100.0f / 127.0f; editSelected ("midiVelocity", lastVelocity); };
+    chanceControl.getText = [this] { const auto note = getNote (selectedNote); return note ? juce::String (juce::roundToInt (note->chance * 100.0f)) + "%" : juce::String(); };
+    chanceControl.getPosition = [this] { const auto note = getNote (selectedNote); return note ? note->chance : 0.0f; };
+    chanceControl.onDrag = [this, editSelected] (float pixels)
+    {
+        if (const auto note = getNote (selectedNote))
+            editSelected ("chance", juce::jlimit (0.0f, 1.0f, note->chance + pixels * 0.004f));
+    };
+    chanceControl.onReset = [editSelected] { editSelected ("chance", 1.0f); };
+    uTimeControl.getText = [this]
+    {
+        const auto note = getNote (selectedNote);
+        return note ? (note->uTime > 0.0 ? "+" : "") + juce::String (note->uTime, 3) : juce::String();
+    };
+    uTimeControl.getPosition = [this] { const auto note = getNote (selectedNote); return note ? (float) (0.5 + note->uTime / (2.0 * maxUTime)) : 0.5f; };
+    uTimeControl.onDrag = [this, editSelected] (float pixels)
+    {
+        if (const auto note = getNote (selectedNote))
+            editSelected ("utime", juce::jlimit (-maxUTime, maxUTime, note->uTime + (double) pixels * 0.001));
+    };
+    uTimeControl.onReset = [editSelected] { editSelected ("utime", 0.0); };
+
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &freezeButton, &generateButton, &gridButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
+                          &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
         addAndMakeVisible (button);
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
+    // Over the piano roll
+    for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
+        addAndMakeVisible (button);
+    for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
+        addChildComponent (control);
+}
+
+void ClipEditor::zoom (double factor)
+{
+    // In time, around the centre of the view
+    const double centre = viewStart + viewLength() * 0.5;
+    viewScale = juce::jlimit (1.0, 128.0, viewLength() * factor);
+    viewStart = juce::jmax (0.0, centre - viewScale * 0.5);
+    update();
+}
+
+void ClipEditor::layoutOverlays()
+{
+    const auto area = roll.getBounds();
+    const int notesBottom = area.getBottom() - (getShownLane().has_value() ? (int) PianoRoll::laneHeight : 0);
+    auto zoomArea = juce::Rectangle<int> (area.getRight() - 8 - 3 * 44, notesBottom - 8 - 36, 3 * 44, 36);
+    for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
+        button->setBounds (zoomArea.removeFromLeft (44).reduced (2, 0));
+    const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator;
+    auto controls = juce::Rectangle<int> (area.getX() + (int) PianoRoll::keyboardWidth + 8, notesBottom - 8 - 40, 3 * 160, 40);
+    for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
+    {
+        control->setBounds (controls.removeFromLeft (160).reduced (3, 0));
+        control->colour = ShepherdColours::trackColour (track);
+        control->setVisible (noteSelected);
+        control->repaint();
+    }
 }
 
 void ClipEditor::setClip (int trackIndex, int sceneIndex)
@@ -315,6 +447,7 @@ void ClipEditor::selectNote (const juce::String& uuid)
     selectedNote = uuid;
     if (mode != Mode::generator)
         mode = uuid.isNotEmpty() ? Mode::note : Mode::clip;
+    layoutOverlays();
     roll.repaint();
 }
 
@@ -327,8 +460,8 @@ double ClipEditor::viewLength() const
 {
     if (viewScale > 0.0)
         return viewScale;
-    // Fit the clip (at least 2 bars)
-    const double bars = juce::jmax (2.0, std::ceil (length() / meter()));
+    // Fit the clip, with room after its end to make it longer (at least 2 bars)
+    const double bars = juce::jmax (2.0, std::ceil ((length() + 1.0) / meter()));
     return bars * meter();
 }
 
@@ -529,7 +662,7 @@ void ClipEditor::update()
     recordButton.setLabelColour (info.recording ? ShepherdColours::white : ShepherdColours::red);
     quantizeButton.setLabel ("Quantize\n" + (info.quantizationStep > 0.0 ? quantizationLabel (info.quantizationStep) : juce::String ("Off")));
     gridButton.setLabel ("Grid\n" + snapLabel (snapStep()));
-    expressionButton.setLabel ("Expression\n" + ClipExpression::name (expressionDimension));
+    expressionButton.setLabel ("Expr.\n" + ClipExpression::name (expressionDimension));
     const auto lane = getShownLane();
     if (! lane.has_value())
         shownLane.clear();
@@ -541,6 +674,10 @@ void ClipEditor::update()
     freezeButton.setEnabledLook (info.frozen || ! info.isEmpty());
     clearButton.setLabel (selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected note, or all the clip
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
+    bpmMultiplierButton.setLabel ("BPM\n" + multiplierLabel (info.bpmMultiplier));
+    bpmMultiplierButton.setLed (std::abs (info.bpmMultiplier - 1.0) > 0.0005 ? colour.darker (0.3f) : ShepherdColours::control);
+    zoomFitButton.setLed (viewScale > 0.0 ? ShepherdColours::control : colour.darker (0.3f));
+    layoutOverlays();
     roll.repaint();
     repaint (getLocalBounds().removeFromTop (44));
 }
@@ -702,19 +839,27 @@ void ClipEditor::resized()
     header.removeFromRight (4);
     expandButton.setBounds (header.removeFromRight (48));
     header.removeFromRight (10);
-    const std::array<LedButton*, 11> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
-                                               &undoButton, &freezeButton, &generateButton, &gridButton, &expressionButton, &lanesButton };
+    const std::array<LedButton*, 12> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
+                                               &undoButton, &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton,
+                                               &expressionButton, &lanesButton };
     const int width = juce::jmin (100, header.getWidth() / (int) buttons.size());
     roll.repaint();
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
     roll.setBounds (b);
+    layoutOverlays();
     if (needsCentring)
         centreViewOnNotes();
 }
 
 //==============================================================================
 // PianoRoll
+
+juce::Rectangle<float> ClipEditor::PianoRoll::lengthHandle() const
+{
+    const float x = xForBeat (owner.length());
+    return { x - 9.0f, rollArea().getY(), 18.0f, 26.0f };
+}
 
 float ClipEditor::PianoRoll::xForBeat (double beat) const
 {
@@ -1122,6 +1267,21 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
     }
 
+    // The handle to change the length, at the top of the end line
+    {
+        const auto handle = lengthHandle();
+        if (handle.getRight() > area.getX() && handle.getX() < area.getRight())
+        {
+            juce::Graphics::ScopedSaveState saved (g);
+            g.reduceClipRegion (area.toNearestInt());
+            g.setColour (drag == Drag::clipLength ? ShepherdColours::white : colour);
+            g.fillRoundedRectangle (handle, 4.0f);
+            g.setColour (ShepherdColours::black.withAlpha (0.6f));
+            for (float dx : { -3.0f, 0.0f, 3.0f })
+                g.drawVerticalLine ((int) (handle.getCentreX() + dx), handle.getY() + 7.0f, handle.getBottom() - 7.0f);
+        }
+    }
+
     // Notes (velocity: opacity; chance below 100%: outlined)
     {
         juce::Graphics::ScopedSaveState saved (g);
@@ -1184,7 +1344,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     }
 
     // The value of the point being moved
-    if ((drag == Drag::expressionPoint || drag == Drag::lanePoint) && dragged && dragText.isNotEmpty())
+    if ((drag == Drag::expressionPoint || drag == Drag::lanePoint || drag == Drag::clipLength) && dragged && dragText.isNotEmpty())
     {
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         const auto box = juce::Rectangle<float> (70.0f, 20.0f).withCentre (dragTextPosition.translated (0.0f, -28.0f)).constrainedWithin (getLocalBounds().toFloat());
@@ -1223,6 +1383,15 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     dragText.clear();
     if (e.position.x < keyboardWidth)
         return;
+    // The clip's length: its handle
+    if (lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
+    {
+        drag = Drag::clipLength;
+        lengthDragWasFit = owner.viewScale <= 0.0;
+        owner.viewScale = owner.viewLength();  // The view stays while dragging
+        repaint();
+        return;
+    }
     // The automation lane: move a point, or add one with a tap
     if (const auto lane = owner.getShownLane(); lane.has_value() && laneArea().contains (e.position))
     {
@@ -1283,10 +1452,22 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
             repaint();
             return;
         case Drag::scroll:
+            // The content follows the finger
             owner.viewStart = juce::jmax (0.0, dragViewStart - deltaBeats);
-            owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), dragLowestNote + deltaRows);
+            owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), dragLowestNote - deltaRows);
             repaint();
             return;
+        case Drag::clipLength:
+        {
+            // Whole beats, at least 1
+            const double newLength = juce::jmax (1.0, std::round (beatForX (e.position.x)));
+            if (newLength != owner.length())
+                owner.setLength (newLength);
+            dragText = lengthLabel (newLength, owner.meter());
+            dragTextPosition = { xForBeat (newLength), rollArea().getY() + 60.0f };
+            repaint();
+            return;
+        }
         case Drag::move:
         {
             const double start = juce::jmax (0.0, owner.snap (dragNote.timestamp + deltaBeats));
@@ -1330,6 +1511,14 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
     const auto finishedDrag = drag;
     drag = Drag::none;
+    if (finishedDrag == Drag::clipLength)
+    {
+        if (lengthDragWasFit)
+            owner.viewScale = 0.0;  // Fit the clip again (with its new length)
+        dragText.clear();
+        owner.update();
+        return;
+    }
     if (finishedDrag == Drag::expressionPoint || finishedDrag == Drag::lanePoint)
     {
         repaint();  // Without the value
@@ -1422,9 +1611,9 @@ void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 
 void ClipEditor::PianoRoll::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
-    const float sign = wheel.isReversed ? -1.0f : 1.0f;
-    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) (wheel.deltaX * sign) * owner.viewLength() * 0.5);
-    owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), owner.lowestNote + juce::roundToInt (wheel.deltaY * sign * 20.0f));
+    // As a Viewport (the deltas already follow the system's scrolling direction)
+    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) wheel.deltaX * owner.viewLength() * 0.5);
+    owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), owner.lowestNote + juce::roundToInt (wheel.deltaY * 20.0f));
     repaint();
 }
 

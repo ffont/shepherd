@@ -10,13 +10,24 @@
     The button next to Close expands the editor up to right below the track
     buttons (as the keyboard's Grid), and collapses it back.
 
-    - Clip (knobs): clip of the track, length, quantization, BPM multiplier,
-      view scale, grid, note offset. Header: play/stop, record, double, clear,
-      undo, quantize, generate.
-    - Note (knobs, when a note is selected): note, start, duration, micro time,
-      chance, velocity.
-    - Generator (knobs, "Generate" button): algorithm (Rnd, Rnd+) and its
-      parameters; tap the first knob to replace the sequence with a new one.
+    - Clip (Push 2 knobs): clip of the track, length, quantization, BPM
+      multiplier, view scale, grid, note offset. Header: play/stop, record,
+      double, clear, undo, quantize, freeze, generate, grid, BPM multiplier,
+      expression, lanes.
+    - Note (Push 2 knobs, when a note is selected): note, start, duration,
+      micro time, chance, velocity.
+    - Generator (knobs, also the app's, "Generate" button): algorithm (Rnd,
+      Rnd+) and its parameters; tap the first knob to replace the sequence
+      with a new one.
+
+    In the app the knobs keep controlling the track's instrument (except with
+    the generator): the editor has its own controls. The handle at the top of
+    the clip's end line changes its length (drag it; the view fits the clip
+    with a bar more, to make it longer). The zoom buttons (top right of the
+    piano roll) zoom in and out in time, and fit the clip. With a note
+    selected, a row of controls at the bottom of the piano roll changes its
+    velocity, chance and micro time (drag them sideways; double tap: the
+    default).
 
     With a Push 2, its pads are a step editor of the clip (as the Python
     controller's clip edit mode): 8 notes (rows) by 8 steps of the grid
@@ -67,10 +78,14 @@ public:
     /** Freeze or unfreeze the clip (see TrackAudioEngine::freezeClip). */
     std::function<void (int track, int scene)> onFreeze;
     int getTrack() const { return track; }
+    /** Selects the clip's first note (none if it has no notes). */
+    void selectFirstNote() { const auto notes = ClipInfo::getNoteEvents (clipState()); selectNote (notes.empty() ? juce::String() : notes.front().uuid); update(); }
     int getScene() const { return scene; }
 
     void update() override;
     bool usesKnobs() const override { return true; }
+    /** Whether the app's knobs control the editor (the generator); otherwise they keep controlling the instrument. */
+    bool usesAppKnobs() const { return mode == Mode::generator; }
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTapped (int knob) override;
@@ -92,6 +107,26 @@ public:
 
 private:
     enum class Mode { clip, note, generator };
+
+    /** A value of the selected note, changed by dragging sideways (double tap: its default). */
+    class NoteValueControl : public juce::Component
+    {
+    public:
+        NoteValueControl (juce::String titleToUse) : title (std::move (titleToUse)) {}
+        std::function<juce::String()> getText;
+        std::function<float()> getPosition;            // 0..1, the bar
+        std::function<void (float pixels)> onDrag;      // From the last drag position
+        std::function<void()> onReset;
+        void paint (juce::Graphics& g) override;
+        void mouseDown (const juce::MouseEvent& e) override { lastX = e.position.x; }
+        void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e.position.x - lastX); lastX = e.position.x; repaint(); }
+        void mouseDoubleClick (const juce::MouseEvent&) override { if (onReset) onReset(); repaint(); }
+        juce::Colour colour = ShepherdColours::orange;
+    private:
+        juce::String title;
+        float lastX = 0.0f;
+    };
+    void zoom (double factor);
 
     class PianoRoll : public juce::Component
     {
@@ -140,7 +175,9 @@ private:
         const NoteEvent* noteAt (juce::Point<float> position) const;
 
         ClipEditor& owner;
-        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint };
+        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength };
+        juce::Rectangle<float> lengthHandle() const;  // At the top of the clip's end line
+        bool lengthDragWasFit = false;
         Drag drag = Drag::none;
         enum class Add { none, expressionPoint, lanePoint };
         Add addOnTap = Add::none;           // A tap adds a point (next to the selected note, or on the lane)
@@ -218,6 +255,10 @@ private:
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton expandButton { "Expand", Icon::expand };
+    LedButton bpmMultiplierButton { "BPM" };
+    LedButton zoomOutButton { "-" }, zoomFitButton { "Fit" }, zoomInButton { "+" };  // Over the piano roll
+    NoteValueControl velocityControl { "Velocity" }, chanceControl { "Chance" }, uTimeControl { "uTime" };  // Selected note
+    void layoutOverlays();
     static inline bool expanded = false;  // Kept while the app runs (for the next clip editor)
 
 public:
