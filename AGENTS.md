@@ -1,0 +1,144 @@
+# Notes for agents working on Shepherd
+
+Shepherd is a JUCE (v9) standalone app for macOS and iPad: a clip sequencer (MIDI and audio) with a native UI that
+follows the Push 2 controller. See [README.md](README.md) for what it does. This file has the details useful when
+changing it.
+
+## Rules
+
+- **Never commit `Shepherd/Source/freesound/FreesoundApiKey.h`** (git-ignored; it has the Freesound API credentials)
+  and don't print its contents. `FreesoundApiKey.example.h` documents it.
+- The state is modified **only on the message thread**. The audio thread and the message thread share the audio
+  engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it while it renders a block, the
+  message thread while it changes engine objects (actions, timers, plugin swaps), or reads what the audio thread
+  writes. After threading changes, run the ThreadSanitizer build with the stress hook (below).
+- Keep the UI working on both macOS and iPad (touch: long press stands for right click, no hover, multitouch).
+- Comments and docs: plain, short sentences that say what the code does (see the file headers in `Source/ui`).
+- Commit messages end with a `Co-Authored-By:` line for the agent.
+
+## Layout
+
+```
+Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
+  Source/                  Sequencer (state, actions, WebSocket server), Track, Clip, AudioClip, HardwareDevice,
+                           TrackAudioEngine (instruments, effects, audio clips, mixing), Expression (MPE curves),
+                           MpeConverter, MusicalContext, Playhead, defines_shepherd.h (state IDs, action addresses)
+  Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor, TrackPanel,
+                           MixerPanel, KeyboardPanel, SetupPanel, FreesoundPanel, DefinitionEditor, AboutPanel,
+                           ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
+  Source/push/             Push 2 support (protocol, display renderer, simulator window on macOS)
+  Source/freesound/        Freesound client and OAuth login
+  Source/common/           Fifo (SPSC queue), ReleasePool, ValueTreeObjectList
+  Source/ios/              iPad-only code (audio file picker)
+  Resources/               Icon (make_icon.py), Push 2 simulator page, images
+  3rdParty/                JUCE (submodule), Signalsmith Stretch, Simple-WebSocket-Server, asio (WebSocket builds)
+  build_ios.sh             iPad build (Xcode project, simulator or device)
+  Builds/, RaspberryPi/,
+  Shepherd.jucer           Legacy (Projucer builds of the old backend)
+pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests)
+legacy/                    The old README and the Python Push 2 controller (no longer maintained)
+docs/                      Screenshots (docs/app: the app)
+```
+
+## Building
+
+```bash
+git submodule update --init Shepherd/3rdParty/JUCE
+cd Shepherd
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug     # Run cmake -S again after adding source files
+cmake --build build --target Shepherd
+open build/Shepherd_artefacts/Debug/Shepherd.app
+
+./build_ios.sh --simulator --install                      # iPad simulator (booted)
+TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUILD_DIR sets the build folder)
+```
+
+CMake options: `SHEPHERD_WS_SERVER` (off; the WebSocket server for pyshepherd, needs OpenSSL:
+`-DOPENSSL_ROOT_DIR=$(brew --prefix openssl)`), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off to sign with free accounts or
+wildcard profiles, without third-party AUv3s).
+
+To install a macOS build over the one in `/Applications`, quit Shepherd, replace the bundle (`ditto`) and sign it
+ad hoc (`codesign --force --deep -s - /Applications/Shepherd.app`).
+
+## State and actions
+
+The state is a `juce::ValueTree` (IDs in `defines_shepherd.h` and `TrackAudioIDs` in `TrackAudioEngine.h`):
+
+```
+STATE (settings)
+  HARDWARE_DEVICES > HARDWARE_DEVICE          MIDI devices (hardwareDevices.json)
+  SESSION (tempo, meter, scene names...)
+    TRACK
+      CLIP > SEQUENCE_EVENT                   type 0 MIDI, 1 note, 2 automation lane
+      TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, effects
+```
+
+- Changes go through actions (`Sequencer::performAction`, addresses `ACTION_ADDRESS_*` in `defines_shepherd.h`), the
+  same ones external controllers send over WebSocket (`/clip/editSequence` takes JSON: addEvent, editEvent,
+  removeEvent, removeEvents).
+- Session edits are undoable (snapshots, `Sequencer::commitSessionEdit`); volatile properties (playback, recording,
+  plugin states) are left out (`isVolatileProperty`).
+- Note expression (`Expression.h`): `pressure`, `slide` and `glide` curves on notes as `time:value` points; lanes are
+  type 2 events with a `controller` (`cc<n>`, `pitchBend`, `channelPressure`) and `points`.
+- Plugin states are stored in the session when it is saved.
+- Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): sessions, `hardwareDevices.json`,
+  `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`.
+
+With the WebSocket server, every state change is broadcast to the controllers as `/state_update` messages
+(`propertyChanged`, `addedChild`, `removedChild`; a node without a uuid, `TRACK_AUDIO`, is named by its parent's) and
+the full state is sent on `/get_state`. Keep pyshepherd in step when the state or the actions change.
+
+## Debug hooks (environment variables, macOS)
+
+Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
+
+- `SHEPHERD_DEBUG_DEMO=1`: fills some clips with notes, plays scene 1 and starts the transport.
+- `SHEPHERD_DEBUG_SNAPSHOT=<png>`: renders the UI to a PNG and quits, after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms (default
+  3000), at `SHEPHERD_DEBUG_SNAPSHOT_SCALE` (default 1). The Push 2 display is saved too, as `<name>-push2.png`. This
+  is how to check UI changes (and to take the screenshots in `docs/app`, at scale 2).
+- `SHEPHERD_DEBUG_PAGE=setup`, `SHEPHERD_DEBUG_MIXER=1`, `SHEPHERD_DEBUG_KEYBOARD=keys|4x4|16x8`: open those.
+- `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` (from 1): the clip editor; `SHEPHERD_DEBUG_EDIT_CLIP_STEPS=1` in step
+  view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times, `SHEPHERD_DEBUG_EDIT_CLIP_NOTE` selects a note.
+- `SHEPHERD_DEBUG_TRACK_PANEL=<track>`: the track panel; `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>|synth`,
+  `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
+  `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
+- `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|assign`: a long-press menu or the tempo popup.
+- `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor.
+- `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
+- `SHEPHERD_DEBUG_FREESOUND=<query>` (and `SHEPHERD_DEBUG_FREESOUND_SELECT=1|random`), `SHEPHERD_DEBUG_AUDIO_FILE`,
+  `SHEPHERD_DEBUG_AUDIO_STRETCH`: audio clips and Freesound.
+- `SHEPHERD_DEBUG_UNDO_TEST=1`, `SHEPHERD_DEBUG_FREEZE_TEST=1`, `SHEPHERD_DEBUG_AUTOMATION_TEST=1` (with the demo):
+  print what they check.
+- `SHEPHERD_DEBUG_STRESS=1`: random actions every 20 ms (`SHEPHERD_DEBUG_STRESS_SEED` sets the seed).
+
+They are read in `ShepherdUI::setUpDebugHooks` (the full list is in its comment). For a one-off check, add a temporary
+hook there and remove it before committing.
+
+## Testing
+
+There are no C++ unit tests: check changes by building, with the debug hooks and snapshots, and with
+ThreadSanitizer after threading changes:
+
+```bash
+cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+      -DCMAKE_C_FLAGS="-fsanitize=thread" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+cmake --build build-tsan --target Shepherd
+SHEPHERD_DEBUG_STRESS=1 SHEPHERD_DEBUG_DEMO=1 SHEPHERD_DEBUG_SNAPSHOT=/tmp/s.png SHEPHERD_DEBUG_SNAPSHOT_DELAY=60000 \
+      ./build-tsan/Shepherd_artefacts/Debug/Shepherd.app/Contents/MacOS/Shepherd 2>&1 | grep -A30 ThreadSanitizer
+```
+
+pyshepherd's tests (from the repository root; they need only `pytest`, plus `websocket-client` for the live ones):
+
+```bash
+python -m pytest pyshepherd/tests
+```
+
+They build pyshepherd's objects from a fixture state, apply updates in the backend's wire format, and check the
+messages it sends against the addresses in `defines_shepherd.h`. The tests in `test_live.py` run against a running
+Shepherd built with `-DSHEPHERD_WS_SERVER=ON` (e.g. started with `SHEPHERD_DEBUG_DEMO=1`; `SHEPHERD_WS_PORT`, default
+8126) and are skipped if none is running; they change the session and put it back.
+
+## Licenses
+
+Shepherd is MIT. Anything added from elsewhere must have a compatible license, and be listed in the License section
+of the README and in the licenses of the About panel (`Source/ui/AboutPanel.h`).
