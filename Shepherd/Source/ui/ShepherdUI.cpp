@@ -436,6 +436,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     meterLabel.setInterceptsMouseClicks (true, false);
     meterLabel.onTap = [this] { showTempoPopup(); };
     addChildComponent (toast);
+    addAndMakeVisible (loadMeter);
+    loadMeter.getCpu = [this] { return audioEngine != nullptr ? audioEngine->getDeviceManager().getCpuUsage() : 0.0; };
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
     if (audioEngine != nullptr)
@@ -507,7 +509,9 @@ void ShepherdUI::resized()
     // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
     auto info = right.removeFromTop (b.getY() - right.getY());
     {
-        // The session (number and name, on up to two lines) and its Save button below, above the tempo
+        // The app's load, then the session (number and name, on up to two lines) and its Save button below, above the tempo
+        loadMeter.setBounds (info.removeFromTop (14));
+        info.removeFromTop (2);
         sessionTitleView.setBounds (info.removeFromTop (juce::jlimit (30, 36, info.getHeight() / 5)));
         saveButton.setBounds (info.removeFromTop (juce::jlimit (22, 28, info.getHeight() / 6)).reduced (0, 1));
         info.removeFromTop (2);

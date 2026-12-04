@@ -310,6 +310,24 @@ protected:
 /** A label that can be tapped. */
 /** The session's title: its number (bold, with a dot if modified) followed by its name (dimmer), wrapped on up to
     two lines (smaller if it doesn't fit). Tap: onTap. */
+/** The app's load, small and on one line: the CPU of the audio processing (a bar and its percentage, red when high) and
+    the memory the app uses. Updated twice a second. */
+class LoadMeter : public juce::Component,
+                  private juce::Timer
+{
+public:
+    LoadMeter() { setInterceptsMouseClicks (false, false); startTimerHz (2); }
+    std::function<double()> getCpu;  // 0..1
+    /** The memory the app uses (as the system counts it), in bytes (0 if unknown). */
+    static juce::int64 getMemoryUsage();
+    void paint (juce::Graphics& g) override;
+
+private:
+    void timerCallback() override;
+    float cpu = 0.0f;
+    juce::int64 memory = 0;
+};
+
 class SessionTitle : public juce::Component
 {
 public:

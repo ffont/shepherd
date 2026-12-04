@@ -7,6 +7,9 @@
 */
 
 #include "ShepherdWidgets.h"
+#if JUCE_MAC || JUCE_IOS
+ #include <mach/mach.h>
+#endif
 
 using namespace ShepherdUIHelpers;
 
@@ -592,4 +595,54 @@ void TrackButton::timerCallback()
         else if (onLongPress)
             onLongPress();
     }
+}
+
+//==============================================================================
+// LoadMeter
+
+juce::int64 LoadMeter::getMemoryUsage()
+{
+   #if JUCE_MAC || JUCE_IOS
+    // The physical footprint (as Xcode and the Activity Monitor show it)
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info (mach_task_self(), TASK_VM_INFO, (task_info_t) &info, &count) == KERN_SUCCESS)
+        return (juce::int64) info.phys_footprint;
+   #endif
+    return 0;
+}
+
+void LoadMeter::timerCallback()
+{
+    const float newCpu = getCpu != nullptr ? (float) juce::jlimit (0.0, 1.0, getCpu()) : 0.0f;
+    const auto newMemory = getMemoryUsage();
+    if (std::abs (newCpu - cpu) >= 0.005f || newMemory / (1024 * 1024) != memory / (1024 * 1024))
+    {
+        cpu = newCpu;
+        memory = newMemory;
+        repaint();
+    }
+}
+
+void LoadMeter::paint (juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat().withTrimmedLeft (2.0f);
+    const auto font = juce::Font (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setFont (font);
+    // Memory on the right
+    const auto memoryText = memory > 0 ? juce::String (juce::roundToInt ((double) memory / (1024.0 * 1024.0))) + " MB" : juce::String();
+    auto memoryArea = area.removeFromRight ((float) juce::GlyphArrangement::getStringWidthInt (font, memoryText) + 6.0f);
+    g.setColour (ShepherdColours::dimText);
+    g.drawText (memoryText, memoryArea, juce::Justification::centredRight, false);
+    // CPU: its name, a bar and the percentage
+    g.drawText ("CPU", area.removeFromLeft ((float) juce::GlyphArrangement::getStringWidthInt (font, "CPU") + 4.0f), juce::Justification::centredLeft, false);
+    const auto colour = cpu >= 0.8f ? ShepherdColours::red : cpu >= 0.5f ? ShepherdColours::orange : ShepherdColours::green;
+    const auto percentText = juce::String (juce::roundToInt (cpu * 100.0f)) + "%";
+    g.setColour (cpu >= 0.8f ? ShepherdColours::red : ShepherdColours::dimText);
+    g.drawText (percentText, area.removeFromRight ((float) juce::GlyphArrangement::getStringWidthInt (font, percentText) + 4.0f), juce::Justification::centredRight, false);
+    const auto bar = area.withSizeKeepingCentre (area.getWidth(), 5.0f);
+    g.setColour (ShepherdColours::grayLight.withAlpha (0.35f));
+    g.fillRoundedRectangle (bar, 2.0f);
+    g.setColour (colour);
+    g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.0f, bar.getWidth() * cpu)), 2.0f);
 }
