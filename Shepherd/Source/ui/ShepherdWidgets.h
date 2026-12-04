@@ -310,6 +310,46 @@ protected:
 /** A label that can be tapped. */
 /** The session's title: its number (bold, with a dot if modified) followed by its name (dimmer), wrapped on up to
     two lines (smaller if it doesn't fit). Tap: onTap. */
+/** The app's name ("Shepherd" in Futura, as wide as the component) above the Rita & Aurora hens. Tap: onTap. */
+class ShepherdLogo : public juce::Component
+{
+public:
+    explicit ShepherdLogo (juce::Image hensToUse) : hens (hensToUse) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    std::function<void()> onTap;
+    /** The height of the name for a width. */
+    static float nameHeight (float width) { return width * 0.26f; }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().toFloat();
+        const float alpha = isMouseButtonDown() ? 0.6f : 1.0f;
+        auto nameArea = area.removeFromTop (nameHeight (area.getWidth()));
+        // The font size that makes the name as wide as the component
+        auto font = juce::Font (juce::FontOptions ("Futura", 20.0f, juce::Font::plain));
+        const float width = juce::GlyphArrangement::getStringWidth (font, "Shepherd");
+        if (width > 0.0f)
+            font = font.withHeight (20.0f * nameArea.getWidth() / width);
+        g.setFont (font);
+        g.setColour (ShepherdColours::white.withAlpha (alpha));
+        g.drawText ("Shepherd", nameArea, juce::Justification::centred, false);
+        if (hens.isValid())
+        {
+            g.setOpacity (0.85f * alpha);
+            g.drawImage (hens, area.reduced (0.0f, 2.0f), juce::RectanglePlacement::centred);
+        }
+    }
+    void mouseDown (const juce::MouseEvent&) override { repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        repaint();
+        if (getLocalBounds().contains (e.getPosition()) && onTap)
+            onTap();
+    }
+
+private:
+    juce::Image hens;
+};
+
 /** The app's load, small and on one line: the CPU of the audio processing (a bar and its percentage, red when high) and
     the memory the app uses. Updated twice a second. */
 class LoadMeter : public juce::Component,

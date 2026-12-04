@@ -2,93 +2,61 @@
   ==============================================================================
 
     ReleasePool.h
-    Created: 8 Jun 2022 7:09:24pm
-    Author:  Frederic Font Corbera
+
+    Keeps reference counted objects alive until no one else uses them, and
+    then releases them on the message thread: so that an object handed to the
+    audio thread is never deleted there (when the audio thread drops it, the
+    pool still holds it). Objects can be added from any thread (from other
+    threads than the message thread, through a lock-free queue); every second
+    the pool releases the ones it is the only holder of.
 
   ==============================================================================
 */
-
-// Code adapted from https://github.com/matkatmusic/AudioFilePlayer/blob/91fdf80192135096b044c9d4070f8b3055ee1672/Source/PluginProcessor.h
 
 #pragma once
 
 #include <JuceHeader.h>
 #include "Fifo.h"
 
-
-template<typename ReferenceCountedType>
-struct ReleasePool : juce::Timer
+template <typename ObjectType>
+class ReleasePool : private juce::Timer
 {
-    ReleasePool()
+public:
+    using Ptr = typename ObjectType::Ptr;
+
+    ReleasePool() { startTimer (1000); }
+    ~ReleasePool() override { stopTimer(); }
+
+    void add (Ptr object)
     {
-        deletionPool.reserve(5000);
-        startTimer(1 * 1000);
-    }
-    
-    ~ReleasePool() override
-    {
-        stopTimer();
-    }
-    
-    using Ptr = typename ReferenceCountedType::Ptr;
-    
-    void add(Ptr ptr)
-    {
-        if( ptr == nullptr )
+        if (object == nullptr)
             return;
-        
-        if( juce::MessageManager::getInstance()->isThisTheMessageThread() )
-        {
-            addIfNotAlreadyThere(ptr);
-        }
-        else
-        {
-            if( fifo.push(ptr) )
-            {
-                successfullyAdded.set(true);
-            }
-            else
-            {
-                jassertfalse;
-            }
-        }
+        if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+            keep (std::move (object));
+        else if (! pending.push (object))
+            jassertfalse;  // The queue is full: the timer is not keeping up
     }
-    
+
+private:
+    void keep (Ptr object)
+    {
+        for (const auto& kept : objects)
+            if (kept.get() == object.get())
+                return;
+        objects.push_back (std::move (object));
+    }
+
     void timerCallback() override
     {
-        if( successfullyAdded.compareAndSetBool(false, true))
-        {
-            Ptr ptr;
-            while( fifo.pull(ptr) )
-            {
-                addIfNotAlreadyThere(ptr);
-                ptr = nullptr;
-            }
-        }
-        
-        deletionPool.erase(std::remove_if(deletionPool.begin(),
-                                          deletionPool.end(),
-                                          [](const auto& ptr)
-                                          {
-                                              return ptr->getReferenceCount() <= 1;
-                                          }),
-                           deletionPool.end());
+        Ptr object;
+        while (pending.pull (object))
+            keep (std::move (object));
+        object = nullptr;
+        // Released here (on the message thread) when the pool is their only holder
+        objects.erase (std::remove_if (objects.begin(), objects.end(), [] (const Ptr& kept) { return kept->getReferenceCount() <= 1; }),
+                       objects.end());
     }
-private:
-    Fifo<Ptr, 512> fifo;
-    std::vector<Ptr> deletionPool;
-    juce::Atomic<bool> successfullyAdded { false };
-    
-    void addIfNotAlreadyThere(Ptr ptr)
-    {
-        auto found = std::find_if(deletionPool.begin(),
-                                  deletionPool.end(),
-                                  [ptr](const auto& elem)
-                                  {
-                                      return elem.get() == ptr.get();
-                                  });
-        
-        if( found == deletionPool.end() )
-            deletionPool.push_back(ptr);
-    }
+
+    Fifo<Ptr, 512> pending;
+    std::vector<Ptr> objects;
 };

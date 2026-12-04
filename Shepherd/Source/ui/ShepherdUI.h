@@ -305,7 +305,7 @@ private:
     std::unique_ptr<FreesoundPanel> freesoundPanel;
     /** Editing an output device's definition (its controls: names and MIDI CCs), from Setup. */
     std::unique_ptr<DefinitionEditor> definitionEditor;
-    juce::ImageButton logoButton;              // Rita & Aurora, above Setup: the About panel
+    ShepherdLogo logoButton { juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize) };  // Above Setup: the About panel
     std::unique_ptr<AboutPanel> aboutPanel;
     void showAbout();
     void showDefinitionEditor (const juce::String& deviceName);

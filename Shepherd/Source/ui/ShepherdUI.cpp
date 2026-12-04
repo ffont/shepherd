@@ -456,13 +456,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     meterLabel.setColour (juce::Label::textColourId, ShepherdColours::grayLight);
     meterLabel.setInterceptsMouseClicks (true, false);
     meterLabel.onTap = [this] { showTempoPopup(); };
-    {
-        const auto logo = juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize);
-        logoButton.setImages (false, true, true, logo, 0.75f, {}, logo, 1.0f, {}, logo, 0.5f, {});
-        logoButton.setTooltip ("About Shepherd");
-        logoButton.onClick = [this] { showAbout(); };
-        addAndMakeVisible (logoButton);
-    }
+    logoButton.onTap = [this] { showAbout(); };
+    addAndMakeVisible (logoButton);
     addChildComponent (toast);
     addAndMakeVisible (loadMeter);
     loadMeter.getCpu = [this] { return audioEngine != nullptr ? audioEngine->getDeviceManager().getCpuUsage() : 0.0; };
@@ -554,7 +549,11 @@ void ShepherdUI::resized()
         sceneButtons[(size_t) i].setBounds (juce::Rectangle<int> (right.getX(), b.getY() + (int) (rowHeight * (float) i), right.getWidth(), (int) rowHeight).reduced (0, 3));
 
     // Left column: the Rita & Aurora logo (About), then 12 buttons (Undo and Redo share one place)
-    logoButton.setBounds (left.removeFromTop (juce::jlimit (30, 46, left.getHeight() / 18)).withSizeKeepingCentre (left.getWidth(), juce::jlimit (30, 46, left.getHeight() / 18) - 4));
+    {
+        // The name (as wide as the column) and the hens below
+        const int logoHeight = (int) ShepherdLogo::nameHeight ((float) left.getWidth()) + juce::jlimit (48, 80, left.getHeight() / 11);
+        logoButton.setBounds (left.removeFromTop (logoHeight));
+    }
     left.removeFromTop (gap);
     std::array<LedButton*, 12> leftButtons { &setupButton, &mixerButton, &undoButton, &clearButton, &doubleButton,
                                              &quantizeButton, &duplicateButton, &keysButton, &metronomeButton,

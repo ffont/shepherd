@@ -2,59 +2,64 @@
   ==============================================================================
 
     Fifo.h
-    Created: 8 Jun 2022 7:09:10pm
-    Author:  Frederic Font Corbera
+
+    A lock-free queue of up to Capacity items between one thread that pushes
+    and another that pulls (e.g. the message thread and the audio thread). Its
+    items are copied in when pushed and moved out when pulled (so the queue
+    keeps no reference to what it handed over).
 
   ==============================================================================
 */
 
-// Code inspired from https://github.com/matkatmusic/SimpleMultiBandComp/blob/master/Source/DSP/Fifo.h (GPLv3 license)
-
 #pragma once
 
-#include <JuceHeader.h>
+#include <array>
+#include <atomic>
+#include <cstddef>
 
-template<typename T, size_t Size = 30>
-struct Fifo
+template <typename T, size_t Capacity = 30>
+class Fifo
 {
-    size_t getSize() const noexcept { return Size; }
-    
-    bool push(const T& t)
+public:
+    static constexpr size_t getSize() noexcept { return Capacity; }
+
+    /** Adds an item (producer thread). Returns false if the queue is full. */
+    bool push (const T& item)
     {
-        auto write = fifo.write(1);
-        if( write.blockSize1 > 0 )
-        {
-            size_t index = static_cast<size_t>(write.startIndex1);
-            buffer[index] = t;
-            return true;
-        }
-        
-        return false;
+        const auto tail = writeIndex.load (std::memory_order_relaxed);
+        const auto next = advance (tail);
+        if (next == readIndex.load (std::memory_order_acquire))
+            return false;
+        slots[tail] = item;
+        writeIndex.store (next, std::memory_order_release);
+        return true;
     }
-    
-    bool pull(T& t)
+
+    /** Takes the oldest item (consumer thread). Returns false if the queue is empty. */
+    bool pull (T& item)
     {
-        auto read = fifo.read(1);
-        if( read.blockSize1 > 0 )
-        {
-            t = buffer[static_cast<size_t>(read.startIndex1)];
-            return true;
-        }
-        
-        return false;
+        const auto head = readIndex.load (std::memory_order_relaxed);
+        if (head == writeIndex.load (std::memory_order_acquire))
+            return false;
+        item = std::move (slots[head]);
+        slots[head] = T();
+        readIndex.store (advance (head), std::memory_order_release);
+        return true;
     }
-    
+
     int getNumAvailableForReading() const
     {
-        return fifo.getNumReady();
-    }
-    
-    int getAvailableSpace() const
-    {
-        return fifo.getFreeSpace();
+        const auto head = readIndex.load (std::memory_order_acquire), tail = writeIndex.load (std::memory_order_acquire);
+        return (int) ((tail + numSlots - head) % numSlots);
     }
 
+    int getAvailableSpace() const { return (int) Capacity - getNumAvailableForReading(); }
+
 private:
-    juce::AbstractFifo fifo { Size };
-    std::array<T, Size> buffer;
+    // One slot more than the capacity: the read and write indices are equal only when the queue is empty
+    static constexpr size_t numSlots = Capacity + 1;
+    static constexpr size_t advance (size_t index) noexcept { return (index + 1) % numSlots; }
+
+    std::array<T, numSlots> slots {};
+    std::atomic<size_t> readIndex { 0 }, writeIndex { 0 };
 };
