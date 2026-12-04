@@ -48,15 +48,40 @@ void EncoderKnob::mouseDown (const juce::MouseEvent& e)
     lastY = e.position.y;
     accumulated = 0.0f;
     dragged = false;
+    longPressed = false;
+    if (e.mods.isPopupMenu())
+    {
+        longPressed = true;  // A right click: as a long press (no tap, no turning)
+        if (onLongPress)
+            onLongPress();
+        return;
+    }
+    if (onLongPress)
+        startTimer ((int) (LedButton::longPressSeconds * 1000.0));
+}
+
+void EncoderKnob::timerCallback()
+{
+    stopTimer();
+    if (dragged)
+        return;
+    longPressed = true;
+    if (onLongPress)
+        onLongPress();
 }
 
 void EncoderKnob::mouseDrag (const juce::MouseEvent& e)
 {
     // Up increases, down decreases
+    if (longPressed)
+        return;
     accumulated += (lastY - e.position.y);
     lastY = e.position.y;
     if (e.getDistanceFromDragStart() > 4)
+    {
         dragged = true;
+        stopTimer();
+    }
     while (std::abs (accumulated) >= pixelsPerStep)
     {
         const int increment = accumulated > 0.0f ? 1 : -1;
@@ -67,7 +92,8 @@ void EncoderKnob::mouseDrag (const juce::MouseEvent& e)
 
 void EncoderKnob::mouseUp (const juce::MouseEvent&)
 {
-    if (! dragged && onTap)
+    stopTimer();
+    if (! dragged && ! longPressed && onTap)
         onTap();
 }
 

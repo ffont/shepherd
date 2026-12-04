@@ -51,7 +51,9 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (instrumentMpe)      // Whether the instrument plugin receives MPE (see MpeConverter)
     DECLARE_TRACK_AUDIO_ID (shownParameters)    // Old: the plugin parameters chosen to be shown (now all are, in pages)
     DECLARE_TRACK_AUDIO_ID (parameterPage)      // The page (of 8) of a plugin's parameters shown (instrument or effect plugin)
-    DECLARE_TRACK_AUDIO_ID (masterKnobs)        // The parameters assigned to the 8 knobs at the top ("|"-separated controllers; "": the default)
+    DECLARE_TRACK_AUDIO_ID (masterKnobs)        // The parameters assigned to the 8 knobs at the top ("|"-separated controllers; "": none)
+    DECLARE_TRACK_AUDIO_ID (masterKnobNames)    // Their names, if renamed ("|"-separated; "": the parameter's)
+    DECLARE_TRACK_AUDIO_ID (masterKnobsSource)  // What they started from (see TrackControllers::getSourceSignature)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
     DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "eq", "delay", "reverb", "drive", "compressor", "plugin"
     DECLARE_TRACK_AUDIO_ID (bypassed)
@@ -256,14 +258,20 @@ public:
     /** Sets a parameter by its controller (0..1), as its knob in the track panel does (automation recording included). */
     void setControllerValue (int trackIndex, const juce::String& controller, float normalisedValue);
 
-    /** The 8 knobs at the top: a parameter assigned to each (a controller; "" if none: the default). A parameter is
-        assigned to one knob at most (assigning it moves it). */
+    /** The 8 knobs at the top (master knobs): the parameter assigned to each (a controller; "" if none). A parameter is
+        assigned to one knob at most (assigning it moves it). Assigning one clears the knob's name. */
     juce::String getMasterKnob (int trackIndex, int knob);
     void setMasterKnob (int trackIndex, int knob, const juce::String& controller);
+    /** A name of the user's for a master knob ("" for the parameter's). */
+    juce::String getMasterKnobName (int trackIndex, int knob);
+    void setMasterKnobName (int trackIndex, int knob, const juce::String& name);
+    /** All the knobs at once (the first parameters of a new instrument; names cleared), and what they come from. */
+    void resetMasterKnobs (int trackIndex, const juce::StringArray& controllers, const juce::String& sourceSignature);
+    juce::String getMasterKnobsSignature (int trackIndex);
     /** The knob a parameter is assigned to (-1 if none). */
     int getMasterKnobOf (int trackIndex, const juce::String& controller);
     /** The default parameters of the knobs (the first 8 it finds): the instrument plugin's, the test synth's or, for
-        tracks without them, the ones of the first effects. Empty for external devices (their definition's page). */
+        tracks without them, the ones of the first effects. Empty for external devices (see TrackControllers::getDefaults). */
     juce::StringArray getDefaultMasterControllers (int trackIndex);
 
     /** Input level (RMS dBFS of the last block) of a built-in effect, -100 if none. */

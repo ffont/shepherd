@@ -8,6 +8,7 @@
 
 #include "TrackPanel.h"
 #include "FxVisualizations.h"
+#include "TrackControllers.h"
 
 //==============================================================================
 // FloatingPanel
@@ -577,29 +578,10 @@ void TrackPanel::rebuildCards()
             {
                 const auto deviceName = current;
                 const auto& definition = deviceDefinitions->forDevice (deviceName);
-                auto* definitionBox = card->add (std::make_unique<juce::ComboBox>());
-                definitionBox->addItem ("Generic (CC 0-127)", 1);
-                juce::StringArray names;
-                for (const auto& d : deviceDefinitions->getAll())
-                {
-                    names.add (d.name);
-                    definitionBox->addItem (d.name + (d.controls.empty() ? " (no CCs)" : ""), names.size() + 1);
-                }
-                definitionBox->setSelectedId (definition.isGeneric() ? 1 : names.indexOf (definition.name) + 2, juce::dontSendNotification);
-                definitionBox->setTooltip ("Device definition (" + deviceDefinitions->getFolder().getFullPathName() + ")");
-                definitionBox->onChange = [this, definitionBox, names, deviceName]
-                {
-                    const int id = definitionBox->getSelectedId();
-                    juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), id, names, deviceName]
-                    {
-                        if (safe == nullptr)
-                            return;
-                        deviceDefinitions->assign (deviceName, id <= 1 ? juce::String() : names[id - 2]);
-                        rebuildCards();
-                    });
-                };
-                definitionRow.push_back (definitionBox);
-                definitionRow.push_back (card->add (makeButton ("New", [this, deviceName] { createDeviceDefinition (deviceName); })));
+                // Its definition is the device's (chosen in Setup > Hardware devices)
+                auto* definitionLabel = card->add (makeLabel ("Controls: " + (definition.isGeneric() ? juce::String ("generic CCs") : definition.name), 13.0f, ShepherdColours::white));
+                definitionLabel->setTooltip ("The device's definition (Setup > Hardware devices > Edit)");
+                definitionRow.push_back (definitionLabel);
                #if JUCE_MAC
                 if (! definition.isGeneric())
                     definitionRow.push_back (card->add (makeButton ("Show", [file = definition.file] { file.revealToUser(); })));
@@ -636,7 +618,8 @@ void TrackPanel::rebuildCards()
                 }
                 for (const auto* control : deviceDefinitions->getPageControls (deviceName))
                 {
-                    auto* slider = card->add (std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow));
+                    auto* slider = card->add (std::make_unique<AssignableSlider>());
+                    makeAssignable (*slider, "cc:" + juce::String (control->cc));
                     slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
                     slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
                     slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
@@ -655,7 +638,7 @@ void TrackPanel::rebuildCards()
                     slider->onValueChange = [this, slider, deviceName, cc = control->cc] { deviceDefinitions->sendValue (deviceName, cc, juce::roundToInt (slider->getValue())); };
                     // Tap the name to rename the control (in the definition's file)
                     auto* label = card->add (std::make_unique<TappableLabel>());
-                    label->setText (control->name + " (" + juce::String (control->cc) + ")", juce::dontSendNotification);
+                    label->setText (control->name + " (" + juce::String (control->cc) + ")" + knobSuffix ("cc:" + juce::String (control->cc)), juce::dontSendNotification);
                     label->setFont (juce::Font (juce::FontOptions (11.0f)));
                     label->setColour (juce::Label::textColourId, ShepherdColours::dimText);
                     label->setMinimumHorizontalScale (0.7f);
@@ -666,7 +649,7 @@ void TrackPanel::rebuildCards()
                         if (generic)
                         {
                             if (notify)
-                                notify ("Create a device definition (New) to name its controls");
+                                notify ("Choose a device definition in Setup > Hardware devices to name its controls");
                             return;
                         }
                         renameControl (deviceName, section, cc, name);
@@ -1235,7 +1218,7 @@ void TrackPanel::makeAssignable (juce::Slider& slider, const juce::String& contr
 void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component* target)
 {
     // "Assign to master knob 1-8" (one parameter per knob: it replaces the one there)
-    const auto info = engine.getControllerInfo (track, controller);
+    const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
     juce::PopupMenu menu;
     menu.setLookAndFeel (lookAndFeel.get());
     menu.addSectionHeader ("Assign " + (info.name.isNotEmpty() ? info.name : controller) + " to master knob");
@@ -1243,7 +1226,9 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
     for (int k = 0; k < 8; ++k)
     {
         const auto assigned = engine.getMasterKnob (track, k);
-        const auto assignedName = assigned.isNotEmpty() ? engine.getControllerInfo (track, assigned).name : juce::String();
+        auto assignedName = engine.getMasterKnobName (track, k);
+        if (assignedName.isEmpty() && assigned.isNotEmpty())
+            assignedName = TrackControllers::getInfo (engine, deviceDefinitions, track, assigned).name;
         menu.addItem ("Knob " + juce::String (k + 1) + (assignedName.isNotEmpty() && k != current ? "  (replaces " + assignedName + ")" : juce::String()),
                       true, k == current, [this, controller, k, name = info.name]
                       {
@@ -1286,29 +1271,6 @@ LedButton* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot> slot
         });
     };
     return button;
-}
-
-void TrackPanel::createDeviceDefinition (const juce::String& deviceName)
-{
-    if (deviceDefinitions == nullptr)
-        return;
-    // Its name (a copy of the device's definition, or the generic CCs, to edit in the file)
-    const auto device = deviceDefinitions->getDeviceState (deviceName);
-    auto* window = new juce::AlertWindow ("New device definition",
-                                          "A copy of the device's definition (or of the generic CCs) in " + deviceDefinitions->getFolder().getFullPathName()
-                                          + ". Edit the file to name its controls.", juce::MessageBoxIconType::NoIcon);
-    window->addTextEditor ("name", device.getProperty (ShepherdIDs::shortName, deviceName).toString(), "Name");
-    window->addButton ("Create", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([this, safe = juce::Component::SafePointer<TrackPanel> (this), window, deviceName] (int result)
-    {
-        if (safe == nullptr || result != 1)
-            return;
-        const auto name = deviceDefinitions->createFor (deviceName, window->getTextEditorContents ("name"));
-        if (notify)
-            notify (name.isNotEmpty() ? "Created device definition: " + name : juce::String ("Could not create the device definition"));
-        rebuildCards();
-    }), true);
 }
 
 void TrackPanel::renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name)

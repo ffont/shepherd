@@ -26,14 +26,17 @@ namespace ShepherdUIHelpers
 }
 
 
-/** An endless rotary encoder: dragging up/down (or the mouse wheel) sends increments, tapping it calls onTap. */
-class EncoderKnob : public juce::Component
+/** An endless rotary encoder: dragging up/down (or the mouse wheel) sends increments, tapping it calls onTap, a long
+    press (without turning it) or a right click onLongPress. */
+class EncoderKnob : public juce::Component,
+                    private juce::Timer
 {
 public:
     EncoderKnob();
 
     std::function<void (int increment)> onIncrement;
     std::function<void()> onTap;
+    std::function<void()> onLongPress;
 
     /** What it shows: the value's position (0..1, or -1 for none: only the turning thumb), its colour, and whether
         it does something now. */
@@ -49,8 +52,9 @@ public:
 
 private:
     void step (int increment);
+    void timerCallback() override;
     float lastY = 0.0f, accumulated = 0.0f;
-    bool dragged = false;
+    bool dragged = false, longPressed = false;
     float turned = 0.5f;  // Visual feedback of the rotation when there is no position (0..1, from the middle)
     float position = -1.0f;
     juce::Colour colour = ShepherdColours::white;

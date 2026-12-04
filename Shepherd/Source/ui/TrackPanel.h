@@ -7,8 +7,8 @@
     (tap on its button). From left to right:
 
     - The source: the external device the track plays (its MIDI output and
-      the audio inputs where its audio comes in, its device definition, which
-      can be a new one, and knobs for the MIDI CCs of a page of its
+      the audio inputs where its audio comes in, its device definition (the
+      device's, chosen in Setup > Hardware devices), and knobs for the MIDI CCs of a page of its
       definition's sections; see DeviceDefinitions), or an instrument plugin
       (AUv3 / Audio Unit), with a button to show its UI and knobs for its
       parameters, a page of 8 at a time.
@@ -115,7 +115,6 @@ private:
     std::vector<std::pair<juce::Slider*, juce::Label*>> addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour);
     /** Refreshes plugin parameter knobs from the plugin (its own UI and automation change them too). */
     static void refreshPluginParameterKnobs (const std::vector<std::pair<juce::Slider*, juce::Label*>>& knobs, PluginSlot& slot);
-    void createDeviceDefinition (const juce::String& deviceName);
     void renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name);
 
     Sequencer& sequencer;

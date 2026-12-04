@@ -2141,14 +2141,6 @@ void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescript
     audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
     audio.removeProperty (TrackAudioIDs::shownParameters, nullptr);
     audio.removeProperty (TrackAudioIDs::parameterPage, nullptr);  // The first page of the new plugin
-    {
-        // The knobs assigned to the old plugin's parameters go back to their default
-        auto knobs = juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::masterKnobs).toString(), "|", "");
-        for (auto& knob : knobs)
-            if (knob.startsWith ("param:"))
-                knob = {};
-        audio.setProperty (TrackAudioIDs::masterKnobs, knobs.joinIntoString ("|"), nullptr);
-    }
     audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
     pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
     rebuild();
@@ -2360,9 +2352,9 @@ void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& c
     }
 }
 
-static juce::StringArray masterKnobsOf (const juce::ValueTree& audio)
+static juce::StringArray eightOf (const juce::ValueTree& audio, const juce::Identifier& property)
 {
-    auto knobs = juce::StringArray::fromTokens (audio.getProperty (TrackAudioIDs::masterKnobs).toString(), "|", "");
+    auto knobs = juce::StringArray::fromTokens (audio.getProperty (property).toString(), "|", "");
     while (knobs.size() < 8)
         knobs.add ({});
     knobs.removeRange (8, knobs.size());
@@ -2371,12 +2363,12 @@ static juce::StringArray masterKnobsOf (const juce::ValueTree& audio)
 
 juce::String TrackAudioEngine::getMasterKnob (int trackIndex, int knob)
 {
-    return masterKnobsOf (getTrackAudioState (trackIndex, false))[knob];
+    return eightOf (getTrackAudioState (trackIndex, false), TrackAudioIDs::masterKnobs)[knob];
 }
 
 int TrackAudioEngine::getMasterKnobOf (int trackIndex, const juce::String& controller)
 {
-    return controller.isEmpty() ? -1 : masterKnobsOf (getTrackAudioState (trackIndex, false)).indexOf (controller);
+    return controller.isEmpty() ? -1 : eightOf (getTrackAudioState (trackIndex, false), TrackAudioIDs::masterKnobs).indexOf (controller);
 }
 
 void TrackAudioEngine::setMasterKnob (int trackIndex, int knob, const juce::String& controller)
@@ -2384,12 +2376,52 @@ void TrackAudioEngine::setMasterKnob (int trackIndex, int knob, const juce::Stri
     auto audio = getTrackAudioState (trackIndex);
     if (! audio.isValid() || ! juce::isPositiveAndBelow (knob, 8))
         return;
-    auto knobs = masterKnobsOf (audio);
-    for (auto& other : knobs)
-        if (other == controller)
-            other = {};  // One knob per parameter
+    auto knobs = eightOf (audio, TrackAudioIDs::masterKnobs);
+    auto names = eightOf (audio, TrackAudioIDs::masterKnobNames);
+    for (int k = 0; k < 8; ++k)
+        if (controller.isNotEmpty() && knobs[k] == controller)
+        {
+            knobs.set (k, {});  // One knob per parameter
+            names.set (k, {});
+        }
     knobs.set (knob, controller);
+    names.set (knob, {});
     audio.setProperty (TrackAudioIDs::masterKnobs, knobs.joinIntoString ("|"), nullptr);
+    audio.setProperty (TrackAudioIDs::masterKnobNames, names.joinIntoString ("|"), nullptr);
+}
+
+juce::String TrackAudioEngine::getMasterKnobName (int trackIndex, int knob)
+{
+    return eightOf (getTrackAudioState (trackIndex, false), TrackAudioIDs::masterKnobNames)[knob];
+}
+
+void TrackAudioEngine::setMasterKnobName (int trackIndex, int knob, const juce::String& name)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid() || ! juce::isPositiveAndBelow (knob, 8))
+        return;
+    auto names = eightOf (audio, TrackAudioIDs::masterKnobNames);
+    names.set (knob, name.removeCharacters ("|").trim());
+    audio.setProperty (TrackAudioIDs::masterKnobNames, names.joinIntoString ("|"), nullptr);
+}
+
+void TrackAudioEngine::resetMasterKnobs (int trackIndex, const juce::StringArray& controllers, const juce::String& sourceSignature)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    juce::StringArray knobs (controllers);
+    while (knobs.size() < 8)
+        knobs.add ({});
+    knobs.removeRange (8, knobs.size());
+    audio.setProperty (TrackAudioIDs::masterKnobs, knobs.joinIntoString ("|"), nullptr);
+    audio.removeProperty (TrackAudioIDs::masterKnobNames, nullptr);
+    audio.setProperty (TrackAudioIDs::masterKnobsSource, sourceSignature, nullptr);
+}
+
+juce::String TrackAudioEngine::getMasterKnobsSignature (int trackIndex)
+{
+    return getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::masterKnobsSource).toString();
 }
 
 juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
@@ -2412,7 +2444,7 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
         return controllers;
     }
     if (source == "device" || source.isEmpty())
-        return controllers;
+        return controllers;  // See TrackControllers::getDefaults
     // Audio tracks: the parameters of the effects, in order
     for (const auto& effect : audio)
     {

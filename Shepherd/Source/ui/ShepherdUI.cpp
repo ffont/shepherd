@@ -7,6 +7,7 @@
 */
 
 #include "ShepherdUI.h"
+#include "TrackControllers.h"
 #include "push/Push2SimulatorWindow.h"
 #include "PadLayouts.h"
 
@@ -262,6 +263,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     {
         knobs[(size_t) i].onIncrement = [this, i] (int increment) { appKnobIncrement (i, increment); };
         knobs[(size_t) i].onTap = [this, i] { appKnobTapped (i); };
+        knobs[(size_t) i].onLongPress = [this, i] { showMasterKnobMenu (i); };
         addAndMakeVisible (knobs[(size_t) i]);
 
         auto& trackButton = trackButtons[(size_t) i];
@@ -778,6 +780,8 @@ void ShepherdUI::update()
     // Pulses follow the beats while playing (otherwise 2 per second)
     const float pulsePhase = playing ? (float) position : (float) nowSeconds() * 2.0f;
 
+    if (audioEngine != nullptr)
+        TrackControllers::syncMasterKnobs (*audioEngine, deviceDefinitions.get(), selectedTrack);  // A new instrument: its first 8
     const auto knobInfo = getKnobs();  // The Push 2's
     const auto appKnobInfo = getAppKnobs();
     display.update (appKnobInfo);
@@ -1639,36 +1643,27 @@ void ShepherdUI::knobTapped (int knob)
 
 juce::String ShepherdUI::getMasterKnobController (int knob) const
 {
-    // The parameter assigned to the knob, or the knob's default (the first 8 parameters of the track)
-    if (audioEngine == nullptr)
-        return {};
-    const auto assigned = audioEngine->getMasterKnob (selectedTrack, knob);
-    if (assigned.isNotEmpty() && audioEngine->getControllerInfo (selectedTrack, assigned).valid)
-        return assigned;
-    return audioEngine->getDefaultMasterControllers (selectedTrack)[knob];
+    return audioEngine != nullptr ? audioEngine->getMasterKnob (selectedTrack, knob) : juce::String();
 }
 
 std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
 {
-    // The selected track's master knobs, whatever is open (the clip editor has its own controls): the parameters
-    // assigned to them (in the track panel), or the first 8 of the track; for external devices, the page of their
-    // definition (unless assigned)
-    const auto instrument = getInstrumentKnobs();
+    // The selected track's master knobs, whatever is open (the clip editor has its own controls): the parameter
+    // assigned to each (by default the first 8 of its instrument), with its name or the one given to the knob
     std::array<PushDisplay::KnobInfo, 8> knobInfo {};
+    if (audioEngine == nullptr)
+        return knobInfo;
     const auto colour = ShepherdColours::trackColour (selectedTrack);
-    const bool device = selectedTrackUsesDevice();
     for (int k = 0; k < 8; ++k)
     {
         const auto controller = getMasterKnobController (k);
         if (controller.isEmpty())
-        {
-            if (device)
-                knobInfo[(size_t) k] = instrument[(size_t) k];
+            continue;  // Nothing assigned
+        const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), selectedTrack, controller);
+        if (! info.valid)
             continue;
-        }
-        const auto info = audioEngine->getControllerInfo (selectedTrack, controller);
-        if (info.valid)
-            knobInfo[(size_t) k] = { info.name.toUpperCase().substring (0, 16), info.valueText, colour, info.value };
+        const auto name = audioEngine->getMasterKnobName (selectedTrack, k);
+        knobInfo[(size_t) k] = { (name.isNotEmpty() ? name : info.name.toUpperCase()).substring (0, 16), info.valueText, colour, info.value };
     }
     return knobInfo;
 }
@@ -1677,18 +1672,55 @@ void ShepherdUI::appKnobIncrement (int knob, int increment)
 {
     const auto controller = getMasterKnobController (knob);
     if (controller.isEmpty())
-    {
-        if (selectedTrackUsesDevice())
-            instrumentKnobIncrement (knob, increment);
-        update();
         return;
-    }
-    const auto info = audioEngine->getControllerInfo (selectedTrack, controller);
+    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), selectedTrack, controller);
     if (! info.valid)
         return;
     const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : 0.01f;
-    audioEngine->setControllerValue (selectedTrack, controller, info.value + step * (float) increment);
+    TrackControllers::setValue (*audioEngine, deviceDefinitions.get(), selectedTrack, controller, info.value + step * (float) increment);
     update();
+}
+
+void ShepherdUI::showMasterKnobMenu (int knob)
+{
+    // Long press (or right click) on a knob at the top: clear it, rename it, or start all of them again
+    if (audioEngine == nullptr)
+        return;
+    const int track = selectedTrack;
+    const auto controller = getMasterKnobController (knob);
+    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), track, controller);
+    const auto name = audioEngine->getMasterKnobName (track, knob);
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Knob " + juce::String (knob + 1) + (info.valid ? ": " + (name.isNotEmpty() ? name : info.name) : juce::String (" (nothing assigned)")));
+    menu.addItem ("Rename...", info.valid, false, [this, track, knob, current = name.isNotEmpty() ? name : info.name]
+    {
+        auto* window = new juce::AlertWindow ("Rename knob " + juce::String (knob + 1), "The name shown above its value (empty: the parameter's)", juce::MessageBoxIconType::NoIcon);
+        window->addTextEditor ("name", current, "Name");
+        window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([this, safe = juce::Component::SafePointer<ShepherdUI> (this), window, track, knob] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            audioEngine->setMasterKnobName (track, knob, window->getTextEditorContents ("name").trim());
+            update();
+        }), true);
+    });
+    menu.addItem ("Clear assignment", controller.isNotEmpty(), false, [this, track, knob]
+    {
+        audioEngine->setMasterKnob (track, knob, {});
+        notify ("Knob " + juce::String (knob + 1) + ": nothing assigned");
+        update();
+    });
+    menu.addSeparator();
+    menu.addItem ("Reset all knobs (the first 8 parameters)", [this, track]
+    {
+        audioEngine->resetMasterKnobs (track, TrackControllers::getDefaults (*audioEngine, deviceDefinitions.get(), track),
+                                       TrackControllers::getSourceSignature (*audioEngine, deviceDefinitions.get(), track));
+        update();
+    });
+    menu.addItem ("Assign: long press a knob in the track panel", false, false, nullptr);
+    showMenu (menu, knobs[(size_t) knob].getBounds());
 }
 
 void ShepherdUI::appKnobTapped (int)

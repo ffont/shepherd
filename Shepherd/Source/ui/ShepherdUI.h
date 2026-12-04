@@ -295,8 +295,10 @@ private:
     void downloadFreesoundSound (int track, int scene, const FreesoundSound& sound);
     /** A clip dragged to another pad: moved there (cut and paste), or copied (alt). */
     void moveClip (int fromTrack, int fromScene, int toTrack, int toScene, bool copy);
-    /** The parameter of a master knob (the 8 at the top) of the selected track: assigned, or its default ("" if none). */
+    /** The parameter of a master knob (the 8 at the top) of the selected track ("" if none), and its menu (clear,
+        rename). See TrackControllers.h. */
     juce::String getMasterKnobController (int knob) const;
+    void showMasterKnobMenu (int knob);
     void showFreesoundPanel (int track, int scene);
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
