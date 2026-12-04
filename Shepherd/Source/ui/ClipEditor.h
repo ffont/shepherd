@@ -43,7 +43,9 @@
     And a piano roll: tap an empty cell to add a note (of the grid's length),
     tap a note to select it, double tap it to delete it, drag it to move it
     (time and pitch), drag its left or right edge to change its start or end;
-    tap the selected note to unselect it.
+    tap the selected note to unselect it. The step sequencer view works the
+    same (notes a step long, on its rows); a long press (or right click) on a
+    row's name shows its menu: Clear row and the rows' options.
     Drag the empty area or the keyboard (or scroll) to move the view, pinch to
     zoom.
 
@@ -255,6 +257,7 @@ private:
         double dragViewStart = 0.0;
         int dragLowestNote = 0;
         juce::String lastAddedNote;
+        int rowPress = 0;  // A long press on a row's name (step sequencer): its menu
         juce::String tappedSelectedNote;  // The touch started on the note that was selected  // A double tap on an empty cell must not delete the note its first tap added
     };
 
@@ -365,7 +368,9 @@ private:
     bool stepDrumNames() const;
     void setClipProperty (const juce::Identifier& id, const juce::var& value);
     void setStepsMode (bool steps);
-    void showStepRowsMenu();
+    /** The step sequencer's options (rows, lowest note, drum names); for a row (its name long pressed), also Clear row. */
+    void showStepRowsMenu (int rowNote = -1, juce::Point<int> screenPosition = {});
+    void clearRow (int midiNote);
     void clampLowestNote();
     juce::String rowName (int note) const;
     double snap (double beats) const { return snapStep() > 0.0 ? std::round (beats / snapStep()) * snapStep() : beats; }

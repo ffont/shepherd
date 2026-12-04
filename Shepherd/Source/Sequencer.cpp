@@ -1905,7 +1905,8 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                 } else if (action == ACTION_ADDRESS_CLIP_EDIT_SEQUENCE) {
                     // New sequence data is passed in JSON format, eg:
                     /*{
-                       "action": "removeEvent" | "editEvent" | "addEvent",  // One of these three options
+                       "action": "removeEvent" | "editEvent" | "addEvent" | "removeEvents",  // One of these options
+                       "eventUUIDs": ["356cbbdjgf...", ...],  // Used by "removeEvents" only (several at once)
                        "eventUUID":  "356cbbdjgf...", // Used by "removeEvent" and "editEvent" only
                        "eventData": {
                             "type": 1,
@@ -1918,6 +1919,12 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                     juce::String editAction = editSequenceData["action"].toString();
                     if (editAction == "removeEvent"){
                         clip->removeSequenceEventWithUUID(editSequenceData["eventUUID"]);
+                    } else if (editAction == "removeEvents"){
+                        if (auto* uuids = editSequenceData["eventUUIDs"].getArray()){
+                            for (const auto& uuid : *uuids){
+                                clip->removeSequenceEventWithUUID(uuid.toString());
+                            }
+                        }
                     } else if (editAction == "editEvent"){
                         juce::ValueTree sequenceEvent = clip->getSequenceEventWithUUID(editSequenceData["eventUUID"]);
                         if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note){

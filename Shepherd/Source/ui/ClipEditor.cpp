@@ -373,10 +373,35 @@ void ClipEditor::setStepsMode (bool steps)
         notify (steps ? "Step sequencer" : "Piano roll");
 }
 
-void ClipEditor::showStepRowsMenu()
+void ClipEditor::clearRow (int midiNote)
+{
+    juce::Array<juce::var> uuids;
+    for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+        if (note.midiNote == midiNote)
+            uuids.add (note.uuid);
+    if (uuids.isEmpty())
+        return;
+    if (auto selected = getNote (selectedNote); selected.has_value() && selected->midiNote == midiNote)
+        selectNote ({});
+    auto* data = new juce::DynamicObject();
+    data->setProperty ("action", "removeEvents");
+    data->setProperty ("eventUUIDs", uuids);
+    clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
+}
+
+void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
 {
     juce::PopupMenu menu;
     auto safe = juce::Component::SafePointer<ClipEditor> (this);
+    if (rowNote >= 0)
+    {
+        bool hasNotes = false;
+        for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+            hasNotes = hasNotes || note.midiNote == rowNote;
+        menu.addSectionHeader ("Row " + rowName (rowNote));
+        menu.addItem ("Clear row", hasNotes, false, [safe, rowNote] { if (safe != nullptr) { safe->clearRow (rowNote); safe->update(); } });
+        menu.addSeparator();
+    }
     juce::PopupMenu rows;
     for (int n : { 4, 8, 12, 16, 24, 32 })
         rows.addItem (juce::String (n), true, stepRows() == n, [safe, n] { if (safe != nullptr) { safe->setClipProperty (stepRowsId, n); safe->clampLowestNote(); safe->update(); } });
@@ -405,7 +430,8 @@ void ClipEditor::showStepRowsMenu()
     });
     menu.addSubMenu ("Lowest note: " + noteName (stepBaseNote()), base);
     menu.addItem ("Drum names", true, stepDrumNames(), [safe] { if (safe != nullptr) { safe->setClipProperty (stepDrumNamesId, ! safe->stepDrumNames()); safe->update(); } });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
+    menu.showMenuAsync (rowNote >= 0 ? juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition))
+                                     : juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
 }
 
 juce::String ClipEditor::algorithmName (int index)
@@ -1967,8 +1993,35 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     addOnTap = Add::none;
     dragPoint = -1;
     dragText.clear();
+    rowPress = 0;
     if (e.position.x < keyboardWidth())
+    {
+        // The step sequencer: a long press (or right click) on a row's name, its menu
+        const int note = noteForY (e.position.y);
+        if (owner.stepsMode() && note >= owner.stepBaseNote() && note < owner.stepBaseNote() + owner.stepRows())
+        {
+            const auto screenPosition = localPointToGlobal (e.position).roundToInt();
+            if (e.mods.isPopupMenu())
+            {
+                drag = Drag::none;
+                owner.showStepRowsMenu (note, screenPosition);
+                return;
+            }
+            static int pressCount = 0;
+            const int press = rowPress = ++pressCount;
+            juce::Timer::callAfterDelay ((int) (LedButton::longPressSeconds * 1000.0),
+                                         [safe = juce::Component::SafePointer<PianoRoll> (this), press, note, screenPosition]
+            {
+                if (safe != nullptr && safe->rowPress == press && ! safe->dragged)
+                {
+                    safe->rowPress = 0;
+                    safe->drag = Drag::none;
+                    safe->owner.showStepRowsMenu (note, screenPosition);
+                }
+            });
+        }
         return;
+    }
     // The clip's length: its handle
     if (lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
     {
@@ -2015,9 +2068,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         drag = owner.stepsMode() ? Drag::move
              : e.position.x >= bounds.getRight() - edge ? Drag::resizeEnd
              : e.position.x <= bounds.getX() + edge ? Drag::resizeStart : Drag::move;
-        // The step sequencer: a tap on a note removes it (a long press selects it, see mouseUp)
-        if (! owner.stepsMode())
-            owner.selectNote (note->uuid);
+        owner.selectNote (note->uuid);
     }
 }
 
@@ -2103,6 +2154,7 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
 
 void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
+    rowPress = 0;
     const auto finishedDrag = drag;
     drag = Drag::none;
     if (finishedDrag == Drag::clipLength)
@@ -2154,15 +2206,11 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     }
     if (owner.stepsMode())
     {
+        // As the piano roll: a tap on a note selects it (on the selected one: unselects it), a double tap removes it
         if (finishedDrag == Drag::move)
         {
-            // A note: a long press selects it (its velocity, chance, micro time), a tap removes it (or unselects it)
-            if (e.getLengthOfMousePress() >= 350)
-                owner.selectNote (dragNote.uuid);
-            else if (dragNote.uuid == owner.selectedNote)
+            if (e.getNumberOfClicks() == 1 && dragNote.uuid == tappedSelectedNote)
                 owner.selectNote ({});
-            else
-                owner.removeNote (dragNote.uuid);
             repaint();
             return;
         }
@@ -2174,8 +2222,8 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
                 return;
             const double step = owner.stepSize();
             const double start = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
-            owner.selectNote ({});
             lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
+            owner.selectNote (lastAddedNote);
             repaint();
         }
         return;
@@ -2225,9 +2273,7 @@ void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
         if (isInExpressionArea (*note, e.position))
             return;
     }
-    // Double tap on a note: delete it (the step sequencer's taps toggle the notes)
-    if (owner.stepsMode())
-        return;
+    // Double tap on a note: delete it
     if (const auto* note = noteAt (e.position))
         if (note->uuid != lastAddedNote)
             owner.removeNote (note->uuid);
