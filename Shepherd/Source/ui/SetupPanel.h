@@ -17,7 +17,8 @@
       (what tracks play: a MIDI port and channel, standard MIDI or MPE, and
       the audio inputs where its sound comes back) and inputs (controllers: a
       MIDI port, standard MIDI or MPE, absolute or relative CCs). + Output and
-      + Input add one; tap a device to select it, double tap it (or Edit) to
+      + Input add one (Bluetooth pairs Bluetooth MIDI controllers: once paired
+      their ports are listed with the others); tap a device to select it, double tap it (or Edit) to
       edit it, Delete removes it (the tracks that played it keep its name, and
       play it again if a device with that short name is added). The devices
       are created again when they change. The dot is green when the device's
@@ -104,7 +105,8 @@ private:
     DeviceList deviceListModel { *this };
     juce::ListBox deviceList { "Hardware devices", &deviceListModel };
     LedButton closeButton { "Close" }, newButton { "New" }, saveButton { "Save" }, saveAsButton { "Save as..." },
-              addOutputButton { "+ Output" }, addInputButton { "+ Input" };
+              addOutputButton { "+ Output" }, addInputButton { "+ Input" }, bluetoothButton { "Bluetooth" };
+    juce::MidiDeviceListConnection midiDeviceListConnection;  // The devices' dots follow the ports connected
     std::unique_ptr<juce::AudioDeviceSelectorComponent> audioSelector;
     juce::Viewport audioViewport;
     juce::Rectangle<int> sessionsTitle, devicesTitle, audioTitle;

@@ -55,6 +55,8 @@ juce_add_gui_app(Shepherd
     ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png
     MICROPHONE_PERMISSION_ENABLED TRUE   # Audio inputs (external devices' audio)
     MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs."
+    BLUETOOTH_PERMISSION_ENABLED TRUE    # Bluetooth MIDI controllers (Setup > Bluetooth)
+    BLUETOOTH_PERMISSION_TEXT "Shepherd connects to Bluetooth MIDI controllers."
     PLUGINHOST_AU ${SHEPHERD_PLUGINHOST_AU}
     ${SHEPHERD_IOS_OPTIONS})
 

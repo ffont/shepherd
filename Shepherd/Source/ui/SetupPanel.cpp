@@ -34,8 +34,21 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     saveAsButton.onTap = [this] { saveAs(); };
     addOutputButton.onTap = [this] { editDevice (-1, true); };
     addInputButton.onTap = [this] { editDevice (-2, true); };
+    // Bluetooth MIDI devices are only connected while an app shows the system's pairing view (on iOS there is no other
+    // place to connect them; on macOS it is also in Audio MIDI Setup). Once connected they are MIDI ports like the others.
+    bluetoothButton.onTap = [this]
+    {
+        juce::BluetoothMidiDevicePairingDialogue::open (juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this)] (int)
+        {
+            if (safe != nullptr)
+                safe->refreshDevices();
+        }));
+    };
     for (auto* button : { &closeButton, &newButton, &saveButton, &saveAsButton, &addOutputButton, &addInputButton })
         addAndMakeVisible (button);
+    if (juce::BluetoothMidiDevicePairingDialogue::isAvailable())
+        addAndMakeVisible (bluetoothButton);
+    midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { refreshDevices(); });
 
     deviceList.setRowHeight (58);
     deviceList.setColour (juce::ListBox::backgroundColourId, ShepherdColours::panel.darker (0.5f));
@@ -269,6 +282,12 @@ void SetupPanel::loadSession (const juce::String& name)
         return;
     callbacks.loadSession (name);
     refreshSessions();
+    // Back to the session (after the tap that loaded it: closing deletes this panel and the row that was tapped)
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SetupPanel> (this)]
+    {
+        if (safe != nullptr && safe->onClose)
+            safe->onClose();
+    });
 }
 
 void SetupPanel::deleteSession (const juce::String& name)
@@ -386,10 +405,13 @@ void SetupPanel::resized()
 
     // Hardware devices: add buttons, then the list
     buttons = devicesArea.removeFromTop (44);
-    const int addWidth = juce::jmin (130, (buttons.getWidth() - 6) / 2);
+    const int numAddButtons = bluetoothButton.isVisible() ? 3 : 2;
+    const int addWidth = juce::jmin (130, (buttons.getWidth() - 6 * (numAddButtons - 1)) / numAddButtons);
     addOutputButton.setBounds (buttons.removeFromLeft (addWidth));
     buttons.removeFromLeft (6);
     addInputButton.setBounds (buttons.removeFromLeft (addWidth));
+    buttons.removeFromLeft (6);
+    bluetoothButton.setBounds (buttons.removeFromLeft (addWidth));
     devicesArea.removeFromTop (8);
     deviceList.setBounds (devicesArea);
 

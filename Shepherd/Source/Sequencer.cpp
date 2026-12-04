@@ -159,6 +159,7 @@ Sequencer::Sequencer()
     // Better to do it after hardware devices so we init devices needed in hardware devices as well
     initializeMIDIInputs();
     initializeMIDIOutputs();
+    midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { midiDeviceListChanged = true; });
     notesMonitoringMidiOutput = juce::MidiOutput::createNewDevice(SHEPHERD_NOTES_MONITORING_MIDI_DEVICE_NAME);
     
     // Init WebSockets
@@ -614,7 +615,10 @@ void Sequencer::initializeMIDIInputs()
                     if (midiInDevices[i] != nullptr) {
                         if (midiInDevices[i]->identifier == initializedMidiDevice->identifier){
                             midiInDevices[i]->device->stop();
+                            midiInDevices[i]->device.reset();  // Closed before its collector goes away
                             auto reinitializedMidiDeviceData = initializeMidiInputDevice(hwDevice->getMidiInputDeviceName());
+                            if (reinitializedMidiDeviceData == nullptr)
+                                someFailedInitialization = true;
                             midiInDevices.set(i, reinitializedMidiDeviceData);
                             break;
                         }
@@ -625,7 +629,7 @@ void Sequencer::initializeMIDIInputs()
     }
     
     // Remove elements from midiInDevices that could be remaining null pointers of previous sessions
-    for (int i=midiInDevices.size() - 1; i>0; i--){
+    for (int i=midiInDevices.size() - 1; i>=0; i--){
         if (midiInDevices[i] == nullptr){
             midiInDevices.remove(i);
         }
@@ -704,7 +708,7 @@ void Sequencer::initializeMIDIOutputs()
     }
     
     // Remove elements from midiOutDevices that could be remaining null pointers of previous sessions
-    for (int i=midiOutDevices.size() - 1; i>0; i--){
+    for (int i=midiOutDevices.size() - 1; i>=0; i--){
         if (midiOutDevices[i] == nullptr){
             midiOutDevices.remove(i);
         }
@@ -754,6 +758,55 @@ MidiOutputDeviceData* Sequencer::initializeMidiOutputDevice(juce::String deviceN
         }
         std::cout << std::endl;
         return nullptr;
+    }
+}
+
+void Sequencer::reopenChangedMidiDevices()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    
+    // Called with the engine lock held. The opened devices whose port is no longer there (or is another one with the
+    // same name) are closed and removed, then the devices the hardware devices need are opened again (the ones that
+    // can't be opened now are tried again every 2 seconds, see timerCallback).
+    const auto availableOutputs = juce::MidiOutput::getAvailableDevices();
+    const auto availableInputs = juce::MidiInput::getAvailableDevices();
+    auto isAvailable = [] (const juce::Array<juce::MidiDeviceInfo>& available, const juce::String& name, const juce::String& identifier)
+    {
+        return std::any_of (available.begin(), available.end(), [&] (const auto& info) { return info.name == name && info.identifier == identifier; });
+    };
+    
+    bool outputsChanged = false;
+    for (int i=midiOutDevices.size() - 1; i>=0; i--){
+        auto* deviceData = midiOutDevices[i];
+        if (deviceData == nullptr || deviceData->name == INTERNAL_OUTPUT_MIDI_DEVICE_NAME) continue;
+        if (!isAvailable (availableOutputs, deviceData->name, deviceData->identifier)){
+            std::cout << "MIDI output device gone or changed: " << deviceData->name << std::endl;
+            midiOutDevices.remove(i);
+            outputsChanged = true;
+        }
+    }
+    
+    bool inputsChanged = false;
+    for (int i=midiInDevices.size() - 1; i>=0; i--){
+        auto* deviceData = midiInDevices[i];
+        if (deviceData == nullptr || deviceData->name == ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME) continue;
+        if (!isAvailable (availableInputs, deviceData->name, deviceData->identifier)){
+            std::cout << "MIDI input device gone or changed: " << deviceData->name << std::endl;
+            if (deviceData->device != nullptr){
+                deviceData->device->stop();
+                deviceData->device.reset();  // Closed before its collector goes away
+            }
+            midiInDevices.remove(i);
+            inputsChanged = true;
+        }
+    }
+    
+    // Open the missing ones now (a device that was not connected before may be there now)
+    if (outputsChanged || shouldTryInitializeMidiOutputs){
+        initializeMIDIOutputs();
+    }
+    if (inputsChanged || shouldTryInitializeMidiInputs){
+        initializeMIDIInputs();
     }
 }
 
@@ -1408,6 +1461,10 @@ GlobalSettingsStruct Sequencer::getGlobalSettings()
 void Sequencer::timerCallback()
 {
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    if (midiDeviceListChanged.exchange (false)){
+        reopenChangedMidiDevices();
+    }
+    
     if (shouldTryInitializeMidiOutputs){
         if (juce::Time::getMillisecondCounter() - lastTimeMidiOutputInitializationAttempted > 2000){
             // If at least one of the MIDI devices is not properly connected and 2 seconds have passed since last

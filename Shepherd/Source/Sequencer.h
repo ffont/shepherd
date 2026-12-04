@@ -203,6 +203,11 @@ private:
     bool shouldTryInitializeMidiOutputs = false;
     juce::int64 lastTimeMidiOutputInitializationAttempted = 0;
     juce::OwnedArray<MidiOutputDeviceData> midiOutDevices = {};
+    // MIDI ports connected or disconnected (USB, Bluetooth, network): the devices whose port went away or changed are
+    // opened again (a Bluetooth controller that sleeps and wakes up comes back as a new port)
+    std::atomic<bool> midiDeviceListChanged { false };
+    juce::MidiDeviceListConnection midiDeviceListConnection;
+    void reopenChangedMidiDevices();
     MidiOutputDeviceData* initializeMidiOutputDevice(juce::String deviceName);
     MidiOutputDeviceData* getMidiOutputDeviceData(juce::String deviceName);
     void clearMidiDeviceOutputBuffers();
