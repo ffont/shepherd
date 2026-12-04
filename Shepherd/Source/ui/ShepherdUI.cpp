@@ -364,6 +364,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             if (pressed)
             {
                 modifierUsedWhileHeld = false;
+                modifierPressTime = nowSeconds();
                 if (onScreen)
                 {
                     latchedModifier = Modifier::none;
@@ -377,10 +378,13 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             {
                 if (button == &recordButton)
                 {
-                    if (onScreen)
+                    // On the screen, only a quick tap records (held without tapping a clip: nothing)
+                    if (! onScreen)
+                        recordTapped();
+                    else if (nowSeconds() - modifierPressTime < LedButton::longPressSeconds)
                         recordTappedOnScreen();
                     else
-                        recordTapped();
+                        update();
                     return;
                 }
                 if (! onScreen)

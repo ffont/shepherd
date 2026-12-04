@@ -339,6 +339,7 @@ private:
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;
+    double modifierPressTime = 0.0;  // When the modifier held last was pressed
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShepherdUI)
 };
