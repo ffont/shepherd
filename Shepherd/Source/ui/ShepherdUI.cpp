@@ -131,6 +131,29 @@ void ClipGrid::paint (juce::Graphics& g)
             continue;
         g.setColour (ShepherdColours::white.withAlpha (0.6f));
         g.drawRoundedRectangle (padBounds (touch.second.pad.x, touch.second.pad.y), 4.0f, 2.5f);
+        if (! touch.second.dragging)
+            continue;
+        // A clip being dragged: the pad it would go to, and the clip under the pointer ("+": a copy)
+        const auto target = padAt (touch.second.position);
+        if (target.x >= 0 && target != touch.second.pad)
+        {
+            g.setColour (ShepherdColours::white);
+            g.drawRoundedRectangle (padBounds (target.x, target.y), 4.0f, 3.0f);
+        }
+        const auto source = padBounds (touch.second.pad.x, touch.second.pad.y);
+        const auto ghost = source.withCentre (touch.second.position);
+        g.beginTransparencyLayer (0.75f);
+        paintPad (g, pads[(size_t) touch.second.pad.y][(size_t) touch.second.pad.x], ghost, pulse);
+        g.endTransparencyLayer();
+        if (touch.second.copy)
+        {
+            const auto badge = juce::Rectangle<float> (20.0f, 20.0f).withCentre (ghost.getTopRight().translated (-4.0f, 4.0f));
+            g.setColour (ShepherdColours::green);
+            g.fillEllipse (badge);
+            g.setColour (ShepherdColours::white);
+            g.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
+            g.drawText ("+", badge, juce::Justification::centred);
+        }
     }
 }
 
@@ -145,7 +168,27 @@ void ClipGrid::mouseDown (const juce::MouseEvent& e)
             onPadRightClicked (pad.x, pad.y);
         return;
     }
-    touches[e.source.getIndex()] = { padAt (e.position), nowSeconds(), false };
+    touches[e.source.getIndex()] = { padAt (e.position), nowSeconds(), false, e.position, e.position };
+    repaint();
+}
+
+void ClipGrid::mouseDrag (const juce::MouseEvent& e)
+{
+    const auto it = touches.find (e.source.getIndex());
+    if (it == touches.end() || it->second.pad.x < 0)
+        return;
+    auto& touch = it->second;
+    touch.position = e.position;
+    touch.copy = e.mods.isAltDown();
+    if (! touch.dragging)
+    {
+        // A clip (not an empty pad) dragged before its long press
+        const bool hasClip = pads[(size_t) touch.pad.y][(size_t) touch.pad.x].colour != ShepherdColours::black;
+        if (touch.longPressed || ! hasClip || e.position.getDistanceFrom (touch.start) < 10.0f || onPadDragged == nullptr)
+            return;
+        touch.dragging = true;
+        touch.longPressed = true;  // No long press, nor tap
+    }
     repaint();
 }
 
@@ -157,6 +200,13 @@ void ClipGrid::mouseUp (const juce::MouseEvent& e)
     const auto touch = it->second;
     touches.erase (it);
     repaint();
+    if (touch.dragging)
+    {
+        const auto target = padAt (e.position);
+        if (target.x >= 0 && target != touch.pad)
+            onPadDragged (touch.pad, target, e.mods.isAltDown());
+        return;
+    }
     // A tap on the pad where the touch started (long presses were handled already)
     if (touch.pad.x >= 0 && ! touch.longPressed && padAt (e.position) == touch.pad && onPadTapped)
         onPadTapped (touch.pad.x, touch.pad.y);
@@ -266,6 +316,7 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             openClipEditor (track, scene);
     };
     grid.onPadRightClicked = [this] (int track, int scene) { showClipMenu (track, scene); };
+    grid.onPadDragged = [this] (juce::Point<int> from, juce::Point<int> to, bool copy) { moveClip (from.x, from.y, to.x, to.y, copy); };
     addAndMakeVisible (grid);
 
     playButton.onTap = [this] { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); };
@@ -598,6 +649,12 @@ void ShepherdUI::openClipEditor (int track, int scene)
             copy.deleteFile();
     };
     editor->onImportFromFreesound = [this] (int t, int s) { showFreesoundPanel (t, s); };
+    editor->getDownload = [this] (int t, int s) -> std::optional<std::pair<juce::String, float>>
+    {
+        if (auto it = freesoundDownloads.find ({ t, s }); it != freesoundDownloads.end())
+            return it->second;
+        return std::nullopt;
+    };
     editor->getInputLevel = [this] (int t) { return audioEngine != nullptr ? audioEngine->getAndResetInputLevel (t) : 0.0f; };
     editor->getRecordedPeaks = [this] (int t, int s)
     {
@@ -611,7 +668,7 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
 {
     if (audioEngine == nullptr || freesound == nullptr)
         return;
-    freesoundPanel = std::make_unique<FreesoundPanel> (*freesound, audioEngine, audioEngine->getAudioFolder());
+    freesoundPanel = std::make_unique<FreesoundPanel> (*freesound, audioEngine);
     freesoundPanel->notify = [this] (const juce::String& message) { notify (message); };
     freesoundPanel->onClose = [this]
     {
@@ -621,26 +678,59 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
                 safe->freesoundPanel.reset();
         });
     };
-    freesoundPanel->onSoundSelected = [this, track, scene] (const juce::File& file, const FreesoundSound& sound)
+    freesoundPanel->onSoundSelected = [this, track, scene] (const FreesoundSound& sound)
     {
-        // The clip plays it (the file is in the audio folder already); its author and license are kept in the clip
-        if (audioEngine->loadAudioFile (track, scene, file))
-        {
-            if (auto clip = ShepherdModel::getClip (state(), track, scene); clip.isValid())
-            {
-                clip.setProperty ("audioFreesoundId", sound.id, nullptr);  // "audio...": cleared and copied with the audio
-                clip.setProperty ("audioAttribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName(), nullptr);
-            }
-            notify ("Clip " + juce::String (track + 1) + "-" + juce::String (scene + 1) + ": \"" + sound.name + "\" by " + sound.username + " (" + sound.licenseName() + ")");
-        }
+        // The panel closes; the clip shows the download's progress
         if (freesoundPanel != nullptr && freesoundPanel->onClose)
             freesoundPanel->onClose();
-        if (auto* editor = getClipEditor())
-            editor->update();
+        downloadFreesoundSound (track, scene, sound);
     };
     addAndMakeVisible (*freesoundPanel);
     resized();
     freesoundPanel->grabKeyboardFocus();
+}
+
+void ShepherdUI::downloadFreesoundSound (int track, int scene, const FreesoundSound& sound)
+{
+    if (audioEngine == nullptr || freesound == nullptr || freesoundDownloads.count ({ track, scene }) > 0)
+        return;
+    freesoundDownloads[{ track, scene }] = { sound.name, 0.0f };
+    notify ("Downloading \"" + sound.name + "\"" + (freesound->willDownloadFullQuality() ? " (original file)" : " (HQ MP3 preview)"));
+    auto updateEditor = [this, track, scene]
+    {
+        if (auto* editor = getClipEditor(); editor != nullptr && editor->getTrack() == track)
+            editor->update();
+        grid.repaint();
+    };
+    updateEditor();
+    freesound->download (sound, audioEngine->getAudioFolder(),
+        [this, safe = juce::Component::SafePointer<ShepherdUI> (this), track, scene, sound, updateEditor] (juce::File file, juce::String error)
+        {
+            if (safe == nullptr)
+                return;
+            freesoundDownloads.erase ({ track, scene });
+            if (! file.existsAsFile())
+                notify ("Could not download \"" + sound.name + "\": " + (error.isNotEmpty() ? error : juce::String ("unknown error")));
+            else if (audioEngine->loadAudioFile (track, scene, file))
+            {
+                // The clip plays it (the file is in the audio folder already); its author and license are kept in the clip
+                if (auto clip = ShepherdModel::getClip (state(), track, scene); clip.isValid())
+                {
+                    clip.setProperty ("audioFreesoundId", sound.id, nullptr);  // "audio...": cleared and copied with the audio
+                    clip.setProperty ("audioAttribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName(), nullptr);
+                }
+                notify ("Clip " + juce::String (track + 1) + "-" + juce::String (scene + 1) + ": \"" + sound.name + "\" by " + sound.username + " (" + sound.licenseName() + ")");
+            }
+            updateEditor();
+        },
+        [this, safe = juce::Component::SafePointer<ShepherdUI> (this), track, scene, updateEditor] (float progress)
+        {
+            if (safe == nullptr)
+                return;
+            if (auto it = freesoundDownloads.find ({ track, scene }); it != freesoundDownloads.end())
+                it->second.second = progress;
+            updateEditor();
+        });
 }
 
 void ShepherdUI::timerCallback()
@@ -1843,6 +1933,12 @@ void ShepherdUI::showClipMenu (int track, int scene)
                       [this, track, scene] { toggleFreeze (track, scene); });
     menu.addItem ("Undo", [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene); notify ("Undo clip: " + name); });
     menu.addSeparator();
+    menu.addItem ("Cut", hasNotes && ! clip.recording && ! clip.cuedToRecord, false, [this, track, scene, name]
+    {
+        sequencer.copyClip (track, scene);
+        clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene);
+        notify ("Cut clip: " + name);
+    });
     menu.addItem ("Copy", hasNotes, false, [this, track, scene, name] { sequencer.copyClip (track, scene); notify ("Copied clip: " + name); });
     menu.addItem ("Paste", sequencer.hasCopiedClip() && ! clip.recording && ! clip.cuedToRecord, false, [this, track, scene, name]
     {
@@ -1851,6 +1947,29 @@ void ShepherdUI::showClipMenu (int track, int scene)
     });
     menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
     showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
+}
+
+void ShepherdUI::moveClip (int fromTrack, int fromScene, int toTrack, int toScene, bool copy)
+{
+    // As cut and paste (copy: copy and paste), without changing what is copied
+    const auto from = ClipInfo::fromState (ShepherdModel::getClip (state(), fromTrack, fromScene));
+    const auto toState = ShepherdModel::getClip (state(), toTrack, toScene);
+    if (! toState.isValid() || from.isEmpty())
+        return;
+    const auto to = ClipInfo::fromState (toState);
+    const auto fromName = juce::String (fromTrack + 1) + "-" + juce::String (fromScene + 1);
+    const auto toName = juce::String (toTrack + 1) + "-" + juce::String (toScene + 1);
+    if (to.recording || to.cuedToRecord || (! copy && (from.recording || from.cuedToRecord)))
+    {
+        notify ("Can't move a clip that records, or into one");
+        return;
+    }
+    sequencer.copyClipTo (fromTrack, fromScene, toTrack, toScene);
+    if (! copy)
+        clipAction (ACTION_ADDRESS_CLIP_CLEAR, fromTrack, fromScene);
+    notify ((copy ? "Copied clip " : "Moved clip ") + fromName + " to " + toName);
+    if (auto* editor = getClipEditor())
+        editor->update();
 }
 
 void ShepherdUI::toggleFreeze (int track, int scene)
@@ -2656,7 +2775,8 @@ void ShepherdUI::setUpDebugHooks()
                 });
         });
     // SHEPHERD_DEBUG_FREESOUND=<query>: track 1 an audio track, the Freesound panel of clip 1-1 searching for the query;
-    // after 4 s it plays the first result's preview and (SHEPHERD_DEBUG_FREESOUND_SELECT=1) selects it. FREESOUNDTEST lines.
+    // after 4 s it plays the first result's preview and (SHEPHERD_DEBUG_FREESOUND_SELECT=1) selects it (=random: picks a
+    // random sound). FREESOUNDTEST lines at 8 s and 20 s.
     const auto freesoundQuery = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREESOUND", {});
     if (freesoundQuery.isNotEmpty())
         juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<ShepherdUI> (this), freesoundQuery]
@@ -2672,17 +2792,22 @@ void ShepherdUI::setUpDebugHooks()
                 if (safe == nullptr || safe->freesoundPanel == nullptr)
                     return;
                 safe->freesoundPanel->debugPreview (0);
-                if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREESOUND_SELECT", {}) == "1")
+                const auto select = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_FREESOUND_SELECT", {});
+                if (select == "1")
                     safe->freesoundPanel->debugSelect (0);
+                else if (select == "random")
+                    safe->freesoundPanel->debugPickRandom();
             });
-            juce::Timer::callAfterDelay (8000, [safe]
+            for (int delay : { 8000, 20000 })
+            juce::Timer::callAfterDelay (delay, [safe]
             {
                 if (safe == nullptr)
                     return;
                 std::cerr << "FREESOUNDTEST preview playing=" << (int) safe->audioEngine->isPreviewPlaying()
                           << " panel=" << (int) (safe->freesoundPanel != nullptr)
                           << " clip file=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty (AudioClipIDs::audioFile).toString()
-                          << " attribution=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty ("audioAttribution").toString() << std::endl;
+                          << " attribution=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty ("audioAttribution").toString()
+                          << " downloading=" << (safe->freesoundDownloads.empty() ? -1.0f : safe->freesoundDownloads.begin()->second.second) << std::endl;
             });
         });
     const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");

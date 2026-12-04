@@ -568,6 +568,12 @@ void Sequencer::pasteClip (int trackIndex, int clipIndex)
     pasteClipCopy (copiedClip, trackIndex, clipIndex);
 }
 
+void Sequencer::copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    pasteClipCopy (copyOfClip (fromTrackIndex, fromClipIndex), toTrackIndex, toClipIndex);
+}
+
 void Sequencer::copySceneClips (int sceneIndex)
 {
     JUCE_ASSERT_MESSAGE_THREAD

@@ -2337,6 +2337,21 @@ void ClipEditor::AudioView::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (13.0f)));
     const auto& recorded = owner.recordedPeaks;
     const int meter = juce::jmax (1, owner.meter());
+    if (const auto download = owner.getDownload != nullptr ? owner.getDownload (owner.track, owner.scene) : std::nullopt)
+    {
+        // A sound downloading into the clip: its progress bar where the waveform will be
+        const auto [name, progress] = *download;
+        auto bar = geo.area.withSizeKeepingCentre (juce::jmin (geo.area.getWidth() - 40.0f, 520.0f), 14.0f);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (16.0f)));
+        g.drawText ("Downloading \"" + name + "\"" + (progress > 0.0f ? "  " + juce::String (juce::roundToInt (progress * 100.0f)) + "%" : juce::String()),
+                    bar.translated (0.0f, -30.0f).withHeight (24.0f).expanded (200.0f, 0.0f), juce::Justification::centred);
+        g.setColour (ShepherdColours::white.withAlpha (0.12f));
+        g.fillRoundedRectangle (bar, 4.0f);
+        g.setColour (colour);
+        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress)), 4.0f);
+        return;
+    }
     if ((geo.playback == nullptr || geo.total <= 0.0) && ! recorded.empty())
     {
         // The first take, as it records: in beats, up to the next bar

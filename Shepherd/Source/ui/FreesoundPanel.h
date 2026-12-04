@@ -7,7 +7,8 @@
     license, the duration, the order and filters on any field, each with its
     description), lists the sounds found (their waveform image, name, author,
     duration, license and format; a page at a time), plays their previews,
-    and downloads the sound selected (see FreesoundClient::download).
+    and hands over the sound selected, or a random one of those the search
+    finds ("Just get me a sound"), to download it into the clip.
 
   ==============================================================================
 */
@@ -25,11 +26,11 @@ class FreesoundPanel : public juce::Component,
                        private juce::Timer
 {
 public:
-    FreesoundPanel (FreesoundClient& clientToUse, TrackAudioEngine* engineToUse, juce::File downloadFolderToUse);
+    FreesoundPanel (FreesoundClient& clientToUse, TrackAudioEngine* engineToUse);
     ~FreesoundPanel() override;
 
-    /** The sound selected, downloaded (the panel stays open: close it from here). */
-    std::function<void (const juce::File& file, const FreesoundSound& sound)> onSoundSelected;
+    /** The sound selected (or picked at random): to download into the clip (close the panel from here). */
+    std::function<void (const FreesoundSound& sound)> onSoundSelected;
     std::function<void()> onClose;
     std::function<void (const juce::String&)> notify;
 
@@ -42,6 +43,7 @@ public:
     /** Debug: plays the preview of a result / selects it. */
     void debugPreview (int index) { togglePreview (index); }
     void debugSelect (int index) { selectSound (index); }
+    void debugPickRandom() { pickRandomSound(); }
 
 private:
     class FilterRow;
@@ -53,7 +55,10 @@ private:
     juce::Component* refreshComponentForRow (int row, bool selected, juce::Component* existing) override;
     void timerCallback() override;
 
+    FreesoundSearchOptions currentOptions() const;
     void runSearch (int page);
+    /** "Just get me a sound": a random one of the sounds the query and filters find. */
+    void pickRandomSound();
     void addFilter();
     void togglePreview (int index);
     void selectSound (int index);
@@ -61,18 +66,18 @@ private:
 
     FreesoundClient& client;
     TrackAudioEngine* engine;
-    juce::File downloadFolder;
     std::vector<FreesoundSound> sounds;
     int numMatching = 0, page = 1;
     bool searching = false;
     juce::String status;
-    int previewIndex = -1, loadingPreview = -1, downloading = -1;
+    int previewIndex = -1, loadingPreview = -1;
+    bool picking = false;
     int searchGeneration = 0;
 
     std::unique_ptr<juce::Drawable> logo;
     juce::TextEditor queryEditor, minDurationEditor, maxDurationEditor;
     juce::ComboBox licenseBox, sortBox;
-    LedButton searchButton { "Search" }, addFilterButton { "+ Filter" }, closeButton { "Close" },
+    LedButton searchButton { "Search" }, luckyButton { "Just get me a sound" }, addFilterButton { "+ Filter" }, closeButton { "Close" },
               previousButton { "<" }, nextButton { ">" };
     juce::OwnedArray<FilterRow> filters;
     juce::ListBox list { "Sounds", this };

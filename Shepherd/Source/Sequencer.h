@@ -101,6 +101,8 @@ public:
     void copyClip (int trackIndex, int clipIndex);
     bool hasCopiedClip() const { return copiedClip.state.isValid(); }
     void pasteClip (int trackIndex, int clipIndex);
+    /** A copy of a clip in another (as copy and paste, without changing what is copied). */
+    void copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex);
     void copySceneClips (int sceneIndex);
     bool hasCopiedSceneClips() const { return ! copiedSceneClips.empty(); }
     void pasteSceneClips (int sceneIndex);

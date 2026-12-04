@@ -268,9 +268,7 @@ public:
         previewButton.setLabel (loading ? "Loading" : playing ? "Stop" : "Preview");
         previewButton.setIcon (playing ? LedButton::Icon::stop : LedButton::Icon::play);
         previewButton.setLed (playing || loading ? ShepherdColours::green : ShepherdColours::control, loading);
-        const bool downloading = owner.downloading == index;
-        selectButton.setLabel (downloading ? "Downloading" : "Select sound");
-        selectButton.setLed (downloading ? ShepherdColours::green.darker (0.3f) : ShepherdColours::control, downloading);
+        selectButton.setLabel ("Select sound");
         repaint();
     }
 
@@ -315,8 +313,8 @@ private:
 };
 
 //==============================================================================
-FreesoundPanel::FreesoundPanel (FreesoundClient& clientToUse, TrackAudioEngine* engineToUse, juce::File downloadFolderToUse)
-    : client (clientToUse), engine (engineToUse), downloadFolder (std::move (downloadFolderToUse))
+FreesoundPanel::FreesoundPanel (FreesoundClient& clientToUse, TrackAudioEngine* engineToUse)
+    : client (clientToUse), engine (engineToUse)
 {
     logo = juce::Drawable::createFromImageData (BinaryData::freesound_logo_svg, BinaryData::freesound_logo_svgSize);
     styleEditor (queryEditor, "Search sounds (e.g. kick, rain, piano loop)");
@@ -345,11 +343,12 @@ FreesoundPanel::FreesoundPanel (FreesoundClient& clientToUse, TrackAudioEngine* 
     sortBox.onChange = [this] { if (! sounds.empty()) runSearch (1); };
     addAndMakeVisible (sortBox);
     searchButton.onTap = [this] { runSearch (1); };
+    luckyButton.onTap = [this] { pickRandomSound(); };
     addFilterButton.onTap = [this] { addFilter(); };
     closeButton.onTap = [this] { if (engine != nullptr) engine->stopPreview(); if (onClose) onClose(); };
     previousButton.onTap = [this] { if (page > 1) runSearch (page - 1); };
-    nextButton.onTap = [this] { if (page * FreesoundSearchOptions::pageSize < numMatching) runSearch (page + 1); };
-    for (auto* button : { &searchButton, &addFilterButton, &closeButton, &previousButton, &nextButton })
+    nextButton.onTap = [this] { if (page * FreesoundSearchOptions::defaultPageSize < numMatching) runSearch (page + 1); };
+    for (auto* button : { &searchButton, &luckyButton, &addFilterButton, &closeButton, &previousButton, &nextButton })
         addAndMakeVisible (button);
     list.setRowHeight (68);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -378,7 +377,7 @@ juce::String FreesoundPanel::detailsOf (const FreesoundSound& sound) const
     return parts.joinIntoString ("  ·  ");
 }
 
-void FreesoundPanel::runSearch (int newPage)
+FreesoundSearchOptions FreesoundPanel::currentOptions() const
 {
     FreesoundSearchOptions options;
     options.query = queryEditor.getText().trim();
@@ -390,6 +389,12 @@ void FreesoundPanel::runSearch (int newPage)
     options.sort = sorts[juce::jlimit (0, sorts.size() - 1, sortBox.getSelectedId() - 1)];
     for (auto* filter : filters)
         options.filters.push_back (filter->getFilter());
+    return options;
+}
+
+void FreesoundPanel::runSearch (int newPage)
+{
+    auto options = currentOptions();
     options.page = newPage;
     searching = true;
     status = "Searching...";
@@ -409,10 +414,10 @@ void FreesoundPanel::runSearch (int newPage)
         sounds = std::move (found);
         numMatching = count;
         page = newPage;
-        previewIndex = loadingPreview = downloading = -1;
+        previewIndex = loadingPreview = -1;
         if (engine != nullptr)
             engine->stopPreview();
-        const int pages = juce::jmax (1, (numMatching + FreesoundSearchOptions::pageSize - 1) / FreesoundSearchOptions::pageSize);
+        const int pages = juce::jmax (1, (numMatching + FreesoundSearchOptions::defaultPageSize - 1) / FreesoundSearchOptions::defaultPageSize);
         status = numMatching == 0 ? juce::String ("No sounds found")
                                   : juce::String (numMatching) + (numMatching == 1 ? " sound" : " sounds") + "  ·  page " + juce::String (page) + " of " + juce::String (pages);
         list.updateContent();
@@ -474,26 +479,37 @@ void FreesoundPanel::togglePreview (int index)
 
 void FreesoundPanel::selectSound (int index)
 {
-    if (! juce::isPositiveAndBelow (index, (int) sounds.size()) || downloading >= 0)
+    if (! juce::isPositiveAndBelow (index, (int) sounds.size()))
         return;
-    downloading = index;
-    const auto sound = sounds[(size_t) index];
-    if (notify)
-        notify ("Downloading " + sound.name + (client.willDownloadFullQuality() ? " (original file)" : " (HQ MP3 preview)"));
-    client.download (sound, downloadFolder, [this, safe = std::weak_ptr<bool> (alive), sound] (juce::File file, juce::String error)
+    if (engine != nullptr)
+        engine->stopPreview();
+    if (onSoundSelected)
+        onSoundSelected (sounds[(size_t) index]);  // Downloaded by the clip (the panel closes)
+}
+
+void FreesoundPanel::pickRandomSound()
+{
+    if (picking)
+        return;
+    picking = true;
+    status = "Picking a random sound...";
+    ++searchGeneration;  // A search in progress no longer shows its results
+    repaint();
+    client.pickRandom (currentOptions(), [this, safe = std::weak_ptr<bool> (alive)] (FreesoundSound sound, juce::String error)
     {
         if (safe.expired())
             return;
-        downloading = -1;
-        if (! file.existsAsFile())
+        picking = false;
+        if (sound.id < 0)
         {
-            if (notify) notify (error.isNotEmpty() ? error : juce::String ("Could not download the sound"));
+            status = error.isNotEmpty() ? error : juce::String ("No sounds match");
+            repaint();
             return;
         }
         if (engine != nullptr)
             engine->stopPreview();
         if (onSoundSelected)
-            onSoundSelected (file, sound);
+            onSoundSelected (sound);
     });
 }
 
@@ -526,7 +542,7 @@ void FreesoundPanel::timerCallback()
         if (auto* row = dynamic_cast<ResultRow*> (list.getComponentForRowNumber (list.getRowContainingPosition (0, 0) + i)))
             row->refresh();
     previousButton.setEnabledLook (page > 1);
-    nextButton.setEnabledLook (page * FreesoundSearchOptions::pageSize < numMatching);
+    nextButton.setEnabledLook (page * FreesoundSearchOptions::defaultPageSize < numMatching);
 }
 
 bool FreesoundPanel::keyPressed (const juce::KeyPress& key)
@@ -576,6 +592,8 @@ void FreesoundPanel::resized()
     b.removeFromTop (8);
 
     auto searchRow = b.removeFromTop (40);
+    luckyButton.setBounds (searchRow.removeFromRight (180));
+    searchRow.removeFromRight (8);
     searchButton.setBounds (searchRow.removeFromRight (110));
     searchRow.removeFromRight (8);
     queryEditor.setBounds (searchRow);

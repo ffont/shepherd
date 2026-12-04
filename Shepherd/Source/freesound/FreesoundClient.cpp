@@ -41,30 +41,63 @@ namespace
         return result;
     }
 
-    /** Downloads a file (with the system's downloader: reading big files from a stream could stall). */
+    /** Downloads a file, streamed into it (JUCE's downloadToFile uses a background NSURLSession on iOS, which fails
+        in the app and has no HTTP status). The progress (0 to 1, if the size is known) is called on this thread. */
     HttpResult downloadFile (juce::URL url, const juce::File& target, const std::atomic<bool>& keepGoing,
-                             const juce::String& headers = {}, double timeoutMs = 300000.0)
+                             const juce::String& headers = {}, std::function<void (double)> progress = nullptr)
     {
         HttpResult result;
         target.deleteFile();
-        auto task = url.downloadToFile (target, juce::URL::DownloadTaskOptions().withExtraHeaders (headers));
-        if (task == nullptr)
+        juce::WebInputStream stream (url, false);
+        stream.withExtraHeaders (headers).withConnectionTimeout (20000).withNumRedirectsToFollow (5);
+        if (! stream.connect (nullptr))
             return result;
-        const auto started = juce::Time::getMillisecondCounterHiRes();
-        while (! task->isFinished())
+        result.status = stream.getStatusCode();
+        if (! result.ok())
         {
-            if (juce::Time::getMillisecondCounterHiRes() - started > timeoutMs || ! keepGoing.load())
+            stream.readIntoMemoryBlock (result.data);  // The error's JSON
+            return result;
+        }
+        const auto total = stream.getTotalLength();
+        {
+            juce::FileOutputStream out (target);
+            if (! out.openedOk())
+            {
+                result.status = -1;
                 return result;
-            juce::Thread::sleep (20);
+            }
+            juce::HeapBlock<char> buffer (65536);
+            juce::int64 done = 0;
+            while (! stream.isExhausted())
+            {
+                if (! keepGoing.load())
+                {
+                    result.status = 0;
+                    break;
+                }
+                const int read = stream.read (buffer, 65536);
+                if (read < 0 || (read == 0 && stream.isError()))
+                {
+                    result.status = 0;
+                    break;
+                }
+                if (read == 0)
+                {
+                    if (total > 0 && done >= total)
+                        break;
+                    continue;
+                }
+                out.write (buffer, (size_t) read);
+                done += read;
+                if (progress != nullptr && total > 0)
+                    progress ((double) done / (double) total);
+            }
+            out.flush();
+            if (result.ok() && total > 0 && done < total)
+                result.status = 0;  // Cut short
         }
-        result.status = task->hadError() && task->statusCode() <= 0 ? 0 : task->statusCode();
-        if (task->hadError() && result.ok())
-            result.status = 0;
-        if (! result.ok() && target.existsAsFile())
-        {
-            target.loadFileAsData (result.data);  // The error's JSON
+        if (! result.ok())
             target.deleteFile();
-        }
         return result;
     }
 
@@ -72,6 +105,8 @@ namespace
     {
         if (result.status == 0)
             return "Could not connect to Freesound";
+        if (result.status < 0)
+            return "Could not write the file";
         const auto json = juce::JSON::parse (result.data.toString());
         const auto detail = json.getProperty ("detail", json.getProperty ("error", {})).toString();
         return "Freesound error " + juce::String (result.status) + (detail.isNotEmpty() ? ": " + detail : juce::String());
@@ -229,7 +264,7 @@ void FreesoundClient::search (const FreesoundSearchOptions& options, SearchCallb
     auto url = juce::URL (apiBase + "/search/text/")
                    .withParameter ("query", options.query)
                    .withParameter ("fields", "id,name,username,license,type,duration,filesize,channels,samplerate,previews,images")
-                   .withParameter ("page_size", juce::String (FreesoundSearchOptions::pageSize))
+                   .withParameter ("page_size", juce::String (juce::jlimit (1, 150, options.pageSize)))
                    .withParameter ("page", juce::String (juce::jmax (1, options.page)))
                    .withParameter ("sort", options.sort)
                    .withParameter ("token", FREESOUND_API_KEY);
@@ -252,6 +287,29 @@ void FreesoundClient::search (const FreesoundSearchOptions& options, SearchCallb
         else
             error = result.status == 404 ? juce::String() : errorFor (result);  // 404: a page past the last
         onMessageThread ([callback, sounds = std::move (sounds), count, error]() mutable { callback (std::move (sounds), count, error); });
+    });
+}
+
+void FreesoundClient::pickRandom (const FreesoundSearchOptions& options, std::function<void (FreesoundSound, juce::String)> callback)
+{
+    // How many sounds match (a page of 1), then the sound at a random position (its page, with pages of 1)
+    auto first = options;
+    first.page = 1;
+    first.pageSize = 1;
+    search (first, [this, options, callback] (std::vector<FreesoundSound> sounds, int numMatching, juce::String error)
+    {
+        if (sounds.empty() || numMatching <= 0)
+        {
+            callback ({}, error.isNotEmpty() ? error : juce::String ("No sounds match"));
+            return;
+        }
+        auto pick = options;
+        pick.pageSize = 1;
+        pick.page = 1 + juce::Random::getSystemRandom().nextInt (numMatching);
+        search (pick, [callback, fallback = sounds.front()] (std::vector<FreesoundSound> picked, int, juce::String)
+        {
+            callback (picked.empty() ? fallback : picked.front(), {});  // The first one if that page failed
+        });
     });
 }
 
@@ -309,11 +367,21 @@ void FreesoundClient::loadPreview (const FreesoundSound& sound, AudioCallback ca
     });
 }
 
-void FreesoundClient::download (const FreesoundSound& sound, const juce::File& folder, DownloadCallback callback)
+void FreesoundClient::download (const FreesoundSound& sound, const juce::File& folder, DownloadCallback callback,
+                                std::function<void (float)> onProgress)
 {
     const bool original = willDownloadFullQuality() && sound.type.isNotEmpty();
-    pool.addJob ([this, sound, folder, callback, original]
+    pool.addJob ([this, sound, folder, callback, original, onProgress]
     {
+        // The progress, on the message thread (at most every 2%)
+        auto lastReported = std::make_shared<double> (-1.0);
+        auto progress = [this, onProgress, lastReported] (double fraction)
+        {
+            if (onProgress == nullptr || fraction - *lastReported < 0.02)
+                return;
+            *lastReported = fraction;
+            onMessageThread ([onProgress, fraction] { onProgress ((float) fraction); });
+        };
         folder.createDirectory();
         juce::File file;
         HttpResult result;
@@ -322,13 +390,14 @@ void FreesoundClient::download (const FreesoundSound& sound, const juce::File& f
             const auto token = getAccessToken();
             const auto extension = sound.type.toLowerCase() == "aif" ? juce::String ("aiff") : sound.type.toLowerCase();
             file = folder.getChildFile (fileNameFor (sound, extension));
-            result = downloadFile (juce::URL (apiBase + "/sounds/" + juce::String (sound.id) + "/download/"), file, *alive, "Authorization: Bearer " + token);
+            result = downloadFile (juce::URL (apiBase + "/sounds/" + juce::String (sound.id) + "/download/"), file, *alive, "Authorization: Bearer " + token, progress);
         }
         if (! original || ! result.ok())
         {
             // The HQ MP3 preview (also if the original could not be downloaded)
             file = folder.getChildFile (fileNameFor (sound, "mp3"));
-            result = downloadFile (juce::URL (sound.previewURL), file, *alive);
+            *lastReported = -1.0;
+            result = downloadFile (juce::URL (sound.previewURL), file, *alive, {}, progress);
         }
         juce::String error;
         if (! result.ok() || ! file.existsAsFile())

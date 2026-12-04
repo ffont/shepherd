@@ -84,6 +84,8 @@ public:
     std::function<bool (int track, int scene)> isAudioLoading;
     std::function<void (int track, int scene, const juce::URL& file)> onLoadAudioFile;  // A URL: iOS's are security scoped
     std::function<void (int track, int scene)> onImportFromFreesound;
+    /** A sound being downloaded into the clip (from Freesound): its name and progress (0 to 1). */
+    std::function<std::optional<std::pair<juce::String, float>> (int track, int scene)> getDownload;
     std::function<float (int track)> getInputLevel;  // The record input's peak since the last call
     std::function<std::vector<std::pair<juce::Range<double>, float>> (int track, int scene)> getRecordedPeaks;
     int getTrack() const { return track; }

@@ -59,7 +59,8 @@ struct FreesoundSearchOptions
     juce::String sort = "score";                    // score, downloads_desc, rating_desc, created_desc, duration_asc...
     std::vector<FreesoundCustomFilter> filters;
     int page = 1;
-    static constexpr int pageSize = 30;
+    static constexpr int defaultPageSize = 30;
+    int pageSize = defaultPageSize;
 
     juce::String getFilter() const;
 };
@@ -75,6 +76,9 @@ public:
 
     using SearchCallback = std::function<void (std::vector<FreesoundSound> sounds, int numMatching, juce::String error)>;
     void search (const FreesoundSearchOptions& options, SearchCallback callback);
+    /** "Just get me a sound": a random one of the sounds the search finds (a search for their number, then one for the
+        sound at a random position). */
+    void pickRandom (const FreesoundSearchOptions& options, std::function<void (FreesoundSound sound, juce::String error)> callback);
 
     /** The image (cached; the callback is called at once if it is). */
     void loadImage (const juce::String& url, std::function<void (juce::Image)> callback);
@@ -85,7 +89,8 @@ public:
 
     /** Downloads a sound into a folder: its original file (logged in and preferring full quality) or its HQ MP3 preview. */
     using DownloadCallback = std::function<void (juce::File file, juce::String error)>;
-    void download (const FreesoundSound& sound, const juce::File& folder, DownloadCallback callback);
+    void download (const FreesoundSound& sound, const juce::File& folder, DownloadCallback callback,
+                   std::function<void (float progress)> onProgress = nullptr);  // Progress 0 to 1, message thread
     bool willDownloadFullQuality() const { return isLoggedIn() && preferFullQuality; }
 
     // Logging in

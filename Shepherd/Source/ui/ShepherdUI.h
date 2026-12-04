@@ -81,6 +81,8 @@ public:
     std::function<void (int track, int scene)> onPadTapped;
     std::function<void (int track, int scene, bool onScreen)> onPadLongPressed;  // onScreen: a touch (not a Push 2 pad)
     std::function<void (int track, int scene)> onPadRightClicked;  // A right click (or control-click) with the mouse
+    /** A clip dragged to another pad (copy: with alt held, else it moves). */
+    std::function<void (juce::Point<int> from, juce::Point<int> to, bool copy)> onPadDragged;
 
     struct Pad
     {
@@ -96,6 +98,7 @@ public:
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
     void checkLongPresses();
 
@@ -111,7 +114,15 @@ private:
 
     std::array<std::array<Pad, 8>, 8> pads {};
     float pulsePhase = 0.0f;
-    struct Touch { juce::Point<int> pad; double time = 0.0; bool longPressed = false; };
+    struct Touch
+    {
+        juce::Point<int> pad;
+        double time = 0.0;
+        bool longPressed = false;
+        // Dragging the pad's clip (to move it, or copy it with alt)
+        juce::Point<float> start, position;
+        bool dragging = false, copy = false;
+    };
     std::map<int, Touch> touches;  // Per mouse source
 };
 
@@ -279,6 +290,11 @@ private:
     // Freesound: the client (its login, kept in the app's support folder) and the import panel of an audio clip
     std::unique_ptr<FreesoundClient> freesound;
     std::unique_ptr<FreesoundPanel> freesoundPanel;
+    /** The Freesound sounds being downloaded into clips (track, scene): their name and progress (0 to 1). */
+    std::map<std::pair<int, int>, std::pair<juce::String, float>> freesoundDownloads;
+    void downloadFreesoundSound (int track, int scene, const FreesoundSound& sound);
+    /** A clip dragged to another pad: moved there (cut and paste), or copied (alt). */
+    void moveClip (int fromTrack, int fromScene, int toTrack, int toScene, bool copy);
     void showFreesoundPanel (int track, int scene);
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
