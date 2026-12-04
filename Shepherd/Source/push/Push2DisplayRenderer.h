@@ -4,7 +4,7 @@
     Push2DisplayRenderer.h
 
     Draws the Push 2 display (960x160 pixels) as the Python controller did
-    (Push2Controller/utils.py and its modes). It shows more than the slim
+    (legacy/Push2Controller/utils.py and its modes). It shows more than the slim
     display of the app's window (PushDisplay), which only has the knobs:
 
     - Session page: for each track, the clip that is playing (or cued to play)

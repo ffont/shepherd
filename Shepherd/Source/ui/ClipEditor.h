@@ -391,7 +391,7 @@ private:
     int snapIndex = 2;
     float lastVelocity = 0.8f;
 
-    // Generator (as Push2Controller/modes/generator_algorithms.py)
+    // Generator (as legacy/Push2Controller/modes/generator_algorithms.py)
     int algorithm = 0;  // 0: Rnd, 1: Rnd+ (piano roll), 2: Pattern (step sequencer)
     int patternIndex = 0;
     static juce::String algorithmName (int index);

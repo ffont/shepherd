@@ -27,8 +27,8 @@ from modes.preset_selection_mode import PresetSelectionMode
 from modes.ddrm_tone_selector_mode import DDRMToneSelectorMode
 from utils import show_notification
 
-# Add parent directory to python path and import pyshepherd
-sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+# Add the repository's root (where pyshepherd is) to python path and import pyshepherd
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 from pyshepherd.pyshepherd import ShepherdBackendControllerApp
 
 
@@ -80,7 +80,7 @@ class ShepherdPush2ControllerApp(ShepherdBackendControllerApp):
         run_backend_from_frontend = settings.get("run_backend_from_frontend", False)
         if run_backend_from_frontend:
             # If "run_backend_from_frontend" is set in settings.json as a command list to be
-            # run by subprocess, do it (e.g. ["xvfb-run", "-a", "../Shepherd/Builds/LinuxMakefile/build/Shepherd"])
+            # run by subprocess, do it (e.g. ["xvfb-run", "-a", "../../Shepherd/Builds/LinuxMakefile/build/Shepherd"])
             subprocess.Popen(run_backend_from_frontend)
 
         time.sleep(0.5)  # Give some time for push to initialize and backend (if need be)

@@ -10,8 +10,8 @@ from functools import wraps
 
 from push2_python.constants import ANIMATION_STATIC
 
-# Add parent directory to python path and import pyshepherd
-sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+# Add the repository's root (where pyshepherd is) to python path and import pyshepherd
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 import pyshepherd.pyshepherd
 
 VERSION = '0.30'

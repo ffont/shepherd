@@ -13,10 +13,16 @@ One of my main goals when starting to develop Shepherd was that it should be abl
 should be controllable from a hardware device that should serve as its user interface. In particular, I focused on using
 **Ableton's Push2** as the user interface for Shepherd. In the past I developed a Python package to control Ableton's 
 Push2, [push2-python](https://github.com/ffont/push2-python), therefore I developed a Python-based controller for 
-Shepherd that uses Push2 as the user interface. That *controller script* is provided in this repository in the 
-[Push2Controller](/tree/main/Push2Controller) folder. To communicate with the backend, I implemented a Python
-package, [pyshepherd](/tree/main/pyshepherd), which is used by Push2Controller, but that could be easily reuse by 
+Shepherd that uses Push2 as the user interface. That *controller script* is kept in this repository in the
+[legacy/Push2Controller](/tree/main/legacy/Push2Controller) folder. To communicate with the backend, I implemented a
+Python package, [pyshepherd](/tree/main/pyshepherd), which is used by Push2Controller, but that could be easily reuse by
 other controller scripts interfacing with the backend.
+
+**Update:** Shepherd is now a native app (macOS and iPad, see below) with its own UI, which also drives a Push 2
+directly (its pads, buttons and display), so the Python Push2Controller is no longer needed: it is kept in the `legacy`
+folder for reference, and so is the Raspberry Pi setup that runs it (a headless build of the app could control the
+Push 2 on the Raspberry Pi instead). pyshepherd is still maintained (and tested) for scripts that control Shepherd
+through its WebSocket server.
 
 Shepherd is work in progress and will most likely be never finished. It is released under the **MIT** open source 
 software license (see below) and I can't really provide support for it, but if anyone is trying to reuse it I'll be
@@ -408,10 +414,14 @@ SHEPHERD_DEBUG_STRESS=1 SHEPHERD_DEBUG_DEMO=1 SHEPHERD_DEBUG_SNAPSHOT=/tmp/s.png
 
 Not there yet: MIDI routing and device setup from the UI, per-track MIDI effects.
 
-### Push2Controller
+### Push2Controller (legacy)
+
+**Legacy:** the native app drives the Push 2 itself; the Push2Controller is in `legacy/Push2Controller`, no longer
+maintained, and needs a Shepherd built with the WebSocket server (see pyshepherd below).
 
 The Push2Controller is a Python 3 script which interacts with the Shepherd backend and a Push2 device to provide the UI.
-To run Shepherd Controller you'll need to install the Python requirements and simply run the app:
+To run Shepherd Controller you'll need to install the Python requirements and simply run the app
+(from `legacy/Push2Controller`):
 
 ```
 pip install -r requirements.txt
@@ -563,7 +573,7 @@ was (they add notes to an empty clip, change the tempo...), but leave steps in i
 you don't mind, e.g. starting Shepherd with `SHEPHERD_DEBUG_DEMO=1`.
 
 
-## Deploying Shepherd backend and Push2Controller in a Raspberry Pi
+## Deploying Shepherd backend and Push2Controller in a Raspberry Pi (legacy)
 
 **NOTE**: All instructions below assume you have ssh connection with the Raspberry Pi. Here are the instructions 
 for [enabling ssh](https://www.raspberrypi.org/documentation/remote-access/ssh/) on the Pi. Here are instructions 
@@ -636,7 +646,7 @@ git clone https://github.com/ffont/shepherd.git
 
 3. Install Python dependencies
 ```
-cd shepherd
+cd shepherd/legacy/Push2Controller
 pip3 install -r requirements.txt
 ```
 
@@ -670,7 +680,7 @@ Description=shepherd_controller
 After=network-online.target
 
 [Service]
-WorkingDirectory=/home/pi/shepherd/Controller
+WorkingDirectory=/home/pi/shepherd/legacy/Push2Controller
 ExecStart=/usr/bin/python3 app.py                                                
 StandardOutput=syslog
 User=pi
