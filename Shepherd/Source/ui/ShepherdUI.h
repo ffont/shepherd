@@ -87,6 +87,7 @@ public:
         bool frozen = false, freezing = false;  // A snowflake (blinking while freezing)
         double length = 0.0, playhead = 0.0;
         std::vector<NoteInfo> notes;
+        std::vector<float> waveform;  // Audio clips: the peaks (0..1) of the audio, from the clip's start to its end
     };
     void setPads (std::array<std::array<Pad, 8>, 8>&& newPads, float newPulsePhase);  // [scene][track]
 

@@ -68,6 +68,7 @@
 #include "Sequencer.h"
 #include "ShepherdWidgets.h"
 #include "Expression.h"
+#include "AudioClip.h"
 
 
 class ClipEditor : public BottomSheet
@@ -78,6 +79,10 @@ public:
     void setClip (int trackIndex, int sceneIndex);
     /** Freeze or unfreeze the clip (see TrackAudioEngine::freezeClip). */
     std::function<void (int track, int scene)> onFreeze;
+    /** Audio tracks: their clips show their audio (see AudioClip.h) instead of the piano roll. */
+    std::function<bool (int track)> isAudioTrack;
+    std::function<bool (int track, int scene)> isAudioLoading;
+    std::function<void (int track, int scene, const juce::File& file)> onLoadAudioFile;
     int getTrack() const { return track; }
     /** Debug: shows the generator panel (Rnd+) and generates a number of times. */
     void debugGenerate (int times)
@@ -142,7 +147,9 @@ private:
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override { lastX = e.position.x; }
         void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e.position.x - lastX); lastX = e.position.x; repaint(); }
+        void mouseUp (const juce::MouseEvent&) override { if (onRelease) onRelease(); repaint(); }
         void mouseDoubleClick (const juce::MouseEvent&) override { if (onReset) onReset(); repaint(); }
+        std::function<void()> onRelease;
         juce::Colour colour = ShepherdColours::orange;
     private:
         juce::String title;
@@ -245,6 +252,51 @@ private:
         juce::String lastAddedNote;
         juce::String tappedSelectedNote;  // The touch started on the note that was selected  // A double tap on an empty cell must not delete the note its first tap added
     };
+
+    /** Audio tracks' clips: the waveform of the clip's audio (the whole file, stretched), the part the clip plays
+        (from its start, as long as the clip: drag it, or its end), and the beats and bars there. */
+    class AudioView : public juce::Component
+    {
+    public:
+        explicit AudioView (ClipEditor& ownerToUse) : owner (ownerToUse) {}
+        void paint (juce::Graphics& g) override;
+        void mouseDown (const juce::MouseEvent& e) override;
+        void mouseDrag (const juce::MouseEvent& e) override;
+        void mouseUp (const juce::MouseEvent& e) override;
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+        void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
+        void zoom (double factor);
+        void fit() { viewFrom = viewTo = 0.0; repaint(); }
+        bool isFit() const { return viewTo <= viewFrom; }
+
+    private:
+        struct Geometry
+        {
+            std::shared_ptr<const AudioClipPlayback> playback;
+            double total = 0.0;            // Seconds of the (stretched) audio
+            double startPosition = 0.0;    // Where the clip starts in it (seconds)
+            double secondsPerBeat = 0.5;   // Of the audio, at the clip's tempo and speed
+            double length = 0.0;           // Beats
+            double from = 0.0, to = 1.0;   // Shown
+            juce::Rectangle<float> area;
+            float x (double seconds) const { return area.getX() + (float) ((seconds - from) / (to - from)) * area.getWidth(); }
+            double seconds (float px) const { return from + (px - area.getX()) / area.getWidth() * (to - from); }
+            double positionOf (double beat) const { return startPosition + beat * secondsPerBeat; }
+        };
+        Geometry geometry() const;
+        ClipEditor& owner;
+        double viewFrom = 0.0, viewTo = 0.0;  // Seconds shown (none: fit the audio and the clip)
+        enum class Drag { none, scroll, slide, end };
+        Drag drag = Drag::none;
+        double dragStart = 0.0, dragViewFrom = 0.0, dragViewTo = 0.0;
+    };
+    AudioView audioView { *this };
+    bool audioMode() const { return isAudioTrack != nullptr && isAudioTrack (track); }
+    void loadAudioFile();
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    NoteValueControl gainControl { "Gain" }, speedControl { "Speed" }, stretchControl { "Stretch" }, pitchControl { "Pitch" };
+    float pendingStretch = -1.0f, pendingPitch = -100.0f;  // While dragging (applied on release: stretching takes a while)
+    LedButton loadAudioButton { "Load\naudio file" };
 
     // Helpers to read the clip and send actions
     juce::ValueTree clipState() const;

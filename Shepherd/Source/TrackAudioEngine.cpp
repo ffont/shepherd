@@ -521,6 +521,36 @@ private:
     bool mpe = false, initialised = false;
 };
 
+/** The audio recorded by a clip of an audio track, in chunks (added on the message thread, holding the engine lock),
+    with the clip's beats of each block. */
+struct TrackAudioEngine::AudioTake
+{
+    static constexpr int chunkSize = 1 << 18;  // ~6 s at 44.1 kHz
+    struct Segment { double beatStart = 0.0, beatLength = 0.0; int offset = 0, count = 0; };
+
+    AudioTake()
+    {
+        chunks.push_back (std::make_unique<juce::AudioBuffer<float>> (2, chunkSize));
+        segments.reserve (4096);
+    }
+    int capacity() const { return (int) chunks.size() * chunkSize; }
+
+    // Audio thread (and the message thread, holding the engine lock)
+    const Clip* clip = nullptr;   // The clip that recorded it (bound on its first block)
+    std::vector<std::unique_ptr<juce::AudioBuffer<float>>> chunks;
+    std::vector<Segment> segments;
+    int written = 0;
+    std::atomic<bool> recording { false };
+
+    // Message thread, once the take is finished
+    int trackIndex = 0;
+    juce::ValueTree clipState;
+    double sampleRate = 44100.0;
+    int latencySamples = 0;
+    bool overdub = false;
+    double finishedAt = 0.0;
+};
+
 struct TrackAudioEngine::TrackRender
 {
     struct Effect
@@ -531,8 +561,9 @@ struct TrackAudioEngine::TrackRender
 
     // Set while holding the engine lock
     int trackIndex = 0;
-    bool usePlugin = false, useTestSynth = false;
+    bool usePlugin = false, useTestSynth = false, useAudio = false;
     std::shared_ptr<PluginSlot> instrument;
+    std::shared_ptr<AudioTake> take;  // Audio tracks: where the input is recorded (swapped for a new one when a take ends)
     std::vector<Effect> effects;
     std::pair<int, int> inputChannels { -1, -1 };
     std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
@@ -573,6 +604,7 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
 TrackAudioEngine::~TrackAudioEngine()
 {
     stopTimer();
+    audioLoader.removeAllJobs (true, 10000);
     state.removeListener (this);
     sequencer.onSessionRestored = nullptr;
     std::vector<std::shared_ptr<TrackRender>> old;
@@ -724,6 +756,27 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 synth->renderNextBlock (trackBuffer, track->mpeMidi, 0, numSamples);
             }
         }
+        else if (track->useAudio)
+        {
+            // The clip's audio, its input recorded (if the clip records) and monitored (if the track monitors it)
+            const auto [left, right] = track->inputChannels;
+            if (auto* clip = sequencer.getTrackPlayingClip (track->trackIndex))
+            {
+                juce::Range<double> slice, recorded;
+                double clipLength = 0.0;
+                if (clip->audioPlayback != nullptr && clip->getLastSliceInClip (slice, clipLength) && slice.getLength() > 0.0)
+                    clip->audioPlayback->render (trackBuffer, slice, clipLength, numSamples, currentSampleRate);
+                if (track->take != nullptr && clip->getLastSliceRecorded (recorded, slice) && slice.getLength() > 0.0)
+                    recordTake (*track->take, *clip, left, right, inputs, recorded, slice, numSamples);
+            }
+            if (sequencer.trackMonitorsInput (track->trackIndex))
+            {
+                if (left >= 0 && left < inputs)
+                    trackBuffer.addFrom (0, 0, inputCopy, left, 0, numSamples);
+                if (right >= 0 && right < inputs)
+                    trackBuffer.addFrom (1, 0, inputCopy, right, 0, numSamples);
+            }
+        }
         else
         {
             const auto [left, right] = track->inputChannels;
@@ -830,6 +883,40 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
     const float masterRight = buffer.getMagnitude (outputs > 1 ? 1 : 0, startSample, numSamples);
     if (masterLeft > masterPeakLeft.load()) masterPeakLeft.store (masterLeft);
     if (masterRight > masterPeakRight.load()) masterPeakRight.store (masterRight);
+}
+
+void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples)
+{
+    if (take.clip != nullptr && take.clip != &clip)
+        return;  // Another clip's take, not finished yet
+    // The samples of the block in the recorded part of the slice
+    const double samplesPerBeat = numSamples / slice.getLength();
+    const int from = juce::jlimit (0, numSamples, juce::roundToInt ((recorded.getStart() - slice.getStart()) * samplesPerBeat));
+    const int to = juce::jlimit (from, numSamples, juce::roundToInt ((recorded.getEnd() - slice.getStart()) * samplesPerBeat));
+    const int count = juce::jmin (to - from, take.capacity() - take.written);
+    if (count <= 0 || take.segments.size() == take.segments.capacity())
+        return;  // Full (the message thread makes room)
+    take.clip = &clip;
+    take.recording.store (true);
+    clip.hasAudio.store (true);
+    for (int i = 0; i < count;)
+    {
+        const int position = take.written + i;
+        auto& chunk = *take.chunks[(size_t) (position / AudioTake::chunkSize)];
+        const int offset = position % AudioTake::chunkSize;
+        const int n = juce::jmin (count - i, AudioTake::chunkSize - offset);
+        for (int c = 0; c < 2; ++c)
+        {
+            const int input = c == 0 ? left : right;
+            if (input >= 0 && input < inputs)
+                chunk.copyFrom (c, offset, inputCopy, input, from + i, n);
+            else
+                chunk.clear (c, offset, n);
+        }
+        i += n;
+    }
+    take.segments.push_back ({ slice.getStart() + from / samplesPerBeat, count / samplesPerBeat, take.written, count });
+    take.written += count;
 }
 
 void TrackAudioEngine::recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples)
@@ -1080,6 +1167,337 @@ void TrackAudioEngine::updateFreezing()
         if (! trackExists)
             break;
     }
+}
+
+//==============================================================================
+// Audio tracks (message thread)
+
+juce::File TrackAudioEngine::getAudioFolder()
+{
+    return sequencer.getDataLocation().getChildFile ("audio");
+}
+
+bool TrackAudioEngine::isAudioTrack (int trackIndex) const
+{
+    return getTrackState (trackIndex).getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source).toString() == "audio";
+}
+
+void TrackAudioEngine::setAudioRecordMode (int trackIndex, const juce::String& mode)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (audio.isValid())
+        audio.setProperty (TrackAudioIDs::audioRecordMode, mode, nullptr);
+}
+
+juce::String TrackAudioEngine::getAudioRecordMode (int trackIndex)
+{
+    const auto mode = getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::audioRecordMode).toString();
+    return mode == "overdub" ? mode : juce::String ("replace");
+}
+
+bool TrackAudioEngine::isClipAudioLoading (const Clip* clip) const
+{
+    if (clip == nullptr)
+        return false;
+    const auto file = clip->state.getProperty (AudioClipIDs::audioFile).toString();
+    if (file.isEmpty())
+        return false;
+    const auto key = AudioClipSource::keyFor (file, clip->state.getProperty (AudioClipIDs::audioStretch, 1.0f),
+                                              clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f));
+    return audioLoading.count (key) > 0;
+}
+
+bool TrackAudioEngine::loadAudioFile (int trackIndex, int clipIndex, const juce::File& file)
+{
+    auto* clip = sequencer.getClipAt (trackIndex, clipIndex);
+    if (clip == nullptr || ! file.existsAsFile())
+        return false;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    double seconds = 0.0;
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples < 2)
+        {
+            if (onMessage) onMessage ("Could not read the audio file");
+            return false;
+        }
+        seconds = reader->lengthInSamples / reader->sampleRate;
+    }
+    auto folder = getAudioFolder();
+    folder.createDirectory();
+    auto destination = file;
+    if (file.getParentDirectory() != folder)
+    {
+        destination = folder.getNonexistentChildFile (file.getFileNameWithoutExtension(), file.getFileExtension(), false);
+        if (! file.copyFileTo (destination))
+        {
+            if (onMessage) onMessage ("Could not copy the audio file");
+            return false;
+        }
+    }
+    auto& clipState = clip->state;
+    clipState.setProperty (AudioClipIDs::audioFile, destination.getFileName(), nullptr);
+    clipState.setProperty (AudioClipIDs::audioStart, 0.0, nullptr);
+    clipState.setProperty (AudioClipIDs::audioSpeed, 1.0, nullptr);
+    clipState.setProperty (AudioClipIDs::audioStretch, 1.0, nullptr);
+    clipState.setProperty (AudioClipIDs::audioPitch, 0.0, nullptr);
+    clipState.setProperty (AudioClipIDs::audioGain, 0.0, nullptr);
+    clip->hasAudio.store (true);
+    // As long as the file, in whole beats
+    const double beats = juce::jmax (1.0, (double) juce::roundToInt (seconds * juce::jmax (1.0, clip->getClipBpm()) / 60.0));
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        clip->setClipLength (beats);
+    }
+    updateAudioClips();
+    return true;
+}
+
+void TrackAudioEngine::updateAudioClips()
+{
+    // The sources loaded in the background
+    {
+        const juce::ScopedLock loadsLock (audioLoads->lock);
+        for (auto& [key, source] : audioLoads->done)
+        {
+            audioSources[key] = source;
+            audioLoading.erase (key);
+            if (source == nullptr && onMessage)
+                onMessage ("Could not load the audio of a clip");
+        }
+        audioLoads->done.clear();
+    }
+
+    // Clips with a take not composed yet (they keep hasAudio, for their length)
+    std::set<const Clip*> withTakes;
+    for (auto& track : renderTracks)
+        if (track->take != nullptr && track->take->clip != nullptr)
+            withTakes.insert (track->take->clip);
+    for (auto& take : finishedTakes)
+        withTakes.insert (take->clip);
+
+    std::set<juce::String> usedKeys;
+    std::set<const Clip*> seenClips;
+    for (int t = 0;; ++t)
+    {
+        if (! getTrackState (t).isValid())
+            break;
+        const bool audioTrack = isAudioTrack (t);
+        for (int c = 0;; ++c)
+        {
+            auto* clip = sequencer.getClipAt (t, c);
+            if (clip == nullptr)
+                break;
+            seenClips.insert (clip);
+            const auto file = audioTrack ? clip->state.getProperty (AudioClipIDs::audioFile).toString() : juce::String();
+            clip->hasAudio.store (file.isNotEmpty() || withTakes.count (clip) > 0);
+            const float stretch = juce::jlimit (0.25f, 4.0f, (float) clip->state.getProperty (AudioClipIDs::audioStretch, 1.0f));
+            const float pitch = juce::jlimit (-24.0f, 24.0f, (float) clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f));
+            const auto key = AudioClipSource::keyFor (file, stretch, pitch);
+            const double start = juce::jmax (0.0, (double) clip->state.getProperty (AudioClipIDs::audioStart, 0.0));
+            const double speed = juce::jlimit (0.25, 4.0, (double) clip->state.getProperty (AudioClipIDs::audioSpeed, 1.0));
+            const float gainDb = clip->state.getProperty (AudioClipIDs::audioGain, 0.0f);
+            const auto signature = file.isEmpty() ? juce::String()
+                                 : key + "|" + juce::String (start, 6) + "|" + juce::String (speed, 4) + "|" + juce::String (gainDb, 2);
+            if (file.isNotEmpty())
+                usedKeys.insert (key);
+            auto it = audioClipSignatures.find (clip);
+            if (it != audioClipSignatures.end() && it->second == signature)
+                continue;
+            if (it == audioClipSignatures.end() && signature.isEmpty() && clip->audioPlayback == nullptr)
+                continue;
+            std::shared_ptr<const AudioClipPlayback> playback;
+            if (file.isNotEmpty())
+            {
+                auto source = audioSources.find (key);
+                if (source == audioSources.end())
+                {
+                    // Loaded in the background (the clip keeps what it plays until then)
+                    if (audioLoading.insert (key).second)
+                    {
+                        const auto path = getAudioFolder().getChildFile (file);
+                        audioLoader.addJob ([loads = audioLoads, path, stretch, pitch, key]
+                        {
+                            auto made = AudioClipSource::make (path, stretch, pitch);
+                            const juce::ScopedLock loadsLock (loads->lock);
+                            loads->done[key] = made;
+                        });
+                    }
+                    continue;
+                }
+                if (source->second != nullptr)
+                {
+                    auto made = std::make_shared<AudioClipPlayback>();
+                    made->source = source->second;
+                    made->start = start;
+                    made->speed = speed;
+                    made->gain = juce::Decibels::decibelsToGain (gainDb, -80.0f);
+                    playback = made;
+                }
+            }
+            audioClipSignatures[clip] = signature;
+            std::shared_ptr<const AudioClipPlayback> old;
+            {
+                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+                old = std::move (clip->audioPlayback);
+                clip->audioPlayback = playback;
+            }
+        }
+    }
+    for (auto it = audioClipSignatures.begin(); it != audioClipSignatures.end();)
+        it = seenClips.count (it->first) > 0 ? std::next (it) : audioClipSignatures.erase (it);
+    for (auto it = audioSources.begin(); it != audioSources.end();)
+        it = usedKeys.count (it->first) > 0 ? std::next (it) : audioSources.erase (it);
+}
+
+void TrackAudioEngine::updateAudioTakes()
+{
+    auto findClip = [this] (int trackIndex, const void* pointer) -> Clip*
+    {
+        for (int c = 0;; ++c)
+        {
+            auto* clip = sequencer.getClipAt (trackIndex, c);
+            if (clip == nullptr || clip == pointer)
+                return clip;
+        }
+    };
+    for (auto& track : renderTracks)
+    {
+        auto take = track->take;
+        if (take == nullptr)
+            continue;
+        // Room for more (made here, added holding the lock)
+        if (take->capacity() - take->written < AudioTake::chunkSize / 2)
+        {
+            auto chunk = std::make_unique<juce::AudioBuffer<float>> (2, AudioTake::chunkSize);
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            take->chunks.push_back (std::move (chunk));
+        }
+        if (take->segments.size() + 512 > take->segments.capacity())
+        {
+            std::vector<AudioTake::Segment> bigger;
+            bigger.reserve (take->segments.capacity() * 2);
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            bigger.insert (bigger.end(), take->segments.begin(), take->segments.end());
+            std::swap (bigger, take->segments);
+        }
+        // A take ends when its clip stops recording
+        if (take->clip == nullptr)
+            continue;
+        auto* clip = findClip (track->trackIndex, take->clip);
+        if (clip != nullptr && (clip->isRecording() || clip->isCuedToStopRecording()))
+            continue;
+        auto fresh = std::make_shared<AudioTake>();
+        {
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            if (clip != nullptr && clip->isRecording())
+                continue;
+            track->take = fresh;
+        }
+        if (clip == nullptr)
+            continue;  // Deleted
+        take->trackIndex = track->trackIndex;
+        take->clipState = clip->state;
+        take->sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+        if (auto* device = deviceManager.getCurrentAudioDevice())
+            take->latencySamples = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
+        take->overdub = getAudioRecordMode (track->trackIndex) == "overdub";
+        take->finishedAt = juce::Time::getMillisecondCounterHiRes();
+        finishedTakes.push_back (take);
+    }
+
+    // Finished takes: composed when their clip has its length (set after it stops recording)
+    for (auto it = finishedTakes.begin(); it != finishedTakes.end();)
+    {
+        auto& take = **it;
+        auto* clip = findClip (take.trackIndex, take.clip);
+        const bool clipGone = clip == nullptr || clip->state != take.clipState;
+        const bool ready = ! clipGone && (clip->getLengthInBeats() > 0.0 || juce::Time::getMillisecondCounterHiRes() - take.finishedAt > 3000.0);
+        if (! clipGone && ! ready)
+        {
+            ++it;
+            continue;
+        }
+        auto finished = *it;
+        it = finishedTakes.erase (it);
+        if (! clipGone && ! composeTake (*finished) && onMessage)
+            onMessage ("Could not save the recorded audio");
+    }
+}
+
+bool TrackAudioEngine::composeTake (AudioTake& take)
+{
+    auto* clip = const_cast<Clip*> (take.clip);
+    if (take.written <= 0 || take.segments.empty())
+        return true;
+    double recordedBeats = 0.0;
+    for (const auto& segment : take.segments)
+        recordedBeats += segment.beatLength;
+    if (recordedBeats <= 0.0)
+        return true;
+    const double samplesPerBeat = take.written / recordedBeats;
+    double length = clip->getLengthInBeats();
+    if (length <= 0.0)
+    {
+        length = juce::jmax (1.0, std::ceil (recordedBeats));
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        clip->setClipLength (length);
+    }
+    const int numSamples = juce::jlimit (1, 48000 * 60 * 20, juce::roundToInt (length * samplesPerBeat));
+
+    // What the clip had (as it sounds), then the take over it (or added to it), at its beats (minus the latency)
+    juce::AudioBuffer<float> audio (2, numSamples);
+    audio.clear();
+    if (clip->audioPlayback != nullptr)
+        clip->audioPlayback->render (audio, { 0.0, length }, length, numSamples, take.sampleRate);
+    const double latencyBeats = take.latencySamples / samplesPerBeat;
+    for (const auto& segment : take.segments)
+    {
+        for (int k = 0; k < segment.count; ++k)
+        {
+            const int position = segment.offset + k;
+            const auto& chunk = *take.chunks[(size_t) (position / AudioTake::chunkSize)];
+            const int offset = position % AudioTake::chunkSize;
+            double beat = std::fmod (segment.beatStart + k * segment.beatLength / segment.count - latencyBeats, length);
+            if (beat < 0.0)
+                beat += length;
+            const int index = juce::jlimit (0, numSamples - 1, (int) (beat / length * numSamples));
+            for (int c = 0; c < 2; ++c)
+            {
+                auto* out = audio.getWritePointer (c);
+                const float in = chunk.getSample (c, offset);
+                out[index] = take.overdub ? out[index] + in : in;
+            }
+        }
+    }
+
+    // Saved as a WAV (a new file each time), which the clip plays from its start, as it is
+    auto folder = getAudioFolder();
+    folder.createDirectory();
+    const auto name = take.clipState.getProperty (ShepherdIDs::uuid).toString() + "-" + juce::String (juce::Time::currentTimeMillis()) + ".wav";
+    const auto file = folder.getChildFile (name);
+    bool saved = false;
+    if (auto stream = std::unique_ptr<juce::FileOutputStream> (file.createOutputStream()))
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), take.sampleRate, 2, 24, {}, 0));
+        if (writer != nullptr)
+        {
+            stream.release();  // Owned by the writer
+            saved = writer->writeFromAudioSampleBuffer (audio, 0, numSamples);
+        }
+    }
+    if (! saved)
+        return false;
+    auto& state = clip->state;
+    state.setProperty (AudioClipIDs::audioFile, name, nullptr);
+    state.setProperty (AudioClipIDs::audioStart, 0.0, nullptr);
+    state.setProperty (AudioClipIDs::audioSpeed, 1.0, nullptr);
+    state.setProperty (AudioClipIDs::audioStretch, 1.0, nullptr);
+    state.setProperty (AudioClipIDs::audioPitch, 0.0, nullptr);
+    state.setProperty (AudioClipIDs::audioGain, 0.0, nullptr);
+    return true;
 }
 
 //==============================================================================
@@ -1356,7 +1774,7 @@ void TrackAudioEngine::rebuild()
     struct Config
     {
         juce::String uuid;
-        bool usePlugin = false, useTestSynth = false;
+        bool usePlugin = false, useTestSynth = false, useAudio = false;
         std::array<float, TestSynthSpec::numParameters> testSynthParameters {};
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
@@ -1380,6 +1798,9 @@ void TrackAudioEngine::rebuild()
         const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
         config.usePlugin = source == "plugin";
         config.useTestSynth = source == "synth";
+        config.useAudio = source == "audio";
+        if (config.useAudio)
+            config.sendMidiToDevice = false;
         config.instrumentMpe = audio.getProperty (TrackAudioIDs::instrumentMpe, false);
         if (config.useTestSynth)
         {
@@ -1406,6 +1827,12 @@ void TrackAudioEngine::rebuild()
                     config.instrument = loadPlugin (*description, audio.getProperty (TrackAudioIDs::pluginState).toString());
                 usedSlots[key] = config.instrument;
             }
+        }
+        else if (config.useAudio)
+        {
+            // The input recorded (and monitored): its own, or the first two
+            const auto own = audio.getProperty (TrackAudioIDs::audioInput).toString();
+            config.inputChannels = parseChannels (own.isEmpty() ? juce::String ("1-2") : own);
         }
         else
         {
@@ -1450,6 +1877,11 @@ void TrackAudioEngine::rebuild()
         newRenderTracks.push_back (render);
         newByUuid[config.uuid] = render;
     }
+    // Takes for the audio tracks (created here, not while holding the lock)
+    std::vector<std::shared_ptr<AudioTake>> newTakes (configs.size());
+    for (size_t i = 0; i < configs.size(); ++i)
+        if (configs[i].useAudio && newRenderTracks[i]->take == nullptr)
+            newTakes[i] = std::make_shared<AudioTake>();
     // Test synths for the tracks that need one (created here, not while holding the lock)
     std::vector<std::unique_ptr<TestSynth>> newTestSynths (configs.size());
     for (size_t i = 0; i < configs.size(); ++i)
@@ -1472,6 +1904,9 @@ void TrackAudioEngine::rebuild()
             render.trackIndex = (int) i;
             render.usePlugin = configs[i].usePlugin;
             render.useTestSynth = configs[i].useTestSynth;
+            render.useAudio = configs[i].useAudio;
+            if (newTakes[i] != nullptr)
+                render.take = newTakes[i];
             render.instrumentMpe = configs[i].instrumentMpe;
             if (newTestSynths[i] != nullptr)
                 render.testSynth = std::move (newTestSynths[i]);
@@ -1503,7 +1938,10 @@ void TrackAudioEngine::rebuild()
 
     // MIDI of the tracks that play a plugin does not go to their devices
     for (size_t i = 0; i < configs.size(); ++i)
+    {
         sequencer.setTrackSendsMidiToOutputDevice ((int) i, configs[i].sendMidiToDevice);
+        sequencer.setTrackIsAudio ((int) i, configs[i].useAudio);
+    }
 }
 
 void TrackAudioEngine::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
@@ -1527,6 +1965,7 @@ void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
 void TrackAudioEngine::timerCallback()
 {
     playAutomation();
+    updateAudioTakes();
     if (++timerTicks % 5 != 0)
         return;
     // Also rebuild if the output devices changed
@@ -1547,6 +1986,7 @@ void TrackAudioEngine::timerCallback()
     if (needsRebuild)
         rebuild();
     updateFreezing();
+    updateAudioClips();
 }
 
 //==============================================================================

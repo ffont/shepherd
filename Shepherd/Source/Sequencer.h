@@ -119,6 +119,10 @@ public:
     bool setHardwareDeviceDefinitions (const juce::var& definitions, const std::map<juce::String, juce::String>& renamedShortNames = {});
     /** Whether a track's MIDI goes to its output hardware device (message thread). */
     void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
+    /** Audio tracks (whose source is "audio"): their clips record their audio input, not MIDI (message thread). */
+    void setTrackIsAudio (int trackIndex, bool isAudio);
+    /** Whether a track monitors its input (audio thread too). */
+    bool trackMonitorsInput (int trackIndex);
     /** MIDI from the native UI's on-screen keyboard (message thread). It comes in as the MIDI of the "On-screen
         keyboard" input device: the tracks monitoring their input play it, and clips recording record it. */
     void addOnScreenKeyboardMessage (const juce::MidiMessage& message);

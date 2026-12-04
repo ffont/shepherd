@@ -9,6 +9,7 @@
 */
 
 #include "Clip.h"
+#include "AudioClip.h"
 
 
 Clip::Clip(const juce::ValueTree& _state,
@@ -42,6 +43,19 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
         bpmMultiplier = otherClipState.getProperty(ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier);
         wrapEventsAcrossClipLoop = otherClipState.getProperty(ShepherdIDs::wrapEventsAcrossClipLoop, ShepherdDefaults::wrapEventsAcrossClipLoop);
         replaceSequence(otherClipState, otherClipState.getProperty(ShepherdIDs::clipLengthInBeats));
+        // The audio of audio clips (and frozen clips stay frozen; the audio files are never deleted, so clips can share them)
+        for (int i=state.getNumProperties() - 1; i>=0; i--){
+            const auto id = state.getPropertyName(i);
+            if (AudioClipIDs::isAudioProperty(id) && !otherClipState.hasProperty(id)){
+                state.removeProperty(id, nullptr);
+            }
+        }
+        for (int i=0; i<otherClipState.getNumProperties(); i++){
+            const auto id = otherClipState.getPropertyName(i);
+            if (AudioClipIDs::isAudioProperty(id)){
+                state.setProperty(id, otherClipState.getProperty(id), nullptr);
+            }
+        }
         // Frozen clips stay frozen (the frozen audio files are never deleted, so clips can share them)
         const auto frozenAudioFile = otherClipState.getProperty(ShepherdIDs::frozenAudioFile).toString();
         if (frozenAudioFile.isNotEmpty()){
@@ -113,7 +127,7 @@ void Clip::timerCallback(){
     
     // Update clip length if requested from the processSlice method (in the RT thread)
     if (shouldUpdateClipLenthInTimerTo > -1.0){
-        if (hasZeroLength() && hasSequenceEvents()){
+        if (hasZeroLength() && (hasSequenceEvents() || hasAudio.load())){
             setClipLength(shouldUpdateClipLenthInTimerTo);
         }
         shouldUpdateClipLenthInTimerTo = -1.0;
@@ -417,6 +431,12 @@ void Clip::clearClip()
 {
     // NOTE: this should NOT be called from RT thread
     clearClipSequence();
+    // And its audio (audio tracks)
+    for (int i=state.getNumProperties() - 1; i>=0; i--){
+        if (AudioClipIDs::isAudioProperty(state.getPropertyName(i))){
+            state.removeProperty(state.getPropertyName(i), nullptr);
+        }
+    }
     
     // Also sets new length to 0.0 (and this will strigger stopping the clip and clearing queues)
     setClipLength(0.0);
@@ -644,6 +664,7 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
     // 1) -------------------------------------------------------------------------------------------------
     
     lastSliceInClipValid = false;
+    lastSliceRecordedValid = false;
     if (shouldSendRemainingNotesOff){
         renderRemainingNoteOffsIntoMidiBuffer(bufferToFill);
         shouldSendRemainingNotesOff = false;
@@ -830,6 +851,10 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
         // Also, if the clip should stop recording in that slice, make sure we don't add notes that happen after the recording stop time cue.
         
         if (recording){
+            // The part of the slice recorded (audio tracks record their audio input there)
+            lastSliceRecorded = { isCuedToStartRecordingInThisSlice ? willStartRecordingAtClipPlayheadBeats : sliceInBeats.getStart(),
+                                  isCuedToStopRecordingInThisSlice ? willStopRecordingAtClipPlayheadBeats : sliceInBeats.getEnd() };
+            lastSliceRecordedValid = lastSliceRecorded.getLength() > 0.0;
             for (const auto metadata : incommingBuffer)
             {
                 auto msg = metadata.getMessage();

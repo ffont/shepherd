@@ -116,6 +116,19 @@ public:
     /** The audio of a frozen clip (see TrackAudioEngine::freezeClip): set by the audio engine holding the engine lock,
         read on the audio thread. While set, the clip plays this audio and sends no MIDI. */
     std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
+    /** Audio tracks: the clip's audio (set by the audio engine, holding the engine lock; see AudioClip.h). */
+    std::shared_ptr<const struct AudioClipPlayback> audioPlayback;
+    /** Whether it has audio (or is recording it): its length is set when it stops recording, as with notes. */
+    std::atomic<bool> hasAudio { false };
+    /** Audio thread: the part of the last slice in which the clip recorded (clip beats), and the slice. */
+    bool getLastSliceRecorded (juce::Range<double>& recorded, juce::Range<double>& slice) const
+    {
+        if (! lastSliceRecordedValid)
+            return false;
+        recorded = lastSliceRecorded;
+        slice = lastSliceInClip;
+        return true;
+    }
     juce::String frozenAudioLoadedFrom;  // The file of frozenAudio (message thread)
     bool isFrozen() const { return state.getProperty (ShepherdIDs::frozenAudioFile).toString().isNotEmpty(); }
     /** While the clip records (and records automation): a value (0..1) of a lane that is not MIDI, such as a plugin
@@ -170,6 +183,8 @@ private:
     std::unique_ptr<Playhead> playhead;
     juce::Range<double> lastSliceInClip;  // The slice processed last (audio thread, see getLastSliceInClip)
     bool lastSliceInClipValid = false;
+    juce::Range<double> lastSliceRecorded;
+    bool lastSliceRecordedValid = false;
     
     // Keep notes while recording (with their expression, see Expression.h), and the lanes of the controllers
     Fifo<juce::MidiMessage, 4096> recordedMidiMessages;

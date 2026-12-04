@@ -30,14 +30,17 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <set>
 #include "Sequencer.h"
+#include "AudioClip.h"
 
 namespace TrackAudioIDs
 {
     #define DECLARE_TRACK_AUDIO_ID(name) const juce::Identifier name (#name);
     DECLARE_TRACK_AUDIO_ID (TRACK_AUDIO)
     DECLARE_TRACK_AUDIO_ID (AUDIO_EFFECT)
-    DECLARE_TRACK_AUDIO_ID (source)             // "device", "plugin" or "synth" (the test synth)
+    DECLARE_TRACK_AUDIO_ID (source)             // "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    DECLARE_TRACK_AUDIO_ID (audioRecordMode)    // Audio tracks: "replace" (default) or "overdub"
     DECLARE_TRACK_AUDIO_ID (pluginDescription)  // PluginDescription as XML
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
     DECLARE_TRACK_AUDIO_ID (audioInput)         // "" (the device's), "none", "1", "1-2"...
@@ -184,7 +187,20 @@ public:
     /** The settings of a track (created if needed). */
     juce::ValueTree getTrackAudioState (int trackIndex, bool createIfNeeded = true);
 
-    void setSource (int trackIndex, const juce::String& source);          // "device", "plugin" or "synth"
+    void setSource (int trackIndex, const juce::String& source);          // "device", "plugin", "synth" or "audio"
+    bool isAudioTrack (int trackIndex) const;
+
+    // Audio tracks (see AudioClip.h) ---------------------------------------------------------------------------------
+
+    /** Copies an audio file to the data location's audio folder and makes it the clip's audio (from its start, and the
+        clip as long as the file, in whole beats at the clip's tempo). */
+    bool loadAudioFile (int trackIndex, int clipIndex, const juce::File& file);
+    juce::File getAudioFolder();
+    /** How the clips of an audio track record: "replace" what they had, or "overdub" (added to it). */
+    void setAudioRecordMode (int trackIndex, const juce::String& mode);
+    juce::String getAudioRecordMode (int trackIndex);
+    /** Whether a clip's audio is being loaded or stretched (in the background). */
+    bool isClipAudioLoading (const Clip* clip) const;
     /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
     void setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value);
     float getTestSynthParameter (int trackIndex, const juce::String& parameterId);
@@ -293,6 +309,24 @@ private:
     void recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples);
     static void addFrozenAudio (const juce::AudioBuffer<float>& audio, juce::AudioBuffer<float>& destination, juce::Range<double> slice, double clipLength, int numSamples);
     void updateFreezing();  // Timer: finished freezes are saved, and the clips get the audio of their frozen files
+
+    // Audio tracks: the clips' audio (loaded and stretched in the background) and the recorded takes
+    struct AudioTake;
+    struct AudioLoads
+    {
+        juce::CriticalSection lock;
+        std::map<juce::String, std::shared_ptr<const AudioClipSource>> done;  // By key (nullptr: failed)
+    };
+    std::shared_ptr<AudioLoads> audioLoads = std::make_shared<AudioLoads>();
+    std::set<juce::String> audioLoading;                                             // Keys (message thread)
+    std::map<juce::String, std::shared_ptr<const AudioClipSource>> audioSources;     // By key (message thread)
+    std::map<const Clip*, juce::String> audioClipSignatures;                         // What each clip's audioPlayback is
+    std::vector<std::shared_ptr<AudioTake>> finishedTakes;                           // Waiting for their clip's length
+    juce::ThreadPool audioLoader { 1 };
+    void updateAudioClips();
+    void updateAudioTakes();
+    bool composeTake (AudioTake& take);
+    void recordTake (AudioTake& take, Clip& clip, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples);
 
     // Parameter automation (message thread)
     void playAutomation();

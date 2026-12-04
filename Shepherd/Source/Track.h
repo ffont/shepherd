@@ -75,6 +75,8 @@ public:
     
     /** Whether the track's MIDI goes to its output hardware device (off when it plays a hosted instrument). */
     void setSendMidiToOutputDevice (bool shouldSend) { sendMidiToOutputDevice = shouldSend; }
+    /** Audio tracks: their clips record audio, not the MIDI input. */
+    void setAudioTrack (bool isAudio) { audioTrack = isAudio; }
 
     void clearMidiBuffers();
     juce::MidiBuffer* getLastSliceMidiBuffer();
@@ -95,6 +97,9 @@ private:
     
     HardwareDevice* outputHwDevice = nullptr;
     std::atomic<bool> sendMidiToOutputDevice { true };
+    std::atomic<bool> audioTrack { false };
+    juce::MidiBuffer noMidi;                          // What an audio track's clips record
+    juce::Array<juce::MidiMessage> noNoteOnMessages;
     void setOutputHardwareDevice(HardwareDevice* device);
     
     juce::MidiBuffer lastSliceMidiBuffer;

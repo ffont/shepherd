@@ -216,9 +216,49 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bpmMultiplierButton));
     };
-    zoomInButton.onTap = [this] { zoom (0.5); };
-    zoomOutButton.onTap = [this] { zoom (2.0); };
-    zoomFitButton.onTap = [this] { viewScale = 0.0; viewStart = 0.0; update(); };
+    zoomInButton.onTap = [this] { if (audioMode()) audioView.zoom (0.5); else zoom (0.5); update(); };
+    zoomOutButton.onTap = [this] { if (audioMode()) audioView.zoom (2.0); else zoom (2.0); update(); };
+    zoomFitButton.onTap = [this] { if (audioMode()) audioView.fit(); viewScale = 0.0; viewStart = 0.0; update(); };
+
+    // Audio clips: the file, gain, speed, stretch and pitch
+    loadAudioButton.onTap = [this] { loadAudioFile(); };
+    auto clipValue = [this] (const juce::Identifier& id, double defaultValue) { return (double) clipState().getProperty (id, defaultValue); };
+    gainControl.getText = [clipValue] { const double db = clipValue (AudioClipIDs::audioGain, 0.0); return (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB"; };
+    gainControl.getPosition = [clipValue] { return (float) ((clipValue (AudioClipIDs::audioGain, 0.0) + 60.0) / 72.0); };
+    gainControl.onDrag = [this, clipValue] (float pixels)
+    {
+        setClipProperty (AudioClipIDs::audioGain, juce::jlimit (-60.0, 12.0, clipValue (AudioClipIDs::audioGain, 0.0) + pixels * 0.1));
+    };
+    gainControl.onReset = [this] { setClipProperty (AudioClipIDs::audioGain, 0.0); };
+    speedControl.getText = [clipValue] { return "x" + juce::String (clipValue (AudioClipIDs::audioSpeed, 1.0), 3); };
+    speedControl.getPosition = [clipValue] { return (float) (0.5 + std::log2 (clipValue (AudioClipIDs::audioSpeed, 1.0)) / 4.0); };
+    speedControl.onDrag = [this, clipValue] (float pixels)
+    {
+        setClipProperty (AudioClipIDs::audioSpeed, juce::jlimit (0.25, 4.0, clipValue (AudioClipIDs::audioSpeed, 1.0) * std::pow (2.0, pixels / 600.0)));
+    };
+    speedControl.onReset = [this] { setClipProperty (AudioClipIDs::audioSpeed, 1.0); };
+    auto stretchValue = [this, clipValue] { return pendingStretch > 0.0f ? (double) pendingStretch : clipValue (AudioClipIDs::audioStretch, 1.0); };
+    stretchControl.getText = [stretchValue] { return "x" + juce::String (stretchValue(), 3); };
+    stretchControl.getPosition = [stretchValue] { return (float) (0.5 + std::log2 (stretchValue()) / 4.0); };
+    stretchControl.onDrag = [this, stretchValue] (float pixels) { pendingStretch = (float) juce::jlimit (0.25, 4.0, stretchValue() * std::pow (2.0, pixels / 600.0)); };
+    stretchControl.onRelease = [this]
+    {
+        if (pendingStretch > 0.0f)
+            setClipProperty (AudioClipIDs::audioStretch, std::round (pendingStretch * 1000.0f) / 1000.0f);
+        pendingStretch = -1.0f;
+    };
+    stretchControl.onReset = [this] { pendingStretch = -1.0f; setClipProperty (AudioClipIDs::audioStretch, 1.0); };
+    auto pitchValue = [this, clipValue] { return pendingPitch > -50.0f ? (double) pendingPitch : clipValue (AudioClipIDs::audioPitch, 0.0); };
+    pitchControl.getText = [pitchValue] { const double st = pitchValue(); return (st > 0.0 ? "+" : "") + juce::String (st, 1) + " st"; };
+    pitchControl.getPosition = [pitchValue] { return (float) ((pitchValue() + 24.0) / 48.0); };
+    pitchControl.onDrag = [this, pitchValue] (float pixels) { pendingPitch = (float) juce::jlimit (-24.0, 24.0, pitchValue() + pixels * 0.05); };
+    pitchControl.onRelease = [this]
+    {
+        if (pendingPitch > -50.0f)
+            setClipProperty (AudioClipIDs::audioPitch, std::round (pendingPitch * 10.0f) / 10.0f);
+        pendingPitch = -100.0f;
+    };
+    pitchControl.onReset = [this] { pendingPitch = -100.0f; setClipProperty (AudioClipIDs::audioPitch, 0.0); };
 
     // The selected note's velocity, chance and micro time
     auto editSelected = [this] (const char* property, juce::var value)
@@ -263,8 +303,12 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                           &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton, &expressionButton, &lanesButton, &expandButton, &closeButton,
                           &viewButton, &stepRowsButton })
         addAndMakeVisible (button);
+    addChildComponent (loadAudioButton);
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
+    addChildComponent (audioView);
+    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl })
+        addChildComponent (control);
     // Over the piano roll
     for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
         addAndMakeVisible (button);
@@ -539,7 +583,7 @@ void ClipEditor::zoom (double factor)
 void ClipEditor::layoutOverlays()
 {
     const auto area = roll.getBounds();
-    const int notesBottom = area.getBottom() - (getShownLane().has_value() ? (int) PianoRoll::laneHeight : 0);
+    const int notesBottom = area.getBottom() - (getShownLane().has_value() && ! audioMode() ? (int) PianoRoll::laneHeight : 0);
     auto zoomArea = juce::Rectangle<int> (area.getRight() - 8 - 3 * 44, notesBottom - 8 - 36, 3 * 44, 36);
     for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
         button->setBounds (zoomArea.removeFromLeft (44).reduced (2, 0));
@@ -552,7 +596,16 @@ void ClipEditor::layoutOverlays()
         generatorPanel.setBounds (x, area.getY() + 4, width, juce::jmin (generatorPanel.getIdealHeight(), area.getHeight() - 8));
     }
     generatorPanel.setVisible (generatorShown);
-    const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator;
+    const bool audio = audioMode();
+    auto audioControls = juce::Rectangle<int> (area.getX() + 8, area.getBottom() - 8 - 40, 4 * 150, 40);
+    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl })
+    {
+        control->setBounds (audioControls.removeFromLeft (150).reduced (3, 0));
+        control->colour = ShepherdColours::trackColour (track);
+        control->setVisible (audio);
+        control->repaint();
+    }
+    const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator && ! audio;
     auto controls = juce::Rectangle<int> (area.getX() + (int) roll.keyboardWidth() + 8, notesBottom - 8 - 40, 3 * 160, 40);
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
     {
@@ -1075,14 +1128,26 @@ void ClipEditor::update()
     viewButton.setLabel (steps ? "View\nSteps" : "View\nPiano roll");
     viewButton.setLed (steps ? colour.darker (0.3f) : ShepherdColours::control);
     stepRowsButton.setLabel ("Rows\n" + juce::String (stepRows()));
-    // Each view's buttons
-    if (gridButton.isVisible() != steps || expressionButton.isVisible() == steps)
+    // Each view's buttons (audio clips: their own)
+    const bool audio = audioMode();
+    if (audio && mode == Mode::generator)
+        setGeneratorShown (false);
+    bool visibilityChanged = false;
+    for (auto [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
+             { &gridButton, ! audio && steps }, { &stepRowsButton, ! audio && steps }, { &expressionButton, ! audio && ! steps },
+             { &viewButton, ! audio }, { &quantizeButton, ! audio }, { &doubleButton, ! audio }, { &undoButton, ! audio },
+             { &freezeButton, ! audio }, { &generateButton, ! audio }, { &lanesButton, ! audio }, { &loadAudioButton, audio },
+             { &bpmMultiplierButton, ! audio },
+             { &roll, ! audio }, { &audioView, audio } })
     {
-        gridButton.setVisible (steps);
-        stepRowsButton.setVisible (steps);
-        expressionButton.setVisible (! steps);
-        resized();
+        if (component->isVisible() != visible)
+        {
+            component->setVisible (visible);
+            visibilityChanged = true;
+        }
     }
+    if (visibilityChanged)
+        resized();
     clampLowestNote();
     expressionButton.setLabel ("Expr.\n" + ClipExpression::name (expressionDimension));
     const auto lane = getShownLane();
@@ -1098,7 +1163,14 @@ void ClipEditor::update()
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
     bpmMultiplierButton.setLabel ("BPM\n" + multiplierLabel (info.bpmMultiplier));
     bpmMultiplierButton.setLed (std::abs (info.bpmMultiplier - 1.0) > 0.0005 ? colour.darker (0.3f) : ShepherdColours::control);
-    zoomFitButton.setLed (viewScale > 0.0 ? ShepherdColours::control : colour.darker (0.3f));
+    zoomFitButton.setLed ((audio ? ! audioView.isFit() : viewScale > 0.0) ? ShepherdColours::control : colour.darker (0.3f));
+    if (audio)
+    {
+        clearButton.setLabel ("Clear");
+        const bool loading = isAudioLoading != nullptr && isAudioLoading (track, scene);
+        loadAudioButton.setLed (loading ? colour.darker (0.3f) : ShepherdColours::control, loading);
+        audioView.repaint();
+    }
     layoutOverlays();
     if (generatorPanel.isVisible())
         generatorPanel.refresh();  // Also its values changed with the Push 2's knobs
@@ -1273,7 +1345,7 @@ void ClipEditor::resized()
     header.removeFromRight (10);
     std::vector<LedButton*> buttons;
     for (auto* button : { &playButton, &recordButton, &viewButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
+                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &loadAudioButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
         if (button->isVisible())
             buttons.push_back (button);
     const int width = juce::jmin (100, header.getWidth() / juce::jmax (1, (int) buttons.size()));
@@ -1281,6 +1353,7 @@ void ClipEditor::resized()
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
     roll.setBounds (b);
+    audioView.setBounds (b);
     layoutOverlays();
     if (needsCentring)
         centreViewOnNotes();
@@ -2156,5 +2229,246 @@ void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scale
     const double fraction = (anchor - owner.viewStart) / owner.viewLength();
     owner.viewScale = newLength;
     owner.viewStart = juce::jmax (0.0, anchor - fraction * newLength);
+    repaint();
+}
+
+//==============================================================================
+// Audio clips
+
+void ClipEditor::loadAudioFile()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Load an audio file", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.caf;*.ogg");
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe = juce::Component::SafePointer<ClipEditor> (this)] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr)
+            return;
+        const auto file = chooser.getResult();
+        if (file.existsAsFile() && safe->onLoadAudioFile)
+        {
+            safe->onLoadAudioFile (safe->track, safe->scene, file);
+            safe->audioView.fit();
+            safe->update();
+        }
+    });
+}
+
+ClipEditor::AudioView::Geometry ClipEditor::AudioView::geometry() const
+{
+    Geometry g;
+    g.area = getLocalBounds().toFloat().withTrimmedTop (46.0f).withTrimmedBottom (56.0f);  // The info and the handles above
+    auto* clip = owner.sequencer.getClipAt (owner.track, owner.scene);
+    if (clip == nullptr)
+        return g;
+    g.playback = clip->audioPlayback;
+    const auto state = owner.clipState();
+    g.length = ClipInfo::fromState (state).length;
+    const double speed = g.playback != nullptr ? g.playback->speed : (double) state.getProperty (AudioClipIDs::audioSpeed, 1.0);
+    g.secondsPerBeat = 60.0 / juce::jmax (1.0, clip->getClipBpm()) * speed;
+    if (g.playback != nullptr && g.playback->source != nullptr && g.playback->source->audio != nullptr)
+    {
+        const auto& source = *g.playback->source;
+        g.total = source.audio->getNumSamples() / source.sampleRate;
+        g.startPosition = g.playback->start * source.stretch;
+    }
+    if (viewTo > viewFrom)
+    {
+        g.from = viewFrom;
+        g.to = viewTo;
+    }
+    else
+    {
+        // The audio and the clip
+        const double end = juce::jmax (g.total, g.positionOf (g.length), 0.001);
+        g.from = juce::jmin (0.0, g.startPosition);
+        g.to = end + (end - g.from) * 0.02;
+    }
+    return g;
+}
+
+void ClipEditor::AudioView::paint (juce::Graphics& g)
+{
+    const auto geo = geometry();
+    const auto colour = ShepherdColours::trackColour (owner.track);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillRect (geo.area);
+    const auto state = owner.clipState();
+    const auto file = state.getProperty (AudioClipIDs::audioFile).toString();
+    const auto info = ClipInfo::fromState (state);
+    g.setFont (juce::Font (juce::FontOptions (13.0f)));
+    if (geo.playback == nullptr || geo.total <= 0.0)
+    {
+        g.setColour (ShepherdColours::dimText);
+        const bool loading = owner.isAudioLoading != nullptr && owner.isAudioLoading (owner.track, owner.scene);
+        g.setFont (juce::Font (juce::FontOptions (16.0f)));
+        g.drawText (info.recording ? "Recording the audio input..."
+                    : loading || file.isNotEmpty() ? "Loading the audio..."
+                    : "No audio: load an audio file, or record the audio input (Rec)",
+                    geo.area, juce::Justification::centred);
+        return;
+    }
+
+    // The waveform (the part the clip plays brighter)
+    const auto& source = *geo.playback->source;
+    const float centre = geo.area.getCentreY(), halfHeight = geo.area.getHeight() * 0.48f;
+    const double clipStart = geo.positionOf (0.0), clipEnd = geo.positionOf (geo.length);
+    const float gain = geo.playback->gain;
+    for (int px = (int) geo.area.getX(); px < (int) geo.area.getRight(); ++px)
+    {
+        const double a = geo.seconds ((float) px), b = geo.seconds ((float) px + 1.0f);
+        if (b < 0.0 || a > geo.total)
+            continue;
+        const int first = juce::jmax (0, (int) std::floor (a * source.sampleRate / AudioClipSource::peakBlock));
+        const int last = juce::jmin ((int) source.peaks.size() - 1, (int) std::ceil (b * source.sampleRate / AudioClipSource::peakBlock));
+        float peak = 0.0f;
+        for (int i = first; i <= last; ++i)
+            peak = juce::jmax (peak, source.peaks[(size_t) i]);
+        peak = juce::jmin (1.0f, peak * gain);
+        const bool inClip = a >= clipStart && a < clipEnd;
+        g.setColour (inClip ? colour : colour.withAlpha (0.3f));
+        const float h = juce::jmax (0.5f, peak * halfHeight);
+        g.fillRect ((float) px, centre - h, 1.0f, 2.0f * h);
+    }
+    // Outside the clip: shaded
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillRect (geo.area.withRight (juce::jlimit (geo.area.getX(), geo.area.getRight(), geo.x (clipStart))));
+    g.fillRect (geo.area.withLeft (juce::jlimit (geo.area.getX(), geo.area.getRight(), geo.x (clipEnd))));
+
+    // Beats and bars (from the clip's start, at its tempo): where the audio should be on the beat
+    const int meter = juce::jmax (1, owner.meter());
+    const float beatWidth = (float) (geo.secondsPerBeat / (geo.to - geo.from)) * geo.area.getWidth();
+    const int firstBeat = (int) std::floor ((geo.from - geo.startPosition) / geo.secondsPerBeat);
+    const int lastBeat = (int) std::ceil ((geo.to - geo.startPosition) / geo.secondsPerBeat);
+    for (int beat = firstBeat; beat <= lastBeat && lastBeat - firstBeat < 20000; ++beat)
+    {
+        const bool bar = beat % meter == 0;
+        if (! bar && beatWidth < 5.0f)
+            continue;
+        const float x = geo.x (geo.positionOf (beat));
+        const bool inClip = beat >= 0 && beat <= geo.length;
+        g.setColour (ShepherdColours::white.withAlpha (bar ? (inClip ? 0.45f : 0.15f) : (inClip ? 0.18f : 0.06f)));
+        g.fillRect (x, geo.area.getY(), bar ? 1.5f : 1.0f, geo.area.getHeight());
+        if (bar && inClip && beatWidth * meter > 24.0f)
+        {
+            g.setColour (ShepherdColours::dimText);
+            g.setFont (juce::Font (juce::FontOptions (11.0f)));
+            g.drawText (juce::String (beat / meter + 1), juce::Rectangle<float> (x + 3.0f, geo.area.getY() + 2.0f, 30.0f, 14.0f), juce::Justification::centredLeft);
+        }
+    }
+
+    // The clip's start and end (handles at the top), and the playhead
+    for (auto [seconds, isEnd] : { std::pair<double, bool> { clipStart, false }, { clipEnd, true } })
+    {
+        const float x = geo.x (seconds);
+        g.setColour (ShepherdColours::white);
+        g.fillRect (x - 1.0f, geo.area.getY() - 22.0f, 2.0f, geo.area.getHeight() + 22.0f);
+        auto handle = juce::Rectangle<float> (isEnd ? x - 39.0f : x - 1.0f, geo.area.getY() - 24.0f, 40.0f, 20.0f);  // Inside the clip
+        g.fillRoundedRectangle (handle, 4.0f);
+        g.setColour (ShepherdColours::black);
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        g.drawText (isEnd ? "End" : "Start", handle, juce::Justification::centred);
+    }
+    if (info.playing && geo.length > 0.0)
+    {
+        const float x = geo.x (geo.positionOf (std::fmod (info.playhead, geo.length)));
+        g.setColour (ShepherdColours::white.withAlpha (0.8f));
+        g.fillRect (x, geo.area.getY(), 1.5f, geo.area.getHeight());
+    }
+
+    // What it plays
+    g.setColour (ShepherdColours::dimText);
+    g.setFont (juce::Font (juce::FontOptions (12.0f)));
+    const auto text = file + "   " + juce::String (source.originalSeconds, 2) + " s   start " + juce::String (geo.playback->start, 3) + " s   "
+                    + lengthLabel (geo.length, meter) + " = " + juce::String (geo.length * geo.secondsPerBeat / juce::jmax (0.001, geo.playback->speed), 2) + " s";
+    g.drawText (text, getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredLeft);
+    if (owner.isAudioLoading != nullptr && owner.isAudioLoading (owner.track, owner.scene))
+        g.drawText ("Stretching...", getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredRight);
+}
+
+void ClipEditor::AudioView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto geo = geometry();
+    drag = Drag::none;
+    if (geo.playback == nullptr || geo.total <= 0.0)
+        return;
+    dragViewFrom = geo.from;
+    dragViewTo = geo.to;
+    const float startX = geo.x (geo.positionOf (0.0)), endX = geo.x (geo.positionOf (geo.length));
+    const float x = e.position.x;
+    const bool onHandles = e.position.y < geo.area.getY();
+    if (std::abs (x - endX) < 16.0f || (onHandles && x > endX - 42.0f && x < endX + 4.0f))
+        drag = Drag::end;
+    else if (std::abs (x - startX) < 16.0f || (x > startX && x < endX))
+        drag = Drag::slide;
+    else
+        drag = Drag::scroll;
+    dragStart = geo.playback->start;
+}
+
+void ClipEditor::AudioView::mouseDrag (const juce::MouseEvent& e)
+{
+    auto geo = geometry();
+    if (geo.playback == nullptr)
+        return;
+    // In the view of when the drag started (it doesn't move while dragging)
+    geo.from = dragViewFrom;
+    geo.to = dragViewTo;
+    const double secondsPerPixel = (geo.to - geo.from) / juce::jmax (1.0f, geo.area.getWidth());
+    const double delta = e.getDistanceFromDragStartX() * secondsPerPixel;
+    if (drag == Drag::scroll)
+    {
+        viewFrom = dragViewFrom - delta;
+        viewTo = dragViewTo - delta;
+    }
+    else if (drag == Drag::slide)
+    {
+        // The clip's start in the file (the audio's seconds before stretching)
+        const double stretch = geo.playback->source->stretch;
+        const double start = juce::jlimit (0.0, geo.playback->source->originalSeconds, dragStart + delta / stretch);
+        owner.setClipProperty (AudioClipIDs::audioStart, start);
+    }
+    else if (drag == Drag::end)
+    {
+        // Whole beats
+        const double beats = (geo.seconds (e.position.x) - geo.startPosition) / geo.secondsPerBeat;
+        const double newLength = juce::jlimit (1.0, 1024.0, std::round (beats));
+        if (newLength != geo.length)
+            owner.setLength (newLength);
+    }
+    repaint();
+}
+
+void ClipEditor::AudioView::mouseUp (const juce::MouseEvent&)
+{
+    drag = Drag::none;
+    owner.update();
+}
+
+void ClipEditor::AudioView::zoom (double factor)
+{
+    const auto geo = geometry();
+    const double centre = (geo.from + geo.to) * 0.5, half = juce::jlimit (0.01, 3600.0, (geo.to - geo.from) * factor * 0.5);
+    viewFrom = centre - half;
+    viewTo = centre + half;
+    repaint();
+}
+
+void ClipEditor::AudioView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    const auto geo = geometry();
+    const double shift = -(double) (wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY) * (geo.to - geo.from) * 0.5;
+    viewFrom = geo.from + shift;
+    viewTo = geo.to + shift;
+    repaint();
+}
+
+void ClipEditor::AudioView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    const auto geo = geometry();
+    const double anchor = geo.seconds (e.position.x);
+    const double newLength = juce::jlimit (0.02, 7200.0, (geo.to - geo.from) / (double) scaleFactor);
+    const double fraction = (anchor - geo.from) / (geo.to - geo.from);
+    viewFrom = anchor - fraction * newLength;
+    viewTo = viewFrom + newLength;
     repaint();
 }

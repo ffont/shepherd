@@ -173,8 +173,9 @@ void Track::processInputMessagesFromInputHardwareDevice(HardwareDevice* inputDev
 
 void Track::clipsProcessSlice()
 {
+    const bool audio = audioTrack.load();
     for (auto clip: clips->objects){
-        clip->processSlice(incomingMidiBuffer, &lastSliceMidiBuffer, lastMidiNoteOnMessages);
+        clip->processSlice(audio ? noMidi : incomingMidiBuffer, &lastSliceMidiBuffer, audio ? noNoteOnMessages : lastMidiNoteOnMessages);
     }
     applyFixedVelocity(lastSliceMidiBuffer);  // The clips' notes (the input's already are)
 }

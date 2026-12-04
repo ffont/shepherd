@@ -602,6 +602,19 @@ void Sequencer::setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend
         tracks->objects[trackIndex]->setSendMidiToOutputDevice (shouldSend);
 }
 
+void Sequencer::setTrackIsAudio (int trackIndex, bool isAudio)
+{
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    if (tracks != nullptr && juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        tracks->objects[trackIndex]->setAudioTrack (isAudio);
+}
+
+bool Sequencer::trackMonitorsInput (int trackIndex)
+{
+    return tracks != nullptr && juce::isPositiveAndBelow (trackIndex, tracks->objects.size())
+        && tracks->objects[trackIndex]->inputMonitoringEnabled();
+}
+
 void Sequencer::initializeWS() {
     wsServer.setSequencerPointer(this);
     wsServer.startThread(juce::Thread::Priority::low);

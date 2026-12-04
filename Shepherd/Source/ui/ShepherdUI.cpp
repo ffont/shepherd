@@ -84,6 +84,16 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
             }
         }
     }
+    if (! pad.waveform.empty())
+    {
+        const float columnWidth = area.getWidth() / (float) pad.waveform.size();
+        g.setColour (pad.noteColour);
+        for (size_t i = 0; i < pad.waveform.size(); ++i)
+        {
+            const float h = juce::jmax (0.5f, pad.waveform[i] * area.getHeight() * 0.5f);
+            g.fillRect (area.getX() + (float) i * columnWidth, area.getCentreY() - h, juce::jmax (1.0f, columnWidth - 0.5f), 2.0f * h);
+        }
+    }
     if (pad.playing)
     {
         const float x = area.getX() + (float) juce::jlimit (0.0, 1.0, pad.playhead / pad.length) * area.getWidth();
@@ -542,6 +552,13 @@ void ShepherdUI::openClipEditor (int track, int scene)
     auto editor = std::make_unique<ClipEditor> (sequencer);
     editor->setClip (track, scene);
     editor->onFreeze = [this] (int t, int s) { toggleFreeze (t, s); };
+    editor->isAudioTrack = [this] (int t) { return audioEngine != nullptr && audioEngine->isAudioTrack (t); };
+    editor->isAudioLoading = [this] (int t, int s) { return audioEngine != nullptr && audioEngine->isClipAudioLoading (sequencer.getClipAt (t, s)); };
+    editor->onLoadAudioFile = [this] (int t, int s, const juce::File& file)
+    {
+        if (audioEngine != nullptr && audioEngine->loadAudioFile (t, s, file))
+            notify ("Loaded " + file.getFileName() + " in clip " + juce::String (t + 1) + "-" + juce::String (s + 1));
+    };
     trackPanelTrack = -1;
     showSheet (std::move (editor));
 }
@@ -640,8 +657,21 @@ void ShepherdUI::update()
             pad.length = clip.length;
             pad.playhead = clip.playhead;
             pad.editing = editor != nullptr && editor->getTrack() == t && editor->getScene() == s;
-            if (! clip.isEmpty())
+            const bool audioTrack = audioEngine != nullptr && audioEngine->isAudioTrack (t);
+            if (! clip.isEmpty() && ! audioTrack)
                 pad.notes = ClipInfo::getNotes (clips[(size_t) s]);
+            // Audio clips: their waveform, from their start to their end
+            if (auto* clipObject = clip.isEmpty() || ! audioTrack ? nullptr : sequencer.getClipAt (t, s))
+            {
+                if (auto playback = clipObject->audioPlayback)
+                {
+                    constexpr int columns = 48;
+                    const double secondsPerBeat = 60.0 / juce::jmax (1.0, clipObject->getClipBpm());
+                    pad.waveform.resize (columns);
+                    for (int i = 0; i < columns; ++i)
+                        pad.waveform[(size_t) i] = playback->peakBetween (clip.length * i / columns * secondsPerBeat, clip.length * (i + 1) / columns * secondsPerBeat);
+                }
+            }
             anyRecording = anyRecording || clip.isRecordingOrCued();
             // The track button: recording (with its progress if the clip has a length) or cued to record
             auto& recordingState = trackRecording[(size_t) t];
@@ -672,6 +702,8 @@ void ShepherdUI::update()
             const auto source = tracks[(size_t) t].getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
             if (source == "synth")
                 output = "Test synth";
+            else if (source == "audio")
+                output = "Audio";
             else if (source == "plugin")
             {
                 auto slot = audioEngine != nullptr ? audioEngine->getInstrumentSlot (t) : nullptr;
@@ -1725,7 +1757,7 @@ void ShepherdUI::showClipMenu (int track, int scene)
         });
     }
     menu.addSubMenu ("Quantize", quantize, hasNotes);
-    if (audioEngine != nullptr)
+    if (audioEngine != nullptr && ! audioEngine->isAudioTrack (track))  // Audio clips are as frozen ones already
         menu.addItem (clip.freezing ? "Cancel freezing" : clip.frozen ? "Unfreeze" : "Freeze", clip.frozen || clip.freezing || hasNotes, false,
                       [this, track, scene] { toggleFreeze (track, scene); });
     menu.addItem ("Undo", [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_UNDO, track, scene); notify ("Undo clip: " + name); });
@@ -1746,6 +1778,11 @@ void ShepherdUI::toggleFreeze (int track, int scene)
     const auto clipState = ShepherdModel::getClip (state(), track, scene);
     if (audioEngine == nullptr || ! clipState.isValid())
         return;
+    if (audioEngine->isAudioTrack (track))
+    {
+        notify ("Audio clips can't be frozen (they play audio already)");
+        return;
+    }
     const auto clip = ClipInfo::fromState (clipState);
     const auto name = juce::String (track + 1) + "-" + juce::String (scene + 1);
     if (clip.freezing)
@@ -2494,6 +2531,49 @@ void ShepherdUI::setUpDebugHooks()
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PAGE", {}) == "setup")
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->toggleSetup(); });
+    // SHEPHERD_DEBUG_AUDIO_FILE=<path>: track 1 becomes an audio track, clip 1-1 gets the file (and plays it, stretched
+    // SHEPHERD_DEBUG_AUDIO_STRETCH=<x>); track 2 too, and its clip 2-1 records 4 s of the input. Prints AUDIOTEST lines.
+    const auto debugAudioFile = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_AUDIO_FILE", {});
+    if (debugAudioFile.isNotEmpty())
+        juce::Timer::callAfterDelay (300, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugAudioFile]
+        {
+            if (safe == nullptr || safe->audioEngine == nullptr)
+                return;
+            auto* engine = safe->audioEngine;
+            engine->setSource (0, "audio");
+            engine->setSource (1, "audio");
+            std::cerr << "AUDIOTEST loaded=" << (int) engine->loadAudioFile (0, 0, juce::File (debugAudioFile)) << std::endl;
+            const auto stretch = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_AUDIO_STRETCH", {});
+            if (stretch.isNotEmpty())
+                ShepherdModel::getClip (safe->state(), 0, 0).setProperty (AudioClipIDs::audioStretch, stretch.getDoubleValue(), nullptr);
+            safe->clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, 0, 0);
+            safe->sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
+            safe->sequencer.getClipAt (1, 0)->clearClip();
+            safe->clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 1, 0);
+            juce::Timer::callAfterDelay (4500, [safe]
+            {
+                if (safe != nullptr)
+                    safe->clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 1, 0);
+            });
+            for (int delay : { 2000, 4000, 8000 })
+                juce::Timer::callAfterDelay (delay, [safe, delay]
+                {
+                    if (safe == nullptr)
+                        return;
+                    for (int t = 0; t < 2; ++t)
+                    {
+                        auto* clip = safe->sequencer.getClipAt (t, 0);
+                        const auto playback = clip->audioPlayback;
+                        const auto peaks = safe->audioEngine->getAndResetPeakLevels (t);
+                        std::cerr << "AUDIOTEST " << delay << " ms clip " << (t + 1) << "-1: file=" << clip->state.getProperty (AudioClipIDs::audioFile).toString()
+                                  << " length=" << clip->getLengthInBeats() << " playing=" << (int) clip->isPlaying() << " recording=" << (int) clip->isRecording()
+                                  << " hasAudio=" << (int) clip->hasAudio.load()
+                                  << " audio=" << (playback != nullptr && playback->source != nullptr ? playback->source->audio->getNumSamples() : -1)
+                                  << " stretch=" << (playback != nullptr && playback->source != nullptr ? playback->source->stretch : 0.0f)
+                                  << " peak=" << peaks.first << std::endl;
+                    }
+                });
+        });
     const auto editClip = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP", {}), ",", "");
     if (editClip.size() == 2)
         juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), editClip]

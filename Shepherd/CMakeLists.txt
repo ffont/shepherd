@@ -54,7 +54,7 @@ juce_add_gui_app(Shepherd
     ICON_BIG ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png    # 8x8 clip grid in the track colours (Resources/make_icon.py)
     ICON_SMALL ${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png
     MICROPHONE_PERMISSION_ENABLED TRUE   # Audio inputs (external devices' audio)
-    MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs."
+    MICROPHONE_PERMISSION_TEXT "Shepherd mixes the audio of your external instruments from the audio inputs, and records audio clips."
     BLUETOOTH_PERMISSION_ENABLED TRUE    # Bluetooth MIDI controllers (Setup > Bluetooth)
     BLUETOOTH_PERMISSION_TEXT "Shepherd connects to Bluetooth MIDI controllers."
     PLUGINHOST_AU ${SHEPHERD_PLUGINHOST_AU}
@@ -71,6 +71,7 @@ target_sources(Shepherd PRIVATE
     Source/MusicalContext.cpp
     Source/HardwareDevice.cpp
     Source/TrackAudioEngine.cpp
+    Source/AudioClip.cpp
     Source/ui/ShepherdUI.cpp
     Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp
@@ -87,7 +88,7 @@ target_sources(Shepherd PRIVATE
 # The Push 2 simulator page (macOS, View menu)
 juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html)
 
-target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push)
+target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push 3rdParty/signalsmith-stretch)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(SHEPHERD_WEB_BROWSER 0)
