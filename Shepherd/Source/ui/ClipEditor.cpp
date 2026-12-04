@@ -307,6 +307,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
     addChildComponent (audioView);
+    addChildComponent (inputMeter);
     for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl })
         addChildComponent (control);
     // Over the piano roll
@@ -1169,6 +1170,9 @@ void ClipEditor::update()
         clearButton.setLabel ("Clear");
         const bool loading = isAudioLoading != nullptr && isAudioLoading (track, scene);
         loadAudioButton.setLed (loading ? colour.darker (0.3f) : ShepherdColours::control, loading);
+        inputMeter.setLevel (getInputLevel != nullptr ? getInputLevel (track) : 0.0f,
+                             info.recording || info.cuedToRecord || info.cuedToStopRecording);
+        recordedPeaks = getRecordedPeaks != nullptr ? getRecordedPeaks (track, scene) : decltype (recordedPeaks) {};
         audioView.repaint();
     }
     layoutOverlays();
@@ -1352,6 +1356,14 @@ void ClipEditor::resized()
     roll.repaint();
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
+    // Audio clips: the input meter in the right of the record button's place
+    inputMeter.setVisible (loadAudioButton.isVisible());
+    if (inputMeter.isVisible())
+    {
+        auto recordArea = recordButton.getBounds();
+        inputMeter.setBounds (recordArea.removeFromRight (12));
+        recordButton.setBounds (recordArea.withTrimmedRight (3));
+    }
     roll.setBounds (b);
     audioView.setBounds (b);
     layoutOverlays();
@@ -2237,16 +2249,21 @@ void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scale
 
 void ClipEditor::loadAudioFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Load an audio file", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.caf;*.ogg");
+   #if JUCE_IOS
+    const juce::String patterns ("*");  // All the files (iOS's document picker by extension can show none)
+   #else
+    const juce::String patterns ("*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.caf;*.ogg");
+   #endif
+    fileChooser = std::make_unique<juce::FileChooser> ("Load an audio file", juce::File(), patterns);
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [safe = juce::Component::SafePointer<ClipEditor> (this)] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr)
             return;
-        const auto file = chooser.getResult();
-        if (file.existsAsFile() && safe->onLoadAudioFile)
+        const auto url = chooser.getURLResult();
+        if (! url.isEmpty() && safe->onLoadAudioFile)
         {
-            safe->onLoadAudioFile (safe->track, safe->scene, file);
+            safe->onLoadAudioFile (safe->track, safe->scene, url);
             safe->audioView.fit();
             safe->update();
         }
@@ -2296,6 +2313,27 @@ void ClipEditor::AudioView::paint (juce::Graphics& g)
     const auto file = state.getProperty (AudioClipIDs::audioFile).toString();
     const auto info = ClipInfo::fromState (state);
     g.setFont (juce::Font (juce::FontOptions (13.0f)));
+    const auto& recorded = owner.recordedPeaks;
+    const int meter = juce::jmax (1, owner.meter());
+    if ((geo.playback == nullptr || geo.total <= 0.0) && ! recorded.empty())
+    {
+        // The first take, as it records: in beats, up to the next bar
+        double end = 0.0;
+        for (const auto& [beats, peak] : recorded)
+            end = juce::jmax (end, beats.getEnd());
+        const double shown = juce::jmax ((double) meter, std::ceil (end / meter) * meter);
+        auto xFor = [&] (double beat) { return geo.area.getX() + (float) (beat / shown) * geo.area.getWidth(); };
+        for (int beat = 0; beat <= (int) shown; ++beat)
+        {
+            g.setColour (ShepherdColours::white.withAlpha (beat % meter == 0 ? 0.4f : 0.12f));
+            g.fillRect (xFor (beat), geo.area.getY(), 1.0f, geo.area.getHeight());
+        }
+        drawRecordedPeaks (g, geo.area, xFor, 0.0);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText ("Recording...  " + lengthLabel (end, meter), getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredLeft);
+        return;
+    }
     if (geo.playback == nullptr || geo.total <= 0.0)
     {
         g.setColour (ShepherdColours::dimText);
@@ -2334,8 +2372,11 @@ void ClipEditor::AudioView::paint (juce::Graphics& g)
     g.fillRect (geo.area.withRight (juce::jlimit (geo.area.getX(), geo.area.getRight(), geo.x (clipStart))));
     g.fillRect (geo.area.withLeft (juce::jlimit (geo.area.getX(), geo.area.getRight(), geo.x (clipEnd))));
 
+    // What is being recorded over it (at its place in the clip)
+    if (! recorded.empty() && geo.length > 0.0)
+        drawRecordedPeaks (g, geo.area, [&] (double beat) { return geo.x (geo.positionOf (beat)); }, geo.length);
+
     // Beats and bars (from the clip's start, at its tempo): where the audio should be on the beat
-    const int meter = juce::jmax (1, owner.meter());
     const float beatWidth = (float) (geo.secondsPerBeat / (geo.to - geo.from)) * geo.area.getWidth();
     const int firstBeat = (int) std::floor ((geo.from - geo.startPosition) / geo.secondsPerBeat);
     const int lastBeat = (int) std::ceil ((geo.to - geo.startPosition) / geo.secondsPerBeat);
@@ -2383,6 +2424,22 @@ void ClipEditor::AudioView::paint (juce::Graphics& g)
     g.drawText (text, getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredLeft);
     if (owner.isAudioLoading != nullptr && owner.isAudioLoading (owner.track, owner.scene))
         g.drawText ("Stretching...", getLocalBounds().toFloat().removeFromTop (20.0f).reduced (8.0f, 0.0f), juce::Justification::centredRight);
+}
+
+void ClipEditor::AudioView::drawRecordedPeaks (juce::Graphics& g, juce::Rectangle<float> area, std::function<float (double)> xFor, double wrapLength) const
+{
+    // Red, from the centre (wrapped at the clip's length, if it has one)
+    g.setColour (ShepherdColours::red.withAlpha (0.85f));
+    const float centre = area.getCentreY(), halfHeight = area.getHeight() * 0.48f;
+    for (const auto& [beats, peak] : owner.recordedPeaks)
+    {
+        double start = beats.getStart();
+        if (wrapLength > 0.0)
+            start = std::fmod (start, wrapLength);
+        const float x0 = xFor (start), x1 = xFor (start + beats.getLength());
+        const float h = juce::jmax (0.5f, juce::jmin (1.0f, peak) * halfHeight);
+        g.fillRect (juce::jmin (x0, x1), centre - h, juce::jmax (1.0f, std::abs (x1 - x0)), 2.0f * h);
+    }
 }
 
 void ClipEditor::AudioView::mouseDown (const juce::MouseEvent& e)
@@ -2471,4 +2528,19 @@ void ClipEditor::AudioView::mouseMagnify (const juce::MouseEvent& e, float scale
     viewFrom = anchor - fraction * newLength;
     viewTo = viewFrom + newLength;
     repaint();
+}
+
+void ClipEditor::InputMeter::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    g.setColour (ShepherdColours::control);
+    g.fillRoundedRectangle (b, 3.0f);
+    if (! active)
+        return;
+    const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+    const float fraction = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+    auto bar = b.reduced (2.0f);
+    bar = bar.removeFromBottom (bar.getHeight() * fraction);
+    g.setColour (level >= 0.99f ? ShepherdColours::red : db > -6.0f ? juce::Colours::orange : ShepherdColours::green);
+    g.fillRoundedRectangle (bar, 2.0f);
 }

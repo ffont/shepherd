@@ -554,10 +554,37 @@ void ShepherdUI::openClipEditor (int track, int scene)
     editor->onFreeze = [this] (int t, int s) { toggleFreeze (t, s); };
     editor->isAudioTrack = [this] (int t) { return audioEngine != nullptr && audioEngine->isAudioTrack (t); };
     editor->isAudioLoading = [this] (int t, int s) { return audioEngine != nullptr && audioEngine->isClipAudioLoading (sequencer.getClipAt (t, s)); };
-    editor->onLoadAudioFile = [this] (int t, int s, const juce::File& file)
+    editor->onLoadAudioFile = [this] (int t, int s, const juce::URL& url)
     {
-        if (audioEngine != nullptr && audioEngine->loadAudioFile (t, s, file))
-            notify ("Loaded " + file.getFileName() + " in clip " + juce::String (t + 1) + "-" + juce::String (s + 1));
+        if (audioEngine == nullptr)
+            return;
+        // Copied into the audio folder (read through the URL: on iOS it holds the access to the file)
+        auto folder = audioEngine->getAudioFolder();
+        folder.createDirectory();
+        auto name = url.isLocalFile() ? url.getLocalFile().getFileName() : juce::URL::removeEscapeChars (url.getFileName());
+        if (name.isEmpty())
+            name = "audio.wav";
+        const auto copy = folder.getNonexistentChildFile (juce::File::createLegalFileName (name).upToLastOccurrenceOf (".", false, false),
+                                                          "." + name.fromLastOccurrenceOf (".", false, false), false);
+        bool copied = false;
+        if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+            if (auto out = std::unique_ptr<juce::FileOutputStream> (copy.createOutputStream()))
+                copied = out->writeFromInputStream (*in, -1) > 0 && out->getStatus().wasOk();
+        if (! copied)
+        {
+            copy.deleteFile();
+            notify ("Could not read " + name);
+            return;
+        }
+        if (audioEngine->loadAudioFile (t, s, copy))
+            notify ("Loaded " + name + " in clip " + juce::String (t + 1) + "-" + juce::String (s + 1));
+        else
+            copy.deleteFile();
+    };
+    editor->getInputLevel = [this] (int t) { return audioEngine != nullptr ? audioEngine->getAndResetInputLevel (t) : 0.0f; };
+    editor->getRecordedPeaks = [this] (int t, int s)
+    {
+        return audioEngine != nullptr ? audioEngine->getRecordedPeaks (sequencer.getClipAt (t, s)) : std::vector<std::pair<juce::Range<double>, float>> {};
     };
     trackPanelTrack = -1;
     showSheet (std::move (editor));

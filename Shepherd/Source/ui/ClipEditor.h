@@ -82,7 +82,9 @@ public:
     /** Audio tracks: their clips show their audio (see AudioClip.h) instead of the piano roll. */
     std::function<bool (int track)> isAudioTrack;
     std::function<bool (int track, int scene)> isAudioLoading;
-    std::function<void (int track, int scene, const juce::File& file)> onLoadAudioFile;
+    std::function<void (int track, int scene, const juce::URL& file)> onLoadAudioFile;  // A URL: iOS's are security scoped
+    std::function<float (int track)> getInputLevel;  // The record input's peak since the last call
+    std::function<std::vector<std::pair<juce::Range<double>, float>> (int track, int scene)> getRecordedPeaks;
     int getTrack() const { return track; }
     /** Debug: shows the generator panel (Rnd+) and generates a number of times. */
     void debugGenerate (int times)
@@ -284,6 +286,7 @@ private:
             double positionOf (double beat) const { return startPosition + beat * secondsPerBeat; }
         };
         Geometry geometry() const;
+        void drawRecordedPeaks (juce::Graphics& g, juce::Rectangle<float> area, std::function<float (double beat)> xFor, double wrapLength) const;
         ClipEditor& owner;
         double viewFrom = 0.0, viewTo = 0.0;  // Seconds shown (none: fit the audio and the clip)
         enum class Drag { none, scroll, slide, end };
@@ -291,6 +294,24 @@ private:
         double dragStart = 0.0, dragViewFrom = 0.0, dragViewTo = 0.0;
     };
     AudioView audioView { *this };
+    std::vector<std::pair<juce::Range<double>, float>> recordedPeaks;  // While recording (see getRecordedPeaks)
+
+    /** The level of the record input, next to the record button (coloured while recording or armed). */
+    class InputMeter : public juce::Component
+    {
+    public:
+        void setLevel (float newLevel, bool isActive)
+        {
+            level = juce::jmax (newLevel, level * 0.8f);
+            active = isActive;
+            repaint();
+        }
+        void paint (juce::Graphics& g) override;
+    private:
+        float level = 0.0f;
+        bool active = false;
+    };
+    InputMeter inputMeter;
     bool audioMode() const { return isAudioTrack != nullptr && isAudioTrack (track); }
     void loadAudioFile();
     std::unique_ptr<juce::FileChooser> fileChooser;

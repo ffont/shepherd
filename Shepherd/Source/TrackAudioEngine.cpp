@@ -526,7 +526,7 @@ private:
 struct TrackAudioEngine::AudioTake
 {
     static constexpr int chunkSize = 1 << 18;  // ~6 s at 44.1 kHz
-    struct Segment { double beatStart = 0.0, beatLength = 0.0; int offset = 0, count = 0; };
+    struct Segment { double beatStart = 0.0, beatLength = 0.0; int offset = 0, count = 0; float peak = 0.0f; };
 
     AudioTake()
     {
@@ -564,6 +564,7 @@ struct TrackAudioEngine::TrackRender
     bool usePlugin = false, useTestSynth = false, useAudio = false;
     std::shared_ptr<PluginSlot> instrument;
     std::shared_ptr<AudioTake> take;  // Audio tracks: where the input is recorded (swapped for a new one when a take ends)
+    std::atomic<float> inputPeak { 0.0f };  // Audio tracks: the peak of the input since the UI read it
     std::vector<Effect> effects;
     std::pair<int, int> inputChannels { -1, -1 };
     std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
@@ -758,7 +759,7 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         }
         else if (track->useAudio)
         {
-            // The clip's audio, its input recorded (if the clip records) and monitored (if the track monitors it)
+            // The clip's audio, and its input recorded (if the clip records)
             const auto [left, right] = track->inputChannels;
             if (auto* clip = sequencer.getTrackPlayingClip (track->trackIndex))
             {
@@ -769,13 +770,13 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 if (track->take != nullptr && clip->getLastSliceRecorded (recorded, slice) && slice.getLength() > 0.0)
                     recordTake (*track->take, *clip, left, right, inputs, recorded, slice, numSamples);
             }
-            if (sequencer.trackMonitorsInput (track->trackIndex))
-            {
-                if (left >= 0 && left < inputs)
-                    trackBuffer.addFrom (0, 0, inputCopy, left, 0, numSamples);
-                if (right >= 0 && right < inputs)
-                    trackBuffer.addFrom (1, 0, inputCopy, right, 0, numSamples);
-            }
+            // The input is never heard (it is recorded only): its level, for the meter
+            float level = 0.0f;
+            for (int input : { left, right })
+                if (input >= 0 && input < inputs)
+                    level = juce::jmax (level, inputCopy.getMagnitude (input, 0, numSamples));
+            if (level > track->inputPeak.load())
+                track->inputPeak.store (level);
         }
         else
         {
@@ -915,7 +916,11 @@ void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int ri
         }
         i += n;
     }
-    take.segments.push_back ({ slice.getStart() + from / samplesPerBeat, count / samplesPerBeat, take.written, count });
+    float peak = 0.0f;
+    for (int input : { left, right })
+        if (input >= 0 && input < inputs)
+            peak = juce::jmax (peak, inputCopy.getMagnitude (input, from, count));
+    take.segments.push_back ({ slice.getStart() + from / samplesPerBeat, count / samplesPerBeat, take.written, count, peak });
     take.written += count;
 }
 
@@ -1193,6 +1198,34 @@ juce::String TrackAudioEngine::getAudioRecordMode (int trackIndex)
 {
     const auto mode = getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::audioRecordMode).toString();
     return mode == "overdub" ? mode : juce::String ("replace");
+}
+
+float TrackAudioEngine::getAndResetInputLevel (int trackIndex)
+{
+    if (! juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()) || ! renderTracks[(size_t) trackIndex]->useAudio)
+        return 0.0f;
+    return renderTracks[(size_t) trackIndex]->inputPeak.exchange (0.0f);
+}
+
+std::vector<std::pair<juce::Range<double>, float>> TrackAudioEngine::getRecordedPeaks (const Clip* clip) const
+{
+    // The take the clip records (or recorded, while it isn't composed yet), in beats of the clip
+    std::vector<std::pair<juce::Range<double>, float>> peaks;
+    if (clip == nullptr)
+        return peaks;
+    auto add = [&peaks] (const AudioTake& take)
+    {
+        for (const auto& segment : take.segments)
+            peaks.push_back ({ { segment.beatStart, segment.beatStart + segment.beatLength }, segment.peak });
+    };
+    for (const auto& take : finishedTakes)
+        if (take->clip == clip)
+            add (*take);
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    for (const auto& track : renderTracks)
+        if (track->take != nullptr && track->take->clip == clip)
+            add (*track->take);
+    return peaks;
 }
 
 bool TrackAudioEngine::isClipAudioLoading (const Clip* clip) const

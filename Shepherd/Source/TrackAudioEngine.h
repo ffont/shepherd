@@ -199,6 +199,10 @@ public:
     /** How the clips of an audio track record: "replace" what they had, or "overdub" (added to it). */
     void setAudioRecordMode (int trackIndex, const juce::String& mode);
     juce::String getAudioRecordMode (int trackIndex);
+    /** The peak level (0..1) of an audio track's record input since the last call (it is never heard). */
+    float getAndResetInputLevel (int trackIndex);
+    /** The audio a clip is recording (not saved yet): the peak of each part (beats of the clip, not wrapped). */
+    std::vector<std::pair<juce::Range<double>, float>> getRecordedPeaks (const Clip* clip) const;
     /** Whether a clip's audio is being loaded or stretched (in the background). */
     bool isClipAudioLoading (const Clip* clip) const;
     /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
