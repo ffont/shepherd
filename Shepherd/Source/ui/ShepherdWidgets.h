@@ -193,8 +193,10 @@ public:
     bool isPressed() const { return pressed; }
 
     /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
-    void press();
+    void press (bool byTouch = false);
     void release();
+    /** Pressed (or last pressed) on the screen, not by a Push 2. */
+    bool isPressedByTouch() const { return pressedByTouch; }
     /** Its LED (what a Push 2 button mirrors). */
     juce::Colour getLed() const { return led.value_or (ShepherdColours::control); }
     bool isPulsing() const { return pulse; }
@@ -369,9 +371,11 @@ class Toast : public juce::Component,
 public:
     Toast() { setInterceptsMouseClicks (false, false); setVisible (false); }
 
-    void show (const juce::String& newText)
+    /** Shows a text (sticky: until hide or another text is shown). */
+    void show (const juce::String& newText, bool sticky = false)
     {
         text = newText;
+        isSticky = sticky;
         shownTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
         setAlpha (1.0f);
         setVisible (true);
@@ -386,6 +390,8 @@ public:
 
     /** Hides it now (e.g. when what it said is over). */
     void hide() { stopTimer(); setVisible (false); }
+    /** Hides it if it shows this text. */
+    void hide (const juce::String& shownText) { if (text == shownText) hide(); }
 
     /** Places it at the top centre of an area (its width follows the text). */
     void layOut (juce::Rectangle<int> area)
@@ -411,6 +417,8 @@ public:
 private:
     void timerCallback() override
     {
+        if (isSticky)
+            return;
         const double elapsed = juce::Time::getMillisecondCounterHiRes() * 0.001 - shownTime;
         if (elapsed >= visibleSeconds)
         {
@@ -425,6 +433,7 @@ private:
     static constexpr double visibleSeconds = 3.0;
     juce::String text;
     double shownTime = 0.0;
+    bool isSticky = false;
     juce::Rectangle<int> lastArea;
 };
 

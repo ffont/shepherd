@@ -352,26 +352,45 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             notify ("Duplicated scene: " + juce::String (selectedScene + 1));
         }
     };
-    // Modifier buttons: a quick tap without using them latches them (Rec: stops recording if any clip records)
+    // Modifier buttons: held while tapping clips (a hint shows while held on the screen); on the Push 2, a quick tap without
+    // using them latches them. A tap on Rec: see recordTapped and recordTappedOnScreen.
     for (auto* button : { &recordButton, &clearButton, &doubleButton, &quantizeButton })
     {
         button->onPressedChanged = [this, button] (bool pressed)
         {
+            const auto hint = button == &recordButton ? "Select a clip to record" : button == &clearButton ? "Select a clip to delete"
+                            : button == &doubleButton ? "Select a clip to double" : "Select a clip to quantize";
+            const bool onScreen = button->isPressedByTouch();
             if (pressed)
             {
                 modifierUsedWhileHeld = false;
+                if (onScreen)
+                {
+                    latchedModifier = Modifier::none;
+                    toast.show (hint, true);
+                }
+                update();
                 return;
             }
-            if (modifierUsedWhileHeld)
-                return;
-            if (button == &recordButton)
+            toast.hide (juce::String (hint));
+            if (! modifierUsedWhileHeld)
             {
-                recordTapped();
-                return;
+                if (button == &recordButton)
+                {
+                    if (onScreen)
+                        recordTappedOnScreen();
+                    else
+                        recordTapped();
+                    return;
+                }
+                if (! onScreen)
+                {
+                    const auto modifier = button == &clearButton ? Modifier::clear : button == &doubleButton ? Modifier::doubleClip
+                                        : Modifier::quantize;
+                    latchedModifier = latchedModifier == modifier ? Modifier::none : modifier;
+                }
             }
-            const auto modifier = button == &clearButton ? Modifier::clear : button == &doubleButton ? Modifier::doubleClip
-                                : Modifier::quantize;
-            latchedModifier = latchedModifier == modifier ? Modifier::none : modifier;
+            update();
         };
     }
     keysButton.onTap = [this] { showKeyboard (keyboardPanel == nullptr); };
@@ -523,7 +542,7 @@ void ShepherdUI::resized()
         freesoundPanel->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
     if (definitionEditor != nullptr)
         definitionEditor->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
-    toast.layOut (grid.getBounds());
+    toast.layOut (knobs.front().getBounds().getUnion (knobs.back().getBounds()));  // Over the knobs, above the clips
 }
 
 void ShepherdUI::layOutKeyboard()
@@ -2048,12 +2067,10 @@ void ShepherdUI::showClipMenu (int track, int scene)
     const bool playing = clip.playing || clip.cuedToPlay;
     menu.addItem (playing ? "Stop" : "Play", [this, track, scene] { clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene); });
     menu.addItem ("Edit", [this, track, scene] { openClipEditor (track, scene); });
-    menu.addItem (clip.recording || clip.cuedToRecord ? "Stop recording" : "Record", [this, track, scene, name, clip]
+    menu.addItem (clip.recording || clip.cuedToRecord ? "Stop recording" : "Record", [this, track, scene]
     {
-        clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene);
-        if (track != selectedTrack)
-            selectTrack (track);
-        notify ((clip.recording || clip.cuedToRecord ? "Stop recording clip: " : "Record clip: ") + name);
+        toggleClipRecording (track, scene);
+        update();
     });
     menu.addSeparator();
     menu.addItem ("Double", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE, track, scene); notify ("Doubled clip: " + name); });
@@ -2320,15 +2337,8 @@ void ShepherdUI::padTapped (int track, int scene)
     switch (modifier)
     {
         case Modifier::record:
-        {
-            // Record on/off in the clip; its track is selected so that it plays the input while recording
-            clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene);
-            if (track != selectedTrack)
-                selectTrack (track);
-            const bool stopping = clip.recording || clip.cuedToRecord;
-            notify ((stopping ? "Stop recording clip: " : "Record clip: ") + name);
+            toggleClipRecording (track, scene);
             break;
-        }
         case Modifier::clear:
             if (! clip.isEmpty())
             {
@@ -2552,21 +2562,7 @@ void ShepherdUI::recordTapped()
         update();
         return;
     }
-    bool stopped = false;
-    const auto tracks = ShepherdModel::getTracks (state());
-    for (int t = 0; t < (int) tracks.size(); ++t)
-    {
-        const auto clips = ShepherdModel::getClips (tracks[(size_t) t]);
-        for (int s = 0; s < (int) clips.size(); ++s)
-        {
-            const auto clip = ClipInfo::fromState (clips[(size_t) s]);
-            if ((clip.recording || clip.cuedToRecord) && ! clip.cuedToStopRecording)
-            {
-                clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, t, s);
-                stopped = true;
-            }
-        }
-    }
+    const bool stopped = stopRecordingClips();
     if (stopped)
     {
         notify ("Stop recording");
@@ -2577,6 +2573,71 @@ void ShepherdUI::recordTapped()
         notify ("Tap a clip to record in it");
     }
     update();
+}
+
+void ShepherdUI::recordTappedOnScreen()
+{
+    if (stopRecordingClips())
+    {
+        notify ("Stop recording");
+        update();
+        return;
+    }
+    // The clip the selected track plays (while playing), or else its clip in the selected scene
+    int scene = selectedScene;
+    if ((bool) ShepherdModel::getSession (state()).getProperty (ShepherdIDs::playing, false))
+    {
+        const auto tracks = ShepherdModel::getTracks (state());
+        if (juce::isPositiveAndBelow (selectedTrack, (int) tracks.size()))
+        {
+            const auto clips = ShepherdModel::getClips (tracks[(size_t) selectedTrack]);
+            for (int s = 0; s < (int) clips.size(); ++s)
+                if (ClipInfo::fromState (clips[(size_t) s]).playing)
+                {
+                    scene = s;
+                    break;
+                }
+        }
+    }
+    toggleClipRecording (selectedTrack, scene);
+    update();
+}
+
+void ShepherdUI::toggleClipRecording (int track, int scene)
+{
+    const auto clipState = ShepherdModel::getClip (state(), track, scene);
+    if (! clipState.isValid())
+        return;
+    const auto clip = ClipInfo::fromState (clipState);
+    const auto name = juce::String (track + 1) + "-" + juce::String (scene + 1);
+    const bool stopping = clip.recording || clip.cuedToRecord;
+    if (! stopping)
+        stopRecordingClips (track, scene);  // One clip records at a time
+    // Record on/off in the clip; its track is selected so that it plays the input while recording
+    clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene);
+    if (track != selectedTrack)
+        selectTrack (track);
+    notify ((stopping ? "Stop recording clip: " : "Record clip: ") + name);
+}
+
+bool ShepherdUI::stopRecordingClips (int exceptTrack, int exceptScene)
+{
+    bool stopped = false;
+    const auto tracks = ShepherdModel::getTracks (state());
+    for (int t = 0; t < (int) tracks.size(); ++t)
+    {
+        const auto clips = ShepherdModel::getClips (tracks[(size_t) t]);
+        for (int s = 0; s < (int) clips.size(); ++s)
+        {
+            const auto clip = ClipInfo::fromState (clips[(size_t) s]);
+            if ((clip.recording || clip.cuedToRecord) && ! clip.cuedToStopRecording && ! (t == exceptTrack && s == exceptScene))
+            {
+                clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, t, s);
+                stopped = true;
+            }
+        }
+    }
+    return stopped;
 }
 
 std::optional<KeyboardPanel::Layout> ShepherdUI::trackKeyboardLayout (int track) const

@@ -178,6 +178,13 @@ private:
     void sceneTapped (int scene);
     void selectTrack (int track);
     void recordTapped();
+    /** Rec tapped on the screen (not held while tapping a clip): stops the clips that record, or records in the selected
+        track's playing clip (or else its clip in the selected scene). */
+    void recordTappedOnScreen();
+    /** Records in a clip (stopping any other that records or is cued to: one at a time), or stops recording it. */
+    void toggleClipRecording (int track, int scene);
+    /** Stops (or uncues) the clips that record, except one. Returns whether there were any. */
+    bool stopRecordingClips (int exceptTrack = -1, int exceptScene = -1);
     void showKeyboard (bool shouldShow);
     /** A message for the user: a toast over the grid (and on the Push 2 display). */
     void notify (const juce::String& text) { toast.show (text); pushDisplay.showNotification (text); }
@@ -253,7 +260,7 @@ private:
     juce::ValueTree state() const { return sequencer.getState(); }
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
-    // Modifier buttons: tap to latch them (until a clip is tapped), or hold them while tapping clips
+    // Modifier buttons: hold them while tapping clips (on the Push 2, a tap also latches them until a clip is tapped)
     enum class Modifier { none, record, clear, doubleClip, quantize };
     Modifier activeModifier() const;
     void modifierUsed();

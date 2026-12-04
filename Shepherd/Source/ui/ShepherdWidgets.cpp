@@ -394,17 +394,16 @@ void LedButton::mouseDown (const juce::MouseEvent& e)
         return;
     }
     rightClicked = false;
-    press();
-    pressedByTouch = true;
+    press (true);
 }
 void LedButton::mouseUp (const juce::MouseEvent&) { if (! rightClicked) release(); rightClicked = false; }
 
-void LedButton::press()
+void LedButton::press (bool byTouch)
 {
     if (pressed)
         return;
     pressed = true;
-    pressedByTouch = false;
+    pressedByTouch = byTouch;
     longPressTriggered = false;
     pressTime = nowSeconds();
     repaint();

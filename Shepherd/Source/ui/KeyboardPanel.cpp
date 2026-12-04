@@ -108,7 +108,7 @@ private:
         if (playing[(size_t) note] && ! isDown)
         {
             g.setColour (playingColour.withAlpha (0.7f));
-            g.fillRect (area.reduced (1.0f, 0.0f).withTrimmedTop (area.getHeight() * 0.55f));
+            g.fillRect (area.reduced (1.0f, 0.0f));  // The whole key
         }
     }
 
@@ -117,8 +117,8 @@ private:
         juce::MidiKeyboardComponent::drawBlackNote (note, g, area, isDown, isOver, fill);
         if (playing[(size_t) note] && ! isDown)
         {
-            g.setColour (playingColour.withAlpha (0.85f));
-            g.fillRect (area.reduced (area.getWidth() * 0.15f, 0.0f).withTrimmedTop (area.getHeight() * 0.45f).withTrimmedBottom (area.getHeight() * 0.08f));
+            g.setColour (playingColour);
+            g.fillRect (area);  // The whole key
         }
     }
 };
