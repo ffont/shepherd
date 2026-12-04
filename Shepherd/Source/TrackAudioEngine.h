@@ -286,6 +286,11 @@ public:
 
     /** Audio inputs of the current audio device, its names and the effective inputs of a track ("" if none). */
     juce::StringArray getInputChannelNames() const;
+    /** The audio input is open only while it is used (so that the system's microphone indicator shows only then): an
+        audio track's clip recording or cued to record, or an external device's audio coming in through an input.
+        Called by the UI as it updates (allowed: false leaves the device as it is, e.g. while its setup is open). */
+    void updateAudioInput (bool allowed = true);
+    bool isAudioInputNeeded() const;
     juce::String getEffectiveAudioInput (int trackIndex) const;
 
     // Plugins found on the system (Audio Units, including AUv3)
@@ -380,6 +385,7 @@ private:
 
     Sequencer& sequencer;
     juce::AudioDeviceManager& deviceManager;
+    juce::BigInteger closedInputChannels;  // The input channels to open again (when the input was closed)
     juce::AudioPluginFormatManager formatManager;
     std::vector<juce::PluginDescription> instrumentPlugins, effectPlugins;
 

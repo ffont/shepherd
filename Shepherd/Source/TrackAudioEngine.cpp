@@ -2609,7 +2609,10 @@ juce::StringArray TrackAudioEngine::getInputChannelNames() const
     if (auto* device = deviceManager.getCurrentAudioDevice())
     {
         juce::StringArray names;
-        const auto active = device->getActiveInputChannels();
+        // While closed (not used, see updateAudioInput): the ones it opens
+        auto active = device->getActiveInputChannels();
+        if (active.isZero())
+            active = closedInputChannels;
         const auto all = device->getInputChannelNames();
         for (int i = 0; i < all.size(); ++i)
             if (active[i])
@@ -2617,6 +2620,61 @@ juce::StringArray TrackAudioEngine::getInputChannelNames() const
         return names;
     }
     return {};
+}
+
+bool TrackAudioEngine::isAudioInputNeeded() const
+{
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            return false;
+        const auto source = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source).toString();
+        if (source == "audio")
+        {
+            for (int c = 0;; ++c)
+            {
+                auto* clip = sequencer.getClipAt (t, c);
+                if (clip == nullptr)
+                    break;
+                if (clip->isRecording() || clip->isCuedToStartRecording())
+                    return true;
+            }
+        }
+        else if ((source.isEmpty() || source == "device") && parseChannels (getEffectiveAudioInput (t)).first >= 0)
+        {
+            return true;
+        }
+    }
+}
+
+void TrackAudioEngine::updateAudioInput (bool allowed)
+{
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (! allowed || device == nullptr)
+        return;
+    const bool needed = isAudioInputNeeded();
+    const bool open = ! device->getActiveInputChannels().isZero();
+    if (needed == open)
+        return;
+    auto setup = deviceManager.getAudioDeviceSetup();
+    if (needed)
+    {
+        if (closedInputChannels.isZero())
+            closedInputChannels.setRange (0, juce::jmin (2, device->getInputChannelNames().size()), true);
+        if (closedInputChannels.isZero())
+            return;  // No inputs
+        setup.inputChannels = closedInputChannels;
+    }
+    else
+    {
+        closedInputChannels = device->getActiveInputChannels();
+        setup.inputChannels.clear();
+    }
+    setup.useDefaultInputChannels = false;
+    const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    if (error.isNotEmpty())
+        DBG ("Audio input " << (needed ? "open" : "close") << ": " << error);
 }
 
 juce::String TrackAudioEngine::getEffectiveAudioInput (int trackIndex) const

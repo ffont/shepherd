@@ -992,6 +992,9 @@ void ShepherdUI::update()
         const auto sceneName = sequencer.getSceneName (t);
         sceneButtons[(size_t) t].setLabel (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (t + 1));
     }
+    // The audio input: open only while used (not while the setup, where the audio device is chosen, is open)
+    if (audioEngine != nullptr)
+        audioEngine->updateAudioInput (page != Page::setup);
     // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
     playButton.setLabel (playing ? "Stop" : "Play");
