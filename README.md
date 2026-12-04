@@ -54,12 +54,13 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 
 ## Building
 
-You'll need CMake and Ninja, and Xcode. Clone the repository with its JUCE submodule:
+You'll need CMake and Ninja, and Xcode. Clone the repository with its submodules (JUCE, and Simple-WebSocket-Server and
+asio for the WebSocket server):
 
 ```bash
 git clone https://github.com/ffont/shepherd.git
 cd shepherd
-git submodule update --init Shepherd/3rdParty/JUCE
+git submodule update --init Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server Shepherd/3rdParty/asio
 ```
 
 **macOS**:
@@ -132,8 +133,10 @@ did. These are screenshots of the earlier Python controller with a real Push 2, 
 ## Controlling Shepherd from Python
 
 [pyshepherd](pyshepherd) is a Python package to write scripts that control Shepherd (play clips, edit their notes,
-follow its state) through a WebSocket connection. The app is built without the WebSocket server by default: build it
-with `-DSHEPHERD_WS_SERVER=ON` (see [AGENTS.md](AGENTS.md) for the details and pyshepherd's tests).
+follow its state) through a WebSocket connection. Each running Shepherd listens for these connections on its own port
+(8126, or the next free one if another instance uses it), on the same machine only: the About panel (tap the logo)
+shows its address, e.g. `ws://localhost:8126/shepherd_coms/`. Pass the port to pyshepherd's
+`ShepherdBackendControllerApp(ws_port=...)`; see [AGENTS.md](AGENTS.md) for pyshepherd's tests.
 
 
 ## Legacy
@@ -156,8 +159,7 @@ its own license:
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT license), for time stretching
   and pitch shifting audio clips.
 - [Simple-WebSocket-Server](https://gitlab.com/eidheim/Simple-WebSocket-Server) (MIT license) and
-  [asio](https://github.com/chriskohlhoff/asio) (Boost Software License), only in builds with the WebSocket server
-  (for pyshepherd).
+  [asio](https://github.com/chriskohlhoff/asio) (Boost Software License), for the WebSocket server (for pyshepherd).
 
 Sounds downloaded from [Freesound](https://freesound.org) are licensed by their authors under Creative Commons
 licenses, shown with each sound (attribution is required for CC BY and CC BY-NC sounds, and CC BY-NC sounds can't be

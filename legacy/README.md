@@ -421,7 +421,7 @@ Not there yet: MIDI routing and device setup from the UI, per-track MIDI effects
 ### Push2Controller (legacy)
 
 **Legacy:** the native app drives the Push 2 itself; the Push2Controller is in `legacy/Push2Controller`, no longer
-maintained, and needs a Shepherd built with the WebSocket server (see pyshepherd below).
+maintained, and connects to the WebSocket server of the app (see pyshepherd below).
 
 The Push2Controller is a Python 3 script which interacts with the Shepherd backend and a Push2 device to provide the UI.
 To run Shepherd Controller you'll need to install the Python requirements and simply run the app
@@ -550,13 +550,8 @@ if __name__ == "__main__":
     app = App(debugger_port=5100)
 ````
 
-The native app is built without the WebSocket server that pyshepherd connects to (port 8126). To use pyshepherd with
-it, build it with the server on (it needs OpenSSL, e.g. `brew install openssl`):
-
-```bash
-cmake -S Shepherd -B Shepherd/build-ws -DSHEPHERD_WS_SERVER=ON -DOPENSSL_ROOT_DIR=$(brew --prefix openssl)
-cmake --build Shepherd/build-ws --target Shepherd
-```
+The native app has the WebSocket server that pyshepherd connects to: each running instance listens on its own port
+(8126, or the next free one), on the same machine only, shown in its About panel.
 
 pyshepherd itself only needs the Python standard library, plus `websocket-client` to connect (and `flask` for the
 state debugger, `mido` to send MIDI messages).
@@ -571,7 +566,7 @@ pip install pytest websocket-client
 python -m pytest pyshepherd/tests
 ```
 
-The tests in `test_live.py` run against a running Shepherd built with the WebSocket server (see above), and are skipped
+The tests in `test_live.py` run against a running Shepherd, and are skipped
 if none is running (`SHEPHERD_WS_PORT` sets the port, 8126 by default). They change the session and put it back as it
 was (they add notes to an empty clip, change the tempo...), but leave steps in its undo history: run them with a session
 you don't mind, e.g. starting Shepherd with `SHEPHERD_DEBUG_DEMO=1`.

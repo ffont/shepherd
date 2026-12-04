@@ -1,5 +1,5 @@
-"""pyshepherd against a running Shepherd (the app, or the backend on its own): it is skipped if none is reachable at
-ws://localhost:$SHEPHERD_WS_PORT (default 8126).
+"""pyshepherd against a running Shepherd: it is skipped if none is reachable at ws://localhost:$SHEPHERD_WS_PORT
+(default 8126; each running instance has its own port, shown in its About panel).
 
 The tests change the session (they add notes to an empty clip, change the tempo...) and put it back as it was, but
 they leave steps in its undo history: run them with a session you don't mind (e.g. a new one).

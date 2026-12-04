@@ -755,7 +755,7 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
 
 void ShepherdUI::showAbout()
 {
-    aboutPanel = std::make_unique<AboutPanel>();
+    aboutPanel = std::make_unique<AboutPanel> (sequencer.getWebSocketsPort());
     aboutPanel->onClose = [this]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]
@@ -3012,6 +3012,13 @@ void ShepherdUI::setUpDebugHooks()
     //                                             the tempo popup; =assign: with the track panel, the master knob menu
     //                                             of its 2nd parameter knob (after 5 s)
     // SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>: edits the device's definition (as Setup > Edit > Edit controls)
+    // SHEPHERD_DEBUG_ABOUT=1: opens the About panel
+    if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_ABOUT", {}) == "1")
+        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe != nullptr)
+                safe->showAbout();
+        });
     const auto definitionDevice = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEFINITION_EDITOR", {});
     if (definitionDevice.isNotEmpty())
         juce::Timer::callAfterDelay (800, [safe = juce::Component::SafePointer<ShepherdUI> (this), definitionDevice]

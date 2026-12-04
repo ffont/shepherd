@@ -99,16 +99,13 @@ else()
     set(SHEPHERD_WEB_BROWSER 1)  # The Push 2 simulator window (WKWebView) on macOS
 endif()
 
-# The WebSocket server for external controllers (pyshepherd, Push2Controller): off, as the native UI accesses the
-# state directly. On (cmake -DSHEPHERD_WS_SERVER=ON) to use pyshepherd, or run its live tests (pyshepherd/tests).
-option(SHEPHERD_WS_SERVER "WebSocket server (port 8126) for external controllers such as pyshepherd" OFF)
+# The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/, on this machine
+# only, port 8126 or the next free one (shown in About). Off: -DSHEPHERD_WS_SERVER=OFF. It needs the Simple-WebSocket-Server
+# and asio submodules (git submodule update --init), not OpenSSL (see Source/common/WebSocketCrypto.h).
+option(SHEPHERD_WS_SERVER "WebSocket server for external controllers such as pyshepherd" ON)
 if(SHEPHERD_WS_SERVER)
-    # OpenSSL: for the WebSocket handshake (on macOS, e.g. brew install openssl, found with
-    # -DOPENSSL_ROOT_DIR=$(brew --prefix openssl))
-    find_package(OpenSSL REQUIRED)
     target_include_directories(Shepherd PRIVATE 3rdParty/Simple-WebSocket-Server 3rdParty/asio/asio/include)
     target_compile_definitions(Shepherd PRIVATE ASIO_STANDALONE=1 USE_STANDALONE_ASIO=1)
-    target_link_libraries(Shepherd PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 endif()
 
 target_compile_definitions(Shepherd PRIVATE

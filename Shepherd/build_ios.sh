@@ -44,9 +44,11 @@ if [[ "$MODE" == "device" && -z "${TEAM_ID:-}" ]]; then
     exit 1
 fi
 
-if [[ ! -f "$SCRIPT_DIR/3rdParty/JUCE/CMakeLists.txt" ]]; then
-    echo "==> Initialising the JUCE submodule"
-    git -C "$SCRIPT_DIR/.." submodule update --init Shepherd/3rdParty/JUCE
+if [[ ! -f "$SCRIPT_DIR/3rdParty/JUCE/CMakeLists.txt" || ! -f "$SCRIPT_DIR/3rdParty/Simple-WebSocket-Server/server_ws.hpp" \
+      || ! -d "$SCRIPT_DIR/3rdParty/asio/asio/include" ]]; then
+    echo "==> Initialising the submodules (JUCE, and Simple-WebSocket-Server and asio for the WebSocket server)"
+    git -C "$SCRIPT_DIR/.." submodule update --init Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server \
+        Shepherd/3rdParty/asio
 fi
 
 # The project is always generated for the device SDK; simulator builds select the simulator SDK at build time

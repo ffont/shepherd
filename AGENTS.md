@@ -31,7 +31,7 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Source/common/           Fifo (SPSC queue), ReleasePool, ValueTreeObjectList
   Source/ios/              iPad-only code (audio file picker)
   Resources/               Icon (make_icon.py), Push 2 simulator page, images
-  3rdParty/                JUCE (submodule), Signalsmith Stretch, Simple-WebSocket-Server, asio (WebSocket builds)
+  3rdParty/                JUCE, Simple-WebSocket-Server and asio (submodules), Signalsmith Stretch
   build_ios.sh             iPad build (Xcode project, simulator or device)
   Builds/, RaspberryPi/,
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
@@ -43,7 +43,7 @@ docs/                      Screenshots (docs/app: the app)
 ## Building
 
 ```bash
-git submodule update --init Shepherd/3rdParty/JUCE
+git submodule update --init Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server Shepherd/3rdParty/asio
 cd Shepherd
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug     # Run cmake -S again after adding source files
 cmake --build build --target Shepherd
@@ -53,9 +53,9 @@ open build/Shepherd_artefacts/Debug/Shepherd.app
 TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUILD_DIR sets the build folder)
 ```
 
-CMake options: `SHEPHERD_WS_SERVER` (off; the WebSocket server for pyshepherd, needs OpenSSL:
-`-DOPENSSL_ROOT_DIR=$(brew --prefix openssl)`), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off to sign with free accounts or
-wildcard profiles, without third-party AUv3s).
+CMake options: `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off
+to sign with free accounts or wildcard profiles, without third-party AUv3s). Build folders configured before
+`SHEPHERD_WS_SERVER` defaulted to on keep it off in their cache: reconfigure them with `-DSHEPHERD_WS_SERVER=ON`.
 
 To install a macOS build over the one in `/Applications`, quit Shepherd, replace the bundle (`ditto`) and sign it
 ad hoc (`codesign --force --deep -s - /Applications/Shepherd.app`).
@@ -84,7 +84,10 @@ STATE (settings)
 - Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): sessions, `hardwareDevices.json`,
   `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`.
 
-With the WebSocket server, every state change is broadcast to the controllers as `/state_update` messages
+The WebSocket server (`ShepherdWebSocketsServer` in `Sequencer.h`) listens on 127.0.0.1 only, on the first free port
+from 8126 (each running instance has its own; the About panel shows it), at `ws://localhost:<port>/shepherd_coms/`. Its
+handshake uses `Source/common/WebSocketCrypto.h` instead of OpenSSL (it must be included before `server_ws.hpp`).
+Every state change is broadcast to the connected controllers as `/state_update` messages
 (`propertyChanged`, `addedChild`, `removedChild`; a node without a uuid, `TRACK_AUDIO`, is named by its parent's) and
 the full state is sent on `/get_state`. Keep pyshepherd in step when the state or the actions change.
 
@@ -103,7 +106,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
   `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
 - `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|assign`: a long-press menu or the tempo popup.
-- `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor.
+- `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
 - `SHEPHERD_DEBUG_FREESOUND=<query>` (and `SHEPHERD_DEBUG_FREESOUND_SELECT=1|random`), `SHEPHERD_DEBUG_AUDIO_FILE`,
   `SHEPHERD_DEBUG_AUDIO_STRETCH`: audio clips and Freesound.
@@ -135,8 +138,8 @@ python -m pytest pyshepherd/tests
 
 They build pyshepherd's objects from a fixture state, apply updates in the backend's wire format, and check the
 messages it sends against the addresses in `defines_shepherd.h`. The tests in `test_live.py` run against a running
-Shepherd built with `-DSHEPHERD_WS_SERVER=ON` (e.g. started with `SHEPHERD_DEBUG_DEMO=1`; `SHEPHERD_WS_PORT`, default
-8126) and are skipped if none is running; they change the session and put it back.
+Shepherd (e.g. started with `SHEPHERD_DEBUG_DEMO=1`; `SHEPHERD_WS_PORT` sets the port, default 8126) and are skipped if
+none is running; they change the session and put it back.
 
 ## Licenses
 

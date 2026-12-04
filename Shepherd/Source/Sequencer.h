@@ -19,43 +19,83 @@
 #include "Clip.h"
 #include "Track.h"
 #if USE_WS_SERVER
+#include "WebSocketCrypto.h"  // Before server_ws.hpp (instead of OpenSSL)
 #include "server_ws.hpp"
+#include <mutex>
 #endif
 
 
 class Sequencer; // Forward declaration
 
-#if USE_WS_SERVER
-using WsServer = SimpleWeb::SocketServer<SimpleWeb::WS>;
-#endif
-
+/** The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/. It listens on
+    this machine only (127.0.0.1), on the first free port from WEBSOCKETS_SERVER_PORT (8126), so that each running
+    instance has its own (see getPort). Messages received are passed to the sequencer (wsMessageReceived), which
+    handles them on the message thread. */
 class ShepherdWebSocketsServer: public juce::Thread
 {
 public:
-   
-    ShepherdWebSocketsServer(): juce::Thread ("ShepherdWebsocketsServer")
+    static constexpr int firstPort = WEBSOCKETS_SERVER_PORT, numPorts = 20;
+
+    ShepherdWebSocketsServer(): juce::Thread ("ShepherdWebsocketsServer") {}
+    ~ShepherdWebSocketsServer() override { stop(); }
+
+    void setSequencerPointer (Sequencer* _sequencer) { sequencerPtr = _sequencer; }
+
+    /** The port it listens on (-1 while it isn't listening). */
+    int getPort() const { return port.load(); }
+
+    /** Sends a message to every connected controller (any thread); makeMessage is only called if there is one. */
+    template <typename MakeMessage>
+    void sendToAll (MakeMessage&& makeMessage)
     {
-    }
-   
-    ~ShepherdWebSocketsServer(){
         #if USE_WS_SERVER
-        if (serverPtr != nullptr){
-            serverPtr.release();
-        }
+        const std::lock_guard<std::mutex> lock (serverMutex);
+        if (server == nullptr)
+            return;
+        const auto connections = server->get_connections();
+        if (connections.empty())
+            return;
+        const std::string message = makeMessage();
+        for (auto& connection : connections)
+            connection->send (message);
+        #else
+        juce::ignoreUnused (makeMessage);
         #endif
     }
-    
-    void setSequencerPointer(Sequencer* _sequencer){
-        sequencerPtr = _sequencer;
-    }
-    
-    inline void run();  // Implemented after ServerInterface is defined
 
-    int assignedPort = -1;
-    Sequencer* sequencerPtr;
+    /** Stops the server and its thread. */
+    void stop()
+    {
+        #if USE_WS_SERVER
+        {
+            const std::lock_guard<std::mutex> lock (serverMutex);
+            stopping = true;
+        }
+        // Again until it is stopped (it may be stopped before it runs)
+        for (int i = 0; i < 100 && isThreadRunning(); ++i)
+        {
+            {
+                const std::lock_guard<std::mutex> lock (serverMutex);
+                if (server != nullptr)
+                    server->stop();
+            }
+            juce::Thread::sleep (20);
+        }
+        #endif
+        stopThread (1000);
+    }
+
+    inline void run() override;  // Implemented after Sequencer is defined
+
+private:
+    Sequencer* sequencerPtr = nullptr;
+    std::atomic<int> port { -1 };
     #if USE_WS_SERVER
-    std::unique_ptr<WsServer> serverPtr;
-    #endif 
+    using WsServer = SimpleWeb::SocketServer<SimpleWeb::WS>;
+    std::mutex serverMutex;
+    WsServer* server = nullptr;  // The one running (serverMutex)
+    bool stopping = false;       // serverMutex
+    #endif
 };
 
 
@@ -78,6 +118,9 @@ public:
     
     // Public method for receiving WS messages
     void wsMessageReceived  (const juce::String& serializedMessage);
+    /** The port of the WebSocket server for external controllers (ws://localhost:<port>/shepherd_coms/), -1 if it
+        isn't listening. */
+    int getWebSocketsPort() const { return wsServer.getPort(); }
     
     // Direct access for a UI running in the same app (native UI). Both must be used from the message thread: the
     // state is modified there (the audio thread never reads or writes it directly).
@@ -313,21 +356,45 @@ private:
 void ShepherdWebSocketsServer::run()
 {
     #if USE_WS_SERVER
-    WsServer server;
-    server.config.port = WEBSOCKETS_SERVER_PORT;  // Use a known port so python UI can connect to it
-    serverPtr.reset(&server);
-    
-    auto &source_coms_endpoint = server.endpoint["^/shepherd_coms/?$"];
-    source_coms_endpoint.on_message = [&server, this](std::shared_ptr<WsServer::Connection> /*connection*/, std::shared_ptr<WsServer::InMessage> in_message) {
-        juce::String message = juce::String(in_message->string());
-        if (sequencerPtr != nullptr){
-            sequencerPtr->wsMessageReceived(message);
+    for (int candidate = firstPort; candidate < firstPort + numPorts && ! threadShouldExit(); ++candidate)
+    {
+        WsServer ws;
+        ws.config.address = "127.0.0.1";  // This machine only
+        ws.config.port = (unsigned short) candidate;
+        ws.config.reuse_address = false;  // A port another instance uses is taken
+        auto& endpoint = ws.endpoint["^/shepherd_coms/?$"];
+        endpoint.on_message = [this] (std::shared_ptr<WsServer::Connection>, std::shared_ptr<WsServer::InMessage> in_message) {
+            if (sequencerPtr != nullptr)
+                sequencerPtr->wsMessageReceived (juce::String (in_message->string()));
+        };
+        {
+            const std::lock_guard<std::mutex> lock (serverMutex);
+            if (stopping)
+                return;
+            server = &ws;
         }
-    };
-    
-    server.start([this](unsigned short port) {
-        assignedPort = port;
-        DBG("- Started Websockets Server listening at 0.0.0.0:" << port);
-    });
+        bool started = false;
+        try
+        {
+            // Runs until the server is stopped
+            ws.start ([this, &started] (unsigned short listeningPort) {
+                started = true;
+                port = (int) listeningPort;
+                DBG ("- WebSocket server listening at ws://localhost:" << (int) listeningPort << "/shepherd_coms/");
+            });
+        }
+        catch (const std::exception& e)
+        {
+            DBG ("- WebSocket server: port " << candidate << " not available (" << e.what() << ")");
+        }
+        port = -1;
+        {
+            const std::lock_guard<std::mutex> lock (serverMutex);
+            server = nullptr;
+            if (started || stopping)
+                return;
+        }
+    }
+    DBG ("- WebSocket server: no port available");
     #endif
 }

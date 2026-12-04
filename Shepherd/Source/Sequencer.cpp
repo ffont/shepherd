@@ -183,12 +183,7 @@ Sequencer::Sequencer()
 
 Sequencer::~Sequencer()
 {
-    #if USE_WS_SERVER
-    if (wsServer.serverPtr != nullptr){
-        wsServer.serverPtr->stop();
-    }
-    wsServer.stopThread(5000);  // Give it enough time to stop the websockets server...
-    #endif
+    wsServer.stop();
 }
 
 void Sequencer::bindState()
@@ -496,15 +491,9 @@ juce::String Sequencer::serliaizeOSCMessage(const juce::OSCMessage& message)
 
 void Sequencer::sendWSMessage(const juce::OSCMessage& message) {
     #if USE_WS_SERVER
-    if (wsServer.serverPtr == nullptr){
-        // If ws server is not yet running, don't try to send any message
-        return;
-    }
-    // Takes a OSC message object and serializes in a way that can be sent to WebSockets conencted clients
-    for(auto &a_connection : wsServer.serverPtr->get_connections()){
-        juce::String serializedMessage = serliaizeOSCMessage(message);
-        a_connection->send(serializedMessage.toStdString());
-    }
+    wsServer.sendToAll([this, &message] { return serliaizeOSCMessage(message).toStdString(); });
+    #else
+    juce::ignoreUnused(message);
     #endif
 }
 

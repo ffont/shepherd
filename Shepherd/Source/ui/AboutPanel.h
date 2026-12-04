@@ -7,7 +7,8 @@
     at the top of the left column): who develops it (with a link to Rita &
     Aurora's page), its license (MIT, with a link to the source code) and the
     licenses of the software it includes (JUCE and the libraries JUCE bundles,
-    Signalsmith Stretch, Simple-WebSocket-Server, Asio), and of the sounds from Freesound.
+    Signalsmith Stretch, Simple-WebSocket-Server, Asio), and of the sounds from Freesound. It also shows the
+    address to control this instance from Python (pyshepherd), the port of its WebSocket server.
 
   ==============================================================================
 */
@@ -22,8 +23,22 @@ class AboutPanel : public juce::Component
 public:
     std::function<void()> onClose;
 
-    AboutPanel()
+    /** webSocketPort: the port of the WebSocket server (-1 if it isn't listening). */
+    explicit AboutPanel (int webSocketPort)
     {
+        remoteAddress.setText (webSocketPort > 0 ? "ws://localhost:" + juce::String (webSocketPort) + "/shepherd_coms/"
+                                                 : juce::String ("not available"), false);
+        remoteAddress.setReadOnly (true);  // Selectable, to copy it
+        remoteAddress.setCaretVisible (false);
+        remoteAddress.setFont (juce::Font (juce::FontOptions (15.0f)));
+        remoteAddress.setIndents (0, 0);
+        remoteAddress.setJustification (juce::Justification::centredLeft);
+        remoteAddress.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        remoteAddress.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        remoteAddress.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+        remoteAddress.setColour (juce::TextEditor::textColourId, ShepherdColours::white.withAlpha (0.9f));
+        addAndMakeVisible (remoteAddress);
+
         logo = juce::ImageCache::getFromMemory (BinaryData::rita_aurora_hens_png, BinaryData::rita_aurora_hens_pngSize);
         for (auto* link : { &ritaAndAuroraLink, &sourceLink })
         {
@@ -89,6 +104,7 @@ public:
         g.setFont (juce::Font (juce::FontOptions (15.0f)));
         g.drawText (developedText, developedArea, juce::Justification::centredLeft);
         g.drawText (sourceText, sourceArea, juce::Justification::centredLeft);
+        g.drawText (remoteText, remoteArea, juce::Justification::centredLeft);
         g.setColour (ShepherdColours::dimText);
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         g.drawText ("LICENSES", licensesLabelArea, juce::Justification::centredLeft);
@@ -110,19 +126,23 @@ public:
         row = b.removeFromTop (28);
         sourceArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, sourceText) + 6);
         sourceLink.setBounds (row.withWidth (juce::jmin (row.getWidth(), 260)));
+        row = b.removeFromTop (28);
+        remoteArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, remoteText) + 6);
+        remoteAddress.setBounds (row.reduced (0, 2));
         b.removeFromTop (12);
         licensesLabelArea = b.removeFromTop (22);
         licenses.setBounds (b);
     }
 
 private:
-    const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (MIT license), source code:" };
+    const juce::String developedText { "Developed by Rita & Aurora:" }, sourceText { "Open source (MIT license), source code:" },
+                       remoteText { "Control it from Python (pyshepherd) at:" };
     juce::Image logo;
     juce::HyperlinkButton ritaAndAuroraLink { "ritaandaurora.github.io", juce::URL ("https://ritaandaurora.github.io/") };
     juce::HyperlinkButton sourceLink { "github.com/ffont/shepherd", juce::URL ("https://github.com/ffont/shepherd") };
     LedButton closeButton { "Close" };
-    juce::TextEditor licenses;
-    juce::Rectangle<int> logoArea, titleArea, developedArea, sourceArea, licensesLabelArea;
+    juce::TextEditor licenses, remoteAddress;
+    juce::Rectangle<int> logoArea, titleArea, developedArea, sourceArea, remoteArea, licensesLabelArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)
 };
