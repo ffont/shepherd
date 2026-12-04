@@ -53,12 +53,22 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 | <img src="docs/app/keyboard.png"/> On-screen pads (melodic grid) | |
 
 
-## Download
+## Installing
 
-Builds for macOS (Apple Silicon and Intel), Windows (x64) and Linux (x86_64 and arm64) are in the
-[releases](https://github.com/ffont/shepherd/releases), with instructions to install them. They are not signed by
-Apple or Microsoft, so macOS and Windows ask you to allow them the first time. There is no iPad release yet: build it
-yourself (below).
+Download the zip for your system from the [releases](https://github.com/ffont/shepherd/releases) (the latest one is at
+the top, under *Assets*):
+
+- **macOS** (Apple Silicon and Intel, macOS 10.15 or newer): unzip `Shepherd.app` and move it to `/Applications`. The
+  app is not notarized by Apple, so the first time macOS won't open it: open it, then allow it in *System Settings >
+  Privacy & Security* (*Open Anyway*), or remove the quarantine attribute from a terminal:
+  `xattr -dr com.apple.quarantine /Applications/Shepherd.app`.
+- **Windows** (x64): unzip `Shepherd.exe` anywhere and run it. It is not signed, so Windows SmartScreen may warn the
+  first time: click *More info > Run anyway*.
+- **Linux** (x86_64 and arm64, built on Ubuntu 22.04: glibc 2.35 or newer): unzip `Shepherd` anywhere and run it. It
+  needs a few libraries, on Ubuntu and Debian: `sudo apt install libasound2 libcurl4 libfreetype6 libfontconfig1`.
+
+**iPad**: for now the only way is to build it yourself and install it from your Mac with Xcode (see
+[Building](#building)). The plan is to have it in the App Store at some point.
 
 
 ## Building
