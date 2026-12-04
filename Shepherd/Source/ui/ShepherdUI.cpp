@@ -681,12 +681,6 @@ void ShepherdUI::update()
     recordButton.setLed (recordActive ? ShepherdColours::red : ShepherdColours::control, recordLatched);
     recordButton.setLabelColour (recordActive ? ShepherdColours::white : ShepherdColours::red);
     keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
-    {
-        // The layout that the keyboard has (or will have for the selected track)
-        auto layout = keyboardPanel != nullptr ? keyboardPanel->getLayout() : trackKeyboardLayout (selectedTrack).value_or (keyboardLayout);
-        keysButton.setIcon (layout == KeyboardPanel::Layout::pads4x4 ? LedButton::Icon::pads4x4
-                          : layout == KeyboardPanel::Layout::pads16x8 ? LedButton::Icon::padsGrid : LedButton::Icon::keys);
-    }
     if (keyboardPanel != nullptr)
         keyboardPanel->setPlayingNotes (ShepherdColours::trackColour (selectedTrack), [this] (int note) { return sequencer.isMonitoredNoteOn (note); });
     mixerButton.setLed (isMixerOpen() ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
