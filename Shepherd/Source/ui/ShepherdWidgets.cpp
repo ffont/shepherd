@@ -355,6 +355,18 @@ void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r
             g.fillRoundedRectangle (front, stroke * 0.8f);
             break;
         }
+        case Icon::previous:
+        case Icon::next:
+        {
+            // A chevron to the left (previous) or right (next)
+            const bool left = icon == Icon::previous;
+            juce::Path p;
+            p.startNewSubPath (px (left ? 0.66f : 0.34f, 0.15f));
+            p.lineTo (px (left ? 0.3f : 0.7f, 0.5f));
+            p.lineTo (px (left ? 0.66f : 0.34f, 0.85f));
+            g.strokePath (p, juce::PathStrokeType (stroke * 1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            break;
+        }
         case Icon::expand:
         case Icon::collapse:
         {

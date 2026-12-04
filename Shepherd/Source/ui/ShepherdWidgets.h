@@ -173,7 +173,7 @@ public:
     /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). If the label has a
         second line (e.g. "Quantize\n16th note"), it is drawn small below the icon. */
     enum class Icon { none, play, stop, record, metronome, setup, keys, undo, redo, doubleClip, deleteClip, quantize, duplicate, expand, collapse,
-                      mixer, save, freeze, plugin };
+                      mixer, save, freeze, plugin, previous, next };
 
     explicit LedButton (const juce::String& text = {}, Icon iconToUse = Icon::none) : label (text), icon (iconToUse) {}
 

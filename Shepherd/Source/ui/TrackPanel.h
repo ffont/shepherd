@@ -103,9 +103,9 @@ private:
     juce::String getStructureSignature() const;
     void sliderValueChanged (juce::Slider* slider) override;
     void layoutCards();
-    /** "< Page 2/9 >" for the parameters of a plugin with more than 8 (the instrument: effectUuid empty, or an effect):
-        added to the card (nullptr if it has 8 or fewer). */
-    LedButton* makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid);
+    /** The page selector ("Page 2/9", with previous and next) for the parameters of a plugin with more than 8 (the
+        instrument: effectUuid empty, or an effect): added to the card (nullptr if it has 8 or fewer). */
+    juce::Component* makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid);
     /** Parameter knobs can be assigned to the 8 knobs at the top (right click or long press): their menu. */
     void makeAssignable (juce::Slider& slider, const juce::String& controller);
     void showAssignMenu (const juce::String& controller, juce::Component* target);

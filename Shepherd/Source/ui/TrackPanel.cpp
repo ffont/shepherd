@@ -226,6 +226,50 @@ namespace
         return label;
     }
 
+    /** The page of parameters shown (above their knobs): a list of the pages, with previous and next buttons on its
+        sides (wrapping). onPage is called with the page chosen. */
+    class PageSelector : public juce::Component
+    {
+    public:
+        PageSelector (const juce::StringArray& pageNames, int current, std::function<void (int)> onPageToUse)
+            : onPage (std::move (onPageToUse)), numPages (pageNames.size())
+        {
+            for (int i = 0; i < pageNames.size(); ++i)
+                box.addItem (pageNames[i], i + 1);
+            box.setSelectedId (juce::jlimit (0, numPages - 1, current) + 1, juce::dontSendNotification);
+            box.onChange = [this] { choose (box.getSelectedId() - 1); };
+            previousButton.onTap = [this] { choose ((box.getSelectedId() - 2 + numPages) % numPages); };
+            nextButton.onTap = [this] { choose (box.getSelectedId() % numPages); };
+            for (auto* button : { &previousButton, &nextButton })
+                button->setEnabledLook (numPages > 1);
+            addAndMakeVisible (previousButton);
+            addAndMakeVisible (box);
+            addAndMakeVisible (nextButton);
+        }
+
+        void resized() override
+        {
+            auto b = getLocalBounds();
+            previousButton.setBounds (b.removeFromLeft (40));
+            nextButton.setBounds (b.removeFromRight (40));
+            box.setBounds (b.reduced (4, 0));
+        }
+
+    private:
+        void choose (int page)
+        {
+            if (numPages <= 1 || ! juce::isPositiveAndBelow (page, numPages))
+                return;
+            // Later: the panel's cards are rebuilt (this one with them)
+            juce::MessageManager::callAsync ([callback = onPage, page] { if (callback) callback (page); });
+        }
+
+        std::function<void (int)> onPage;
+        int numPages = 1;
+        juce::ComboBox box;
+        LedButton previousButton { {}, LedButton::Icon::previous }, nextButton { {}, LedButton::Icon::next };
+    };
+
     /** A knob of a parameter that can be assigned to one of the 8 knobs at the top: a right click or a long press
         (without moving) calls onAssign. */
     class AssignableSlider : public juce::Slider,
@@ -380,7 +424,7 @@ void TrackPanel::rebuildCards()
     {
         auto* card = cards.add (new Card ("SOURCE", colour, 310));
         std::vector<std::pair<juce::Slider*, juce::Label*>> parameterKnobs;  // Instrument plugin parameters or device CCs
-        LedButton* parametersButton = nullptr;
+        juce::Component* parametersButton = nullptr;  // The page selector of the plugin's parameters
         bool deviceControls = false;  // External device: the CC knobs of its definition (on the right)
         juce::Component* sectionBox = nullptr;
         bool knobsBelow = false;  // Test Synth: its knobs below the rows (the card isn't wider)
@@ -584,31 +628,31 @@ void TrackPanel::rebuildCards()
                 // Sections and pages (8 controls each)
                 if (! definition.sections.isEmpty())
                 {
-                    auto* sections = card->add (std::make_unique<juce::ComboBox>());
+                    // Its sections' pages (sections of more than 8 controls have several)
                     const auto view = deviceDefinitions->getView (deviceName);
+                    juce::StringArray names;
+                    std::vector<std::pair<int, int>> pages;  // Section, page
+                    int current = 0;
                     for (int s = 0; s < definition.sections.size(); ++s)
                     {
-                        const int pages = juce::jmax (1, ((int) definition.controlsInSection (definition.sections[s]).size() + 7) / 8);
-                        for (int p = 0; p < pages; ++p)
+                        const int sectionPages = juce::jmax (1, ((int) definition.controlsInSection (definition.sections[s]).size() + 7) / 8);
+                        for (int p = 0; p < sectionPages; ++p)
                         {
-                            sections->addItem (definition.sections[s] + (pages > 1 ? " (" + juce::String (p + 1) + "/" + juce::String (pages) + ")" : juce::String()), s * 100 + p + 1);
                             if (s == view.section && p == view.page)
-                                sections->setSelectedId (s * 100 + p + 1, juce::dontSendNotification);
+                                current = (int) pages.size();
+                            names.add (definition.sections[s] + (sectionPages > 1 ? " (" + juce::String (p + 1) + "/" + juce::String (sectionPages) + ")" : juce::String()));
+                            pages.push_back ({ s, p });
                         }
                     }
-                    sections->onChange = [this, sections, deviceName]
+                    sectionBox = card->add (std::make_unique<PageSelector> (names, current, [this, safe = juce::Component::SafePointer<TrackPanel> (this), pages, deviceName] (int index)
                     {
-                        const int id = sections->getSelectedId() - 1;
-                        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), id, deviceName]
-                        {
-                            if (safe == nullptr)
-                                return;
-                            deviceDefinitions->setSection (deviceName, id / 100);
-                            deviceDefinitions->changePage (deviceName, id % 100);
-                            rebuildCards();
-                        });
-                    };
-                    sectionBox = sections;
+                        if (safe == nullptr)
+                            return;
+                        deviceDefinitions->setSection (deviceName, pages[(size_t) index].first);
+                        const int page = deviceDefinitions->getView (deviceName).page;
+                        deviceDefinitions->changePage (deviceName, pages[(size_t) index].second - page);
+                        rebuildCards();
+                    }));
                 }
                 for (const auto* control : deviceDefinitions->getPageControls (deviceName))
                 {
@@ -712,14 +756,12 @@ void TrackPanel::rebuildCards()
                 for (const auto& knob : addPluginParameterKnobs (*card, slot, {}, colour))
                     parameterKnobs.push_back (knob);
                 parametersButton = makePageBox (*card, slot, {});
-                card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * juce::jmin (4, (int) parameterKnobs.size()) + 6);
+                card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * (parametersButton != nullptr ? 4 : juce::jmin (4, (int) parameterKnobs.size())) + 6);
                 card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
             }
         }
         card->layout = [deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
-            if (parametersButton != nullptr)
-                parametersButton->setBounds (header.removeFromRight (150));
             if (deviceControls)
             {
                 // External device: the section shown above its CC knobs (on the right)
@@ -738,10 +780,15 @@ void TrackPanel::rebuildCards()
             }
             else if (! parameterKnobs.empty() && ! knobsBelow)
             {
-                // The parameters on the right, in up to 4 columns and 2 rows
-                const int columns = juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
+                // The parameters on the right, in up to 4 columns and 2 rows, under their page selector (if they have pages)
+                const int columns = parametersButton != nullptr ? 4 : juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
                 auto area = body.removeFromRight (84 * columns);
                 body.removeFromRight (6);
+                if (parametersButton != nullptr)
+                {
+                    parametersButton->setBounds (area.removeFromTop (30).reduced (2, 0));
+                    area.removeFromTop (6);
+                }
                 const int rowHeight = juce::jmin (130, area.getHeight() / numRows);
                 for (int i = 0; i < (int) parameterKnobs.size(); ++i)
                 {
@@ -822,6 +869,7 @@ void TrackPanel::rebuildCards()
         std::vector<std::pair<juce::Component*, juce::Label*>> controls;
         std::vector<juce::Component*> rows;
         std::vector<std::pair<juce::Slider*, juce::Label*>> pluginKnobs;  // Effect plugins: their parameters
+        juce::Component* pluginPages = nullptr;                           // and their page selector
         std::vector<juce::Slider*> sliders;  // Synchronised with the state (changed elsewhere: visualization, knobs)
         FxVisualization* visualization = nullptr;
         std::function<void()> refreshVisualization;
@@ -871,9 +919,8 @@ void TrackPanel::rebuildCards()
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
                 // Its parameters, on the right, a page of 8 at a time
                 pluginKnobs = addPluginParameterKnobs (*card, slot, uuid, colour);
-                if (auto* pageBox = makePageBox (*card, slot, uuid))
-                    rows.push_back (pageBox);
-                card->width = width = 230 + (pluginKnobs.empty() ? 0 : 84 * juce::jmin (4, (int) pluginKnobs.size()) + 6);
+                pluginPages = makePageBox (*card, slot, uuid);
+                card->width = width = 230 + (pluginKnobs.empty() ? 0 : 84 * (pluginPages != nullptr ? 4 : juce::jmin (4, (int) pluginKnobs.size())) + 6);
             }
         }
         else if (type == "eq")
@@ -1001,7 +1048,7 @@ void TrackPanel::rebuildCards()
                 refreshPluginParameterKnobs (pluginKnobs, *slot);
         };
         card->refresh();
-        card->layout = [left, right, bypass, remove, controls, rows, visualization, pluginKnobs] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [left, right, bypass, remove, controls, rows, visualization, pluginKnobs, pluginPages] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             remove->setBounds (header.removeFromRight (30));
             header.removeFromRight (4);
@@ -1013,10 +1060,15 @@ void TrackPanel::rebuildCards()
             body.removeFromTop (6);
             if (! pluginKnobs.empty())
             {
-                // The parameters on the right, in up to 4 columns and 2 rows
-                const int columns = juce::jmin (4, (int) pluginKnobs.size()), numRows = pluginKnobs.size() > 4 ? 2 : 1;
+                // The parameters on the right, in up to 4 columns and 2 rows, under their page selector (if they have pages)
+                const int columns = pluginPages != nullptr ? 4 : juce::jmin (4, (int) pluginKnobs.size()), numRows = pluginKnobs.size() > 4 ? 2 : 1;
                 auto area = body.removeFromRight (84 * columns);
                 body.removeFromRight (6);
+                if (pluginPages != nullptr)
+                {
+                    pluginPages->setBounds (area.removeFromTop (30).reduced (2, 0));
+                    area.removeFromTop (6);
+                }
                 const int rowHeight = juce::jmin (130, area.getHeight() / numRows);
                 for (int i = 0; i < (int) pluginKnobs.size(); ++i)
                 {
@@ -1236,27 +1288,23 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
-LedButton* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid)
+juce::Component* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid)
 {
-    // "< Page 2/9 >": a tap on its left half goes back, on its right half forward (wrapping)
+    // "Page 2/9", with previous and next (as an external device's sections)
     if (slot == nullptr || slot->instance == nullptr || slot->instance->getParameters().size() <= 8)
         return nullptr;
     const int pages = engine.getNumPluginParameterPages (track, effectUuid);
-    const int page = engine.getPluginParameterPage (track, effectUuid);
-    auto* button = card.add (makeButton ("<  Page " + juce::String (page + 1) + "/" + juce::String (pages) + "  >", {}));
-    button->onTap = [this, button, effectUuid, pages, page]
-    {
-        const bool forward = button->getMouseXYRelative().x >= button->getWidth() / 2;
-        const int newPage = (page + (forward ? 1 : -1) + pages) % pages;
-        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), effectUuid, newPage]
+    juce::StringArray names;
+    for (int p = 0; p < pages; ++p)
+        names.add ("Page " + juce::String (p + 1) + "/" + juce::String (pages));
+    return card.add (std::make_unique<PageSelector> (names, engine.getPluginParameterPage (track, effectUuid),
+        [this, safe = juce::Component::SafePointer<TrackPanel> (this), effectUuid] (int page)
         {
             if (safe == nullptr)
                 return;
-            engine.setPluginParameterPage (track, effectUuid, newPage);
+            engine.setPluginParameterPage (track, effectUuid, page);
             rebuildCards();
-        });
-    };
-    return button;
+        }));
 }
 
 void TrackPanel::renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& name)
