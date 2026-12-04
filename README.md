@@ -536,6 +536,32 @@ if __name__ == "__main__":
     app = App(debugger_port=5100)
 ````
 
+The native app is built without the WebSocket server that pyshepherd connects to (port 8126). To use pyshepherd with
+it, build it with the server on (it needs OpenSSL, e.g. `brew install openssl`):
+
+```bash
+cmake -S Shepherd -B Shepherd/build-ws -DSHEPHERD_WS_SERVER=ON -DOPENSSL_ROOT_DIR=$(brew --prefix openssl)
+cmake --build Shepherd/build-ws --target Shepherd
+```
+
+pyshepherd itself only needs the Python standard library, plus `websocket-client` to connect (and `flask` for the
+state debugger, `mido` to send MIDI messages).
+
+#### pyshepherd tests
+
+The tests in `pyshepherd/tests` check that pyshepherd understands Shepherd's state and its updates, and that the
+messages it sends are ones Shepherd knows (read from the backend's source code). Run them from the repository root:
+
+```bash
+pip install pytest websocket-client
+python -m pytest pyshepherd/tests
+```
+
+The tests in `test_live.py` run against a running Shepherd built with the WebSocket server (see above), and are skipped
+if none is running (`SHEPHERD_WS_PORT` sets the port, 8126 by default). They change the session and put it back as it
+was (they add notes to an empty clip, change the tempo...), but leave steps in its undo history: run them with a session
+you don't mind, e.g. starting Shepherd with `SHEPHERD_DEBUG_DEMO=1`.
+
 
 ## Deploying Shepherd backend and Push2Controller in a Raspberry Pi
 

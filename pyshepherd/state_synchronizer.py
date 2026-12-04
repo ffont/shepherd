@@ -3,9 +3,7 @@ import ssl
 import threading
 import time
 import traceback
-import websocket
-
-from bs4 import BeautifulSoup
+import xml.etree.ElementTree as ElementTree
 
 
 state_request_hz = 10  # Only used to check if request for full state should be sent
@@ -104,6 +102,7 @@ class WSConnectionThread(threading.Thread):
         # If it can't be established, tries again every self.reconnect_interval seconds
         # Because we don't know if the server will use wss or not, we alternatively try
         # one or the other
+        import websocket  # websocket-client (only needed to connect)
         asyncio.set_event_loop(asyncio.new_event_loop())
         while True:
             try_wss = False #not self.last_time_tried_wss  # Force use of WS
@@ -157,11 +156,17 @@ class StateSynchronizer(object):
 
     def __init__(self,
                  ws_port=8126,
-                 verbose_level=1):
+                 verbose_level=1,
+                 connect=True):
+        """connect: whether to connect to the backend (False to use it without a backend, e.g. to feed it messages in
+        tests with handle_ws_message)."""
 
         global ss_instance
         ss_instance = self
         self.verbose_level = verbose_level
+
+        if not connect:
+            return
 
         if ws_port is None:
             raise Exception('Web sockets port not properly configured')
@@ -209,10 +214,12 @@ class StateSynchronizer(object):
     def set_full_state(self, update_id, full_state_raw):
         if self.verbose_level >= 2:
             print("Receiving full state with update id {}".format(update_id))
-        full_state_soup = BeautifulSoup(full_state_raw, "lxml")
+        if full_state_raw.startswith('<?xml'):
+            full_state_raw = full_state_raw[full_state_raw.find('?>') + 2:]
+        full_state = ElementTree.fromstring(full_state_raw.strip())
         self.full_state_requested = False
         self.should_request_full_state = False
-        self.on_full_state_received(full_state_soup)
+        self.on_full_state_received(full_state)
 
     def apply_update(self, update_id, update_type, update_data):
         if self.verbose_level >= 2:
@@ -230,6 +237,13 @@ class StateSynchronizer(object):
     def on_state_update(self, update_type, update_data):
         pass
 
-    def on_full_state_received(self, full_state_soup):
+    def handle_ws_message(self, message):
+        """Handles a message from the backend (as received by the WebSocket connection)."""
+        global ss_instance
+        ss_instance = self
+        ws_on_message(None, message)
+
+    def on_full_state_received(self, full_state):
+        """full_state: the STATE element (xml.etree.ElementTree)"""
         pass
 

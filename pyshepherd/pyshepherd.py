@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
-import mido
+import re
+import xml.etree.ElementTree as ElementTree
 
-from bs4 import BeautifulSoup
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 
 from .state_synchronizer import StateSynchronizer
-from .state_debugger import start_state_debugger
+
+if TYPE_CHECKING:
+    import mido
 
 verbose_level = 0
 
@@ -19,7 +21,19 @@ parameters_data = {
     'allowedmidiinputchannel': (int, "allowed_midi_input_channel"),
     'allownotemessages': (bool, "allow_note_messages"),
     'allowpitchbendmessages': (bool, "allow_pitchbend_messages"),
+    'audioattribution': (str, "audio_attribution"),  # Audio clips: the sound's author and license (Freesound)
+    'audiofile': (str, "audio_file"),  # Audio clips: the file the clip plays
+    'audiofreesoundid': (int, "audio_freesound_id"),
+    'audiogain': (float, "audio_gain"),  # dB
+    'audioinput': (str, "audio_input"),  # Track audio: "" (the device's), "none", "1", "1-2"...
+    'audioinputchannels': (str, "audio_input_channels"),
+    'audiopitch': (float, "audio_pitch"),  # Semitones
+    'audiorecordmode': (str, "audio_record_mode"),  # Audio tracks: "replace" or "overdub"
+    'audiospeed': (float, "audio_speed"),
+    'audiostart': (float, "audio_start"),
+    'audiostretch': (bool, "audio_stretch"),
     'barcount': (int, "bar_count"),
+    'bypassed': (bool, "bypassed"),  # Audio effects
     'bpm': (float, "bpm"),
     'bpmmultiplier': (float, "bpm_multiplier"),
     'chance': (float, "chance"),
@@ -32,12 +46,27 @@ parameters_data = {
     'datalocation': (str, "data_location"),
     'doingcountin': (bool, "doing_count_in"),
     'duration': (float, "duration"),
-    'eventmidibytes': (str, "_midi_bytes"),
+    'editorview': (str, "editor_view"),
+    'effecttype': (str, "effect_type"),  # "filter", "eq", "delay", "reverb", "drive", "compressor" or "plugin"
+    'eventmidibytes': (str, "midi_bytes"),
     'fixedlengthrecordingbars': (int, "fixed_length_recording_bars"),
-    'fixedvelocity': (bool, "fixed_velocity"),
+    'fixedvelocity': (int, "fixed_velocity"),  # -1: off, else the velocity (1-127)
+    'freezing': (bool, "freezing"),
+    'frozenaudiofile': (str, "frozen_audio_file"),
+    'gain': (float, "gain"),  # Track audio: dB
     'glide': (str, "glide"),  # Note expression curve: "time:value time:value ..." (beats from the note start, semitones)
     'outputhardwaredevicename': (str, "output_hardware_device_name"),
+    'pan': (float, "pan"),  # -1 (left) to 1 (right)
+    'parameterpage': (int, "parameter_page"),
+    'plugindescription': (str, "plugin_description"),  # XML
+    'pluginstate': (str, "plugin_state"),  # Base64
     'inputmonitoring': (bool, "input_monitoring"),
+    'instrumentmpe': (bool, "instrument_mpe"),
+    'keyboardlayout': (str, "keyboard_layout"),
+    'masterknobnames': (str, "master_knob_names"),  # "|"-separated ("": the parameter's name)
+    'masterknobs': (str, "master_knobs"),  # The parameters of the 8 knobs at the top, "|"-separated
+    'masterknobssource': (str, "master_knobs_source"),
+    'mastergain': (float, "master_gain"),  # Session: dB
     'meter': (int, "meter"),
     'metronomeon': (bool, "metronome_on"),
     'midiccparametervalueslist': (str, "midi_cc_parameter_values_list"),
@@ -47,6 +76,9 @@ parameters_data = {
     'midinote': (int, "midi_note"),
     'midioutputdevicename': (str, "midi_output_device_name"),
     'midivelocity': (float, "midi_velocity"),  # . 0.0-1.0
+    'mpe': (bool, "mpe"),
+    'mpememberchannels': (int, "mpe_member_channels"),
+    'mute': (bool, "mute"),
     'name': (str, "name"),
     'notesmapping': (str, "notes_mapping"),
     'notesmonitoringdevicename': (str, "notes_monitoring_device_name"),
@@ -59,8 +91,17 @@ parameters_data = {
     'renderedendtimestamp': (float, "rendered_end_timestamp"),
     'renderedstarttimestamp': (float, "rendered_start_timestamp"),
     'renderwithinternalsynth': (bool, "render_with_internal_synth"),
+    'scenenames': (str, "scene_names"),
+    'shouldtoggleisplaying': (bool, "should_toggle_is_playing"),
+    'shownparameters': (str, "shown_parameters"),
     'shortname': (str, "short_name"),
     'slide': (str, "slide"),  # Note expression curve (0.0-1.0, 0.5 neutral)
+    'solo': (bool, "solo"),
+    'source': (str, "source"),  # Track audio: "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    'stepbasenote': (int, "step_base_note"),
+    'stepdrumnames': (str, "step_drum_names"),
+    'steprows': (str, "step_rows"),
+    'stepsize': (float, "step_size"),
     'timestamp': (float, "timestamp"),
     'type': (int, "type"),  # SequenceEventType {midi=0, note=1, automation=2} or HardwareDeviceType {input=0, output=1}
     'utime': (float, "utime"),
@@ -75,30 +116,43 @@ parameters_data = {
 
 
 def get_attr_type(attr_raw_name):
-    return parameters_data.get(attr_raw_name, [None, None])[0]
+    return parameters_data.get(attr_raw_name.lower(), [None, None])[0]
 
 
 def modified_prop_name(attr_raw_name):
-    return parameters_data.get(attr_raw_name, [None, None])[1]
+    """The Python name of a property of the backend's state: the one in parameters_data, or, for a property it
+    doesn't list (e.g. the parameters of the test synth, "synth_<id>", or properties newer than this file), the name
+    in snake_case ("audioGain" -> "audio_gain")."""
+    known = parameters_data.get(attr_raw_name.lower())
+    if known is not None:
+        return known[1]
+    return re.sub(r'(?<=[a-z0-9])([A-Z])', r'_\1', attr_raw_name).lower()
 
 
 def backend_value_to_python_value(attr_raw_name, value):
+    """The value of a property (a string in the backend's state) as its type (str for properties not in
+    parameters_data)."""
     attr_type = get_attr_type(attr_raw_name)
     try:
         if attr_type == float:
             return float(value)
         elif attr_type == int:
-            return int(value)
+            return int(float(value))
         elif attr_type == bool:
-            return value == '1'
-        elif attr_type == str:
+            return value in ('1', 'true', 'True')
+        else:
             return value
-        elif attr_type is None:
-            if verbose_level >= 1:
-                print('WARNING: unknown parameter {} of received type {}'.format(attr_raw_name, type(value)))
-            return value
-    except Exception as e:
-        raise Exception('Error converting value {} for attribute {}: {}'.format(value, attr_raw_name, str(e)))
+    except (TypeError, ValueError):
+        if verbose_level >= 1:
+            print('WARNING: unexpected value {!r} for attribute {}'.format(value, attr_raw_name))
+        return value
+
+
+def parse_xml(xml_string) -> ElementTree.Element:
+    """An element of the backend's state (as XML) parsed."""
+    if xml_string.startswith('<?xml'):
+        xml_string = xml_string[xml_string.find('?>') + 2:]
+    return ElementTree.fromstring(xml_string.strip())
 
 
 class BaseShepherdClass(object):
@@ -106,16 +160,24 @@ class BaseShepherdClass(object):
     _parent = None
     uuid: str
 
-    def __init__(self, soup, shepherd_backend_interface, parent=None):
+    def __init__(self, element, shepherd_backend_interface, parent=None):
         # Set parent
         self._parent = parent
 
         # Set state synchronizer (will be used to be able to send messages to backend)
         self.shepherd_backend_interface = shepherd_backend_interface
 
-        # Set initial attributes and methods to set these attributes in the backend
-        for attr_name, value in soup.attrs.items():
-            setattr(self, modified_prop_name(attr_name), backend_value_to_python_value(attr_name, value))
+        # Set initial attributes (the element's properties: an ElementTree element, or anything with .attrs)
+        attributes = element.attrib if hasattr(element, 'attrib') else element.attrs
+        for attr_name, value in attributes.items():
+            self._set_property(attr_name, value)
+
+    def _set_property(self, attr_raw_name, value):
+        """Sets a property as received from the backend (its name in the backend and its value as a string); returns
+        its Python name."""
+        name = modified_prop_name(attr_raw_name)
+        setattr(self, name, backend_value_to_python_value(attr_raw_name, value))
+        return name
     
     def _send_msg_to_app(self, address, values):
         self.shepherd_backend_interface.send_msg_to_app(address, values)
@@ -132,7 +194,8 @@ class BaseShepherdClass(object):
                         and attr_name != 'track' \
                         and attr_name != 'clip' \
                         and attr_name != 'state' \
-                        and attr_name != 'session':
+                        and attr_name != 'session' \
+                        and attr_name != 'audio':
 
                         text += '{}{}: {}\n'.format(' ' * num_spaces_offset, attr_name, getattr(self, attr_name))
             except AttributeError:
@@ -180,6 +243,15 @@ class State(BaseShepherdClass):
                 text += '  * TRACK {} ({})\n'.format(track.name, track.uuid)
                 if include_attributes:
                     text += track.render_object_attributes(num_spaces_offset=4)
+                if track.audio is not None:
+                    text += '    * TRACK_AUDIO {}\n'.format(getattr(track.audio, 'source', ''))
+                    if include_attributes:
+                        text += track.audio.render_object_attributes(num_spaces_offset=6)
+                    for effect in track.audio.effects:
+                        text += '      * AUDIO_EFFECT {} ({})\n'.format(getattr(effect, 'effect_type', ''),
+                                                                      effect.uuid)
+                        if include_attributes:
+                            text += effect.render_object_attributes(num_spaces_offset=8)
                 for clip in track.clips:
                     text += '    * CLIP {} ({}) {}\n'.format(clip.name, clip.uuid, clip.get_status())
                     if include_attributes:
@@ -229,12 +301,14 @@ class Session(BaseShepherdClass):
     count_in_playhead_position_in_beats: float
     doing_count_in: bool
     fixed_length_recording_bars: int
-    fixed_velocity: bool
+    fixed_velocity: int
+    master_gain: float
     meter: int
     metronome_on: bool
     name: str
     playing: bool
     record_automation_enabled: bool
+    scene_names: str
     version: str
 
     @property
@@ -318,6 +392,7 @@ class Session(BaseShepherdClass):
 
 class Track(BaseShepherdClass):
     clips: List[Clip] = []
+    audio: Optional[TrackAudio] = None  # The track's audio settings (instrument, gain, effects...)
 
     input_monitoring: bool
     name: str
@@ -329,6 +404,7 @@ class Track(BaseShepherdClass):
     
     def __init__(self, *args, **kwargs):
         self.clips = []
+        self.audio = None
         super().__init__(*args, **kwargs)
 
     def _add_clip(self, clip: Clip, position=None):
@@ -357,6 +433,16 @@ class Track(BaseShepherdClass):
 
 class Clip(BaseShepherdClass):
     sequence_events: List[SequenceEvent] = []
+
+    # Audio clips (in tracks whose audio source is "audio")
+    audio_attribution: str
+    audio_file: str
+    audio_freesound_id: int
+    audio_gain: float
+    audio_pitch: float
+    audio_speed: float
+    audio_start: float
+    audio_stretch: bool
 
     bpm_multiplier: float
     clip_length_in_beats: float
@@ -432,6 +518,9 @@ class Clip(BaseShepherdClass):
     def is_empty(self):
         return 'E' in self.get_status()
 
+    def is_audio_clip(self):
+        return bool(getattr(self, 'audio_file', ''))
+
     def play_stop(self):
         self._send_msg_to_app('/clip/playStop', [self.track.uuid, self.uuid])
 
@@ -479,9 +568,10 @@ class Clip(BaseShepherdClass):
     def edit_sequence(self, edit_sequence_data):
         """edit_sequence_data should be a dictionary with this form:
         {
-            "action": "removeEvent" | "editEvent" | "addEvent",  // One of these three options
+            "action": "removeEvent" | "removeEvents" | "editEvent" | "addEvent",  // One of these options
             "eventUUID":  "356cbbdjgf...", // Used by "removeEvent" and "editEvent" only
-            "eventProperties": {
+            "eventUUIDs":  ["356cbbdjgf...", ...], // Used by "removeEvents" only (several at once)
+            "eventData": {
                 "type": 1,
                 "midiNote": 79,
                 "midiVelocity": 1.0,
@@ -495,6 +585,13 @@ class Clip(BaseShepherdClass):
         self.edit_sequence({
             'action': 'removeEvent',
             'eventUUID': event_uuid, 
+        })
+
+    def remove_sequence_events(self, event_uuids):
+        """Removes several events at once (a single edit, undone at once)."""
+        self.edit_sequence({
+            'action': 'removeEvents',
+            'eventUUIDs': list(event_uuids),
         })
 
     def add_sequence_note_event(self, midi_note: int, midi_velocity: float, timestamp: float, duration: float,
@@ -599,6 +696,65 @@ class SequenceEvent(BaseShepherdClass):
             self.clip.edit_sequence_event(self.uuid, midi_bytes=midi_bytes)
 
 
+class TrackAudio(BaseShepherdClass):
+    """The audio settings of a track (TRACK_AUDIO in the backend's state): its instrument (source), gain, pan,
+    mute and solo, the parameters of the 8 knobs at the top and its effects. The parameters of the test synth are
+    properties named synth_<id> (e.g. synth_attack). It has no uuid of its own: it is found by its track's."""
+    effects: List[AudioEffect] = []
+
+    audio_input: str
+    audio_record_mode: str
+    gain: float
+    instrument_mpe: bool
+    master_knob_names: str
+    master_knobs: str
+    master_knobs_source: str
+    mute: bool
+    pan: float
+    parameter_page: int
+    plugin_description: str
+    plugin_state: str
+    solo: bool
+    source: str
+
+    @property
+    def track(self) -> Track:
+        return self._parent
+
+    def __init__(self, *args, **kwargs):
+        self.effects = []
+        super().__init__(*args, **kwargs)
+        self.uuid = None
+
+    def _add_effect(self, effect: AudioEffect, position=None):
+        if position is None:
+            self.effects.append(effect)
+        else:
+            self.effects.insert(position, effect)
+
+    def _remove_effect_with_uuid(self, effect_uuid):
+        self.effects = [effect for effect in self.effects if effect.uuid != effect_uuid]
+
+    def get_master_knobs(self) -> List[str]:
+        """The parameters assigned to the 8 knobs at the top ("" for a knob without one)."""
+        return getattr(self, 'master_knobs', '').split('|') if getattr(self, 'master_knobs', '') else []
+
+
+class AudioEffect(BaseShepherdClass):
+    """An effect of a track (AUDIO_EFFECT, a child of TRACK_AUDIO). The parameters of built-in effects are properties
+    named by their ids."""
+
+    bypassed: bool
+    effect_type: str
+    parameter_page: int
+    plugin_description: str
+    plugin_state: str
+
+    @property
+    def track_audio(self) -> TrackAudio:
+        return self._parent
+
+
 class HardwareDevice(BaseShepherdClass):
 
     allow_aftertouch_messages: bool
@@ -607,12 +763,15 @@ class HardwareDevice(BaseShepherdClass):
     allow_note_messages: bool
     allow_pitch_bend_messages: bool
     allowed_midi_input_channel: int
+    audio_input_channels: str
     control_change_mapping: str
     control_change_messages_are_relative: bool
     midi_cc_parameter_values_list: str
     midi_channel: int
     midi_input_device_name: str
     midi_output_device_name: str
+    mpe: bool
+    mpe_member_channels: int
     name: str
     notes_mapping: str
     short_name: str
@@ -627,7 +786,7 @@ class HardwareDevice(BaseShepherdClass):
     def is_type_input(self):
         return self.type == 0
 
-    def send_midi(self, msg: mido.Message):
+    def send_midi(self, msg: 'mido.Message'):
         self._send_msg_to_app('/device/sendMidi', [self.name] + msg.bytes())
 
     def all_notes_off(self):
@@ -658,12 +817,14 @@ class ShepherdBackendInterface(StateSynchronizer):
 
     def __init__(self, *args, **kwargs):
         self.state = None
+        self.elements_uuids_map = {}
         self.app = kwargs.get('app', None)
         if 'app' in kwargs: del kwargs['app']
         debugger_port = kwargs.get('debugger_port', None)
         if 'debugger_port' in kwargs: del kwargs['debugger_port']
         super().__init__(*args, **kwargs)
         if debugger_port is not None:
+            from .state_debugger import start_state_debugger  # Needs flask
             start_state_debugger(self, debugger_port)
 
         global verbose_level
@@ -687,183 +848,226 @@ class ShepherdBackendInterface(StateSynchronizer):
         if self.app is not None:
             self.app.on_backend_connection_lost()
 
+    # Node types of the backend's state that pyshepherd represents (updates on other nodes are ignored)
+    modelled_node_types = ('STATE', 'SESSION', 'TRACK', 'CLIP', 'SEQUENCE_EVENT', 'HARDWARE_DEVICES', 'HARDWARE_DEVICE',
+                           'TRACK_AUDIO', 'AUDIO_EFFECT')
+
+    def _get_element_for_update(self, uuid, node_type):
+        """The object a state update is about, from the uuid and the type of the node the update names. Nodes without a
+        uuid are named by their parent's (see Sequencer::valueTreePropertyChanged in the backend): a track's audio
+        settings (TRACK_AUDIO) by the track's, the hardware devices (HARDWARE_DEVICES) by the state's. Raises KeyError
+        if there is no such object."""
+        if node_type not in self.modelled_node_types:
+            raise KeyError(node_type)
+        element = self.get_element_with_uuid(uuid)
+        if node_type == 'TRACK_AUDIO':
+            if not isinstance(element, Track) or element.audio is None:
+                raise KeyError(uuid)
+            return element.audio
+        return element
+
+    def _missing_element(self, update_type, update_data, node_type, error):
+        # An update about an object we don't have: our state is out of sync, ask for the full state again (unless it is
+        # about a node type pyshepherd doesn't represent)
+        if node_type in self.modelled_node_types:
+            if self.verbose_level >= 1:
+                print('WARNING: {} update for an object that does not exist: {} ({})'
+                      .format(update_type, update_data[:3], error))
+            self.should_request_full_state = True
+
     def on_state_update(self, update_type, update_data):
         if self.state is None:
             # If we don't have a session built, request new full state and ignore current state update
             self.should_request_full_state = True
-        else:
-            app_notification_data = None
-            if update_type == "propertyChanged":
-                tree_uuid = update_data[0]
-                try:
-                    tree_element = self.get_element_with_uuid(tree_uuid)
-                    property_name = update_data[2].lower()
-                    new_value = update_data[3]
+            return
 
-                    if hasattr(tree_element, modified_prop_name(property_name)):
-                        old_value = getattr(tree_element, modified_prop_name(property_name), None)
-                        setattr(tree_element, modified_prop_name(property_name),
-                                backend_value_to_python_value(property_name, new_value))
-                        app_notification_data = {
-                            'updateType': update_type,
-                            'affectedElement': tree_element,
-                            'propertyName': modified_prop_name(property_name),
-                            'oldValue': old_value,
-                            'newValue': new_value,
-                        }
-                    else:
-                        raise Exception('Trying to update state value for an attribute that does not exist '
-                                        '({} of object {})'.format(property_name, tree_element.uuid))
-                    # If we are trying to update an attribute that does not exist (or an element that does not exist),
-                    # this will raise an error. This is to be expected as we should never get here trying to update
-                    # an attribute/element that does not exist
-                except KeyError as e:
-                    if self.verbose_level >= 1:
-                        print('WARNING: trying to update property of object that does not exist: {} ({})'
-                              .format(update_data, e))
-                    self.should_request_full_state = True
+        app_notification_data = None
+        if update_type == "propertyChanged":
+            # update_data: [uuid, node type, property name, new value]
+            tree_uuid, node_type, property_name, new_value = update_data[0], update_data[1], update_data[2], \
+                ';'.join(update_data[3:])
+            try:
+                tree_element = self._get_element_for_update(tree_uuid, node_type)
+            except KeyError as e:
+                self._missing_element(update_type, update_data, node_type, e)
+            else:
+                python_name = modified_prop_name(property_name)
+                old_value = getattr(tree_element, python_name, None)
+                tree_element._set_property(property_name, new_value)
+                app_notification_data = {
+                    'updateType': update_type,
+                    'affectedElement': tree_element,
+                    'propertyName': python_name,
+                    'oldValue': old_value,
+                    'newValue': new_value,
+                }
 
-            elif update_type == "addedChild":
-                parent_tree_uuid = update_data[0]
-                try:
-                    parent_tree_element = self.get_element_with_uuid(parent_tree_uuid)
-                    added_tree_element = None
-                    index_in_parent_childs = int(update_data[2])
-                    child_soup = next(BeautifulSoup(update_data[3], "lxml").find("body").children)
-                    if child_soup.name == 'TRACK'.lower():
-                        # NOTE: this should never be reached because tracks can't be created dynamically
-                        # in Shepherd backend
-                        added_tree_element = Track(child_soup, self)
-                        parent_tree_element._add_track(added_tree_element, position=index_in_parent_childs)
-                        self._add_element_to_uuid_map(added_tree_element)
-                    elif child_soup.name == 'CLIP'.lower():
-                        # NOTE: this should never be reached because clips can't be created dynamically
-                        # in Shepherd backend
-                        added_tree_element = Clip(child_soup, self, parent=parent_tree_element)
-                        parent_tree_element._add_clip(added_tree_element, position=index_in_parent_childs)
-                        self._add_element_to_uuid_map(added_tree_element)
-                    elif child_soup.name == 'SEQUENCE_EVENT'.lower():
-                        added_tree_element = SequenceEvent(child_soup, self, parent=parent_tree_element)
-                        parent_tree_element._add_sequence_event(added_tree_element, position=index_in_parent_childs)
-                        self._add_element_to_uuid_map(added_tree_element)
-                    elif child_soup.name == 'HARDWARE_DEVICE'.lower():
-                        # NOTE: this should never be reached because hardware devices can't be created dynamically
-                        # in Shepherd backend
-                        added_tree_element = HardwareDevice(child_soup, self)
-                        parent_tree_element._add_hardware_device(added_tree_element, position=index_in_parent_childs)
-                        self._add_element_to_uuid_map(added_tree_element)
-                    else:
-                        if self.verbose_level >= 1:
-                            print('WARNING: trying to add child of a type that can\'t be handled: {}'
-                                  .format(child_soup))
-                    app_notification_data = {
-                        'updateType': update_type,
-                        'parentElement': parent_tree_element,
-                        'addedElement': added_tree_element
-                    }
-                except KeyError as e:
-                    if self.verbose_level >= 1:
-                        print('WARNING: trying to add child to parent that does not exist: {} ({})'
-                              .format(update_data, e))
-                    self.should_request_full_state = True
-                    raise e
-            
-            elif update_type == "removedChild":
-                child_to_remove_tree_uuid = update_data[0]
-                try:
-                    tree_element = self.get_element_with_uuid(child_to_remove_tree_uuid)
-                    parent_tree_element = None
+        elif update_type == "addedChild":
+            # update_data: [parent uuid, parent node type, index in the parent, the child as XML]
+            parent_uuid, parent_type = update_data[0], update_data[1]
+            try:
+                parent_tree_element = self._get_element_for_update(parent_uuid, parent_type)
+            except KeyError as e:
+                self._missing_element(update_type, update_data, parent_type, e)
+            else:
+                index = int(update_data[2])
+                child = parse_xml(update_data[3])
+                added_tree_element = None
+                if child.tag == 'TRACK' and isinstance(parent_tree_element, Session):
+                    added_tree_element = self._build_track(child, parent_tree_element)
+                    parent_tree_element._add_track(added_tree_element, position=index)
+                elif child.tag == 'CLIP' and isinstance(parent_tree_element, Track):
+                    added_tree_element = self._build_clip(child, parent_tree_element)
+                    parent_tree_element._add_clip(added_tree_element, position=index)
+                elif child.tag == 'SEQUENCE_EVENT' and isinstance(parent_tree_element, Clip):
+                    added_tree_element = self._build_sequence_event(child, parent_tree_element)
+                    parent_tree_element._add_sequence_event(added_tree_element, position=index)
+                elif child.tag == 'HARDWARE_DEVICE' and isinstance(parent_tree_element, State):
+                    added_tree_element = self._build_hardware_device(child, parent_tree_element)
+                    parent_tree_element._add_hardware_device(added_tree_element, position=index)
+                elif child.tag == 'TRACK_AUDIO' and isinstance(parent_tree_element, Track):
+                    added_tree_element = self._build_track_audio(child, parent_tree_element)
+                    parent_tree_element.audio = added_tree_element
+                elif child.tag == 'AUDIO_EFFECT' and isinstance(parent_tree_element, TrackAudio):
+                    added_tree_element = self._build_audio_effect(child, parent_tree_element)
+                    parent_tree_element._add_effect(added_tree_element, position=index)
+                elif self.verbose_level >= 2:
+                    print('WARNING: added child of a type that is not handled: {}'.format(child.tag))
+                app_notification_data = {
+                    'updateType': update_type,
+                    'parentElement': parent_tree_element,
+                    'addedElement': added_tree_element
+                }
+
+        elif update_type == "removedChild":
+            # update_data: [uuid, node type]
+            child_uuid, node_type = update_data[0], update_data[1]
+            try:
+                tree_element = self._get_element_for_update(child_uuid, node_type)
+            except KeyError as e:
+                self._missing_element(update_type, update_data, node_type, e)
+            else:
+                parent_tree_element = tree_element._parent
+                removed_element_type = type(tree_element)
+                if isinstance(tree_element, Track):
+                    tree_element.session._remove_track_with_uuid(child_uuid)
+                elif isinstance(tree_element, Clip):
+                    tree_element.track._remove_clip_with_uuid(child_uuid)
+                elif isinstance(tree_element, SequenceEvent):
+                    tree_element.clip._remove_sequence_event_with_uuid(child_uuid)
+                elif isinstance(tree_element, HardwareDevice):
+                    self.state._remove_hardware_device_with_uuid(child_uuid)
+                elif isinstance(tree_element, TrackAudio):
+                    tree_element.track.audio = None
+                elif isinstance(tree_element, AudioEffect):
+                    tree_element.track_audio._remove_effect_with_uuid(child_uuid)
+                else:
                     removed_element_type = None
-                    if isinstance(tree_element, Track):
-                        parent_tree_element = self.state.session
-                        removed_element_type = Track
-                        self.state.session._remove_track_with_uuid(child_to_remove_tree_uuid)
-                    elif isinstance(tree_element, Clip):
-                        parent_tree_element = tree_element.track
-                        removed_element_type = Clip
-                        tree_element.track._remove_clip_with_uuid(child_to_remove_tree_uuid)
-                    elif isinstance(tree_element, SequenceEvent):
-                        parent_tree_element = tree_element.clip
-                        removed_element_type = SequenceEvent
-                        tree_element.clip._remove_sequence_event_with_uuid(child_to_remove_tree_uuid)
-                    elif isinstance(tree_element, HardwareDevice):
-                        parent_tree_element = self.state
-                        removed_element_type = HardwareDevice
-                        self.state._remove_hardware_device_with_uuid(child_to_remove_tree_uuid)
-                    else:
-                        if self.verbose_level >= 1:
-                            print('WARNING: Trying to remove element of a type that can\'t be handled: {}'
-                                  .format(tree_element))
-                    self._remove_element_from_uuid_map(child_to_remove_tree_uuid)
-                    app_notification_data = {
-                        'updateType': update_type,
-                        'parentElement': parent_tree_element,
-                        'removedElementType': removed_element_type,
-                        'removedElementUUID': child_to_remove_tree_uuid,
-                    }
-                except KeyError as e:
                     if self.verbose_level >= 1:
-                        print('WARNING: triying to remove child with uuid that does not exist: {} ({})'
-                              .format(update_data, e))
-                    self.should_request_full_state = True
+                        print('WARNING: removed element of a type that is not handled: {}'.format(tree_element))
+                if removed_element_type is not None:
+                    self._remove_from_uuid_map_recursively(tree_element)
+                app_notification_data = {
+                    'updateType': update_type,
+                    'parentElement': parent_tree_element,
+                    'removedElementType': removed_element_type,
+                    'removedElementUUID': child_uuid,
+                }
 
-            # Notify app that state was updated
-            if self.app is not None:
-                self.app.on_state_update_received(app_notification_data)
+        # Notify app that state was updated
+        if self.app is not None and app_notification_data is not None:
+            self.app.on_state_update_received(app_notification_data)
 
-    def on_full_state_received(self, full_state_soup):
-        if self.state is not None:
-            old_session_uuid = self.state.session.uuid
-        else:
-            old_session_uuid = None
-        self.build_objects_from_full_state(full_state_soup)
+    def _remove_from_uuid_map_recursively(self, element):
+        for child in getattr(element, 'clips', []) + getattr(element, 'sequence_events', []) \
+                + getattr(element, 'effects', []):
+            self._remove_from_uuid_map_recursively(child)
+        if getattr(element, 'audio', None) is not None:
+            self._remove_from_uuid_map_recursively(element.audio)
+        if element.uuid:
+            self.elements_uuids_map.pop(element.uuid, None)
 
-        # Notify app that new state has been fully loaded
+    def on_full_state_received(self, full_state):
+        old_session_uuid = self.state.session.uuid if self.state is not None and self.state.session is not None \
+            else None
+        self.build_objects_from_full_state(full_state)
+
         if self.app is not None:
+            # Notify app that new state has been fully loaded
             self.app.on_full_state_received()
 
-        # Notify app that this is the first time state is synced
-        if self.state_never_synced:
-            self.app.on_state_first_synced()
-            self.state_never_synced = False
+            # Notify app that this is the first time state is synced
+            if self.state_never_synced:
+                self.app.on_state_first_synced()
 
-        # If session uuid has changed, notify that new session has been loaded
-        if old_session_uuid != self.state.session.uuid:
-            self.app.on_new_session_loaded()
+            # If session uuid has changed, notify that new session has been loaded
+            if self.state.session is not None and old_session_uuid != self.state.session.uuid:
+                self.app.on_new_session_loaded()
+        self.state_never_synced = False
 
-    def build_objects_from_full_state(self, full_state_soup):
+    # Building the objects from the backend's state (ElementTree elements)
+
+    def _register(self, element):
+        if getattr(element, 'uuid', None):
+            self._add_element_to_uuid_map(element)
+        return element
+
+    def _build_sequence_event(self, element, clip):
+        return self._register(SequenceEvent(element, self, parent=clip))
+
+    def _build_clip(self, element, track):
+        clip = self._register(Clip(element, self, parent=track))
+        for sequence_event_element in element.findall('SEQUENCE_EVENT'):
+            clip._add_sequence_event(self._build_sequence_event(sequence_event_element, clip))
+        return clip
+
+    def _build_audio_effect(self, element, track_audio):
+        return self._register(AudioEffect(element, self, parent=track_audio))
+
+    def _build_track_audio(self, element, track):
+        track_audio = TrackAudio(element, self, parent=track)  # No uuid: found by the track's
+        for effect_element in element.findall('AUDIO_EFFECT'):
+            track_audio._add_effect(self._build_audio_effect(effect_element, track_audio))
+        return track_audio
+
+    def _build_track(self, element, session):
+        track = self._register(Track(element, self, parent=session))
+        for clip_element in element.findall('CLIP'):
+            track._add_clip(self._build_clip(clip_element, track))
+        track_audio_element = element.find('TRACK_AUDIO')
+        if track_audio_element is not None:
+            track.audio = self._build_track_audio(track_audio_element, track)
+        return track
+
+    def _build_hardware_device(self, element, state):
+        return self._register(HardwareDevice(element, self, parent=state))
+
+    def build_objects_from_full_state(self, full_state):
+        """Builds the objects from the backend's full state: an ElementTree element (the STATE, or one that contains
+        it) or the XML string."""
+        if isinstance(full_state, (str, bytes)):
+            full_state = parse_xml(full_state if isinstance(full_state, str) else full_state.decode('utf-8'))
+        root_element = full_state if full_state.tag == 'STATE' else full_state.find('.//STATE')
+        if root_element is None:
+            raise ValueError('The full state has no STATE element')
+
         self.elements_uuids_map = {}
+        state = self._register(State(root_element, self))  # Add properties from state root object
 
-        # build state root object
-        root_element_soup = full_state_soup.findAll("state")[0]
-        state = State(root_element_soup, self)  # Add properties from state root object
-        self._add_element_to_uuid_map(state)
+        # Add hardware devices
+        hardware_devices_element = root_element.find('HARDWARE_DEVICES')
+        if hardware_devices_element is not None:
+            for hardware_device_element in hardware_devices_element.findall('HARDWARE_DEVICE'):
+                state._add_hardware_device(self._build_hardware_device(hardware_device_element, state))
 
-        # add hardware devices
-        hardware_devices_soup = root_element_soup.findAll("hardware_devices")[0]
-        for hardware_device_soup in hardware_devices_soup.findAll("hardware_device"):
-            hardware_device = HardwareDevice(hardware_device_soup, self)
-            self._add_element_to_uuid_map(hardware_device)
-            state._add_hardware_device(hardware_device)
+        # Add session and all related objects
+        session_element = root_element.find('SESSION')
+        if session_element is not None:
+            session = self._register(Session(session_element, self, parent=state))
+            for track_element in session_element.findall('TRACK'):
+                session._add_track(self._build_track(track_element, session))
+            state.session = session
         self.state = state
-
-        # add session and all related objects
-        session_soup = root_element_soup.findAll("session")[0]
-        session = Session(session_soup, self, parent=self.state)
-        self._add_element_to_uuid_map(session)
-        for tn, track_soup in enumerate(session_soup.findAll("track")):
-            track = Track(track_soup, self, parent=session)
-            self._add_element_to_uuid_map(track)
-            for cn, clip_soup in enumerate(track_soup.findAll("clip")):
-                clip = Clip(clip_soup, self, parent=track)
-                self._add_element_to_uuid_map(clip)
-                for sen, sequence_event_soup in enumerate(clip_soup.findAll("sequence_event")):
-                    sequence_event = SequenceEvent(sequence_event_soup, self, parent=clip)
-                    clip._add_sequence_event(sequence_event)
-                    self._add_element_to_uuid_map(sequence_event)
-                track._add_clip(clip)
-            session._add_track(track)
-        self.state.session = session
 
         self.state.send_controller_ready_message_to_backend()
 
@@ -872,11 +1076,13 @@ class ShepherdBackendControllerApp(object):
 
     shepherd_interface: ShepherdBackendInterface
 
-    def __init__(self, ws_port=8126, verbose_level=1, debugger_port=None):
+    def __init__(self, ws_port=8126, verbose_level=1, debugger_port=None, connect=True):
+        """connect: whether to connect to the backend (False to feed it messages, e.g. in tests)."""
         self.shepherd_interface = ShepherdBackendInterface(app=self,
                                                            ws_port=ws_port,
                                                            verbose_level=verbose_level,
-                                                           debugger_port=debugger_port)
+                                                           debugger_port=debugger_port,
+                                                           connect=connect)
 
     @property
     def state(self) -> Optional[State]:

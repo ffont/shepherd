@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<STATE uuid="state0000000000000000000000000001" renderWithInternalSynth="1" dataLocation="/tmp/Shepherd" notesMonitoringDeviceName="ShepherdBackendNotesMonitoring" version="1.0.0">
+  <HARDWARE_DEVICES>
+    <HARDWARE_DEVICE uuid="device00000000000000000000000001" type="0" name="Keys" shortName="Keys" midiInputDeviceName="Test Keyboard" allowedMidiInputChannel="0" allowNoteMessages="1" allowControllerMessages="1" allowPitchBendMessages="1" allowAftertouchMessages="1" allowChannelPressureMessages="1" controlChangeMessagesAreRelative="0" notesMapping="" controlChangeMapping="" mpe="1" mpeMemberChannels="15"/>
+    <HARDWARE_DEVICE uuid="device00000000000000000000000002" type="1" name="Synth 1" shortName="S1" midiOutputDeviceName="Test Synth" midiChannel="1" midiCCParameterValuesList="0,1,2,3,4,5,6,7" audioInputChannels="1-2" mpe="0" mpeMemberChannels="0"/>
+  </HARDWARE_DEVICES>
+  <SESSION uuid="session000000000000000000000001" version="1.0.0" name="Test session" playheadPositionInBeats="0.0" playing="0" doingCountIn="0" countInPlayheadPositionInBeats="0.0" barCount="0" bpm="120.0" meter="4" metronomeOn="1" fixedVelocity="-1" fixedLengthRecordingBars="0" recordAutomationEnabled="1" masterGain="-1.5" sceneNames="Intro|Verse">
+    <TRACK uuid="track0000000000000000000000001" inputMonitoring="1" name="Track 1" outputHardwareDeviceName="S1">
+      <CLIP uuid="clip00000000000000000000000011" name="Clip 1-1" clipLengthInBeats="4.0" bpmMultiplier="1.0" currentQuantizationStep="0.0" wrapEventsAcrossClipLoop="1" recording="0" willStartRecordingAt="-1.0" willStopRecordingAt="-1.0" playing="1" willPlayAt="-1.0" willStopAt="-1.0" playheadPositionInBeats="1.5" editorView="steps" stepRows="36|38|42" stepBaseNote="36">
+        <SEQUENCE_EVENT uuid="event00000000000000000000000001" type="1" timestamp="0.0" uTime="0.0" renderedStartTimestamp="0.0" renderedEndTimestamp="0.25" midiNote="36" midiVelocity="0.8" duration="0.25" chance="1.0"/>
+        <SEQUENCE_EVENT uuid="event00000000000000000000000002" type="1" timestamp="1.0" uTime="0.01" renderedStartTimestamp="1.0" renderedEndTimestamp="1.5" midiNote="38" midiVelocity="0.5" duration="0.5" chance="0.75" pressure="0.0:0.2 0.25:0.9" slide="" glide=""/>
+        <SEQUENCE_EVENT uuid="event00000000000000000000000003" type="0" timestamp="2.0" uTime="0.0" renderedStartTimestamp="2.0" renderedEndTimestamp="2.0" eventMidiBytes="176,7,100"/>
+        <SEQUENCE_EVENT uuid="event00000000000000000000000004" type="2" timestamp="0.0" uTime="0.0" renderedStartTimestamp="-1.0" renderedEndTimestamp="-1.0" controller="cc74" points="0.0:0.1 2.0:0.9"/>
+      </CLIP>
+      <CLIP uuid="clip00000000000000000000000012" name="Clip 1-2" clipLengthInBeats="0.0" bpmMultiplier="1.0" currentQuantizationStep="0.0" wrapEventsAcrossClipLoop="1" recording="0" willStartRecordingAt="-1.0" willStopRecordingAt="-1.0" playing="0" willPlayAt="-1.0" willStopAt="-1.0" playheadPositionInBeats="0.0"/>
+      <TRACK_AUDIO source="synth" gain="-3.0" pan="0.25" mute="0" solo="1" audioInput="" masterKnobs="synth:attack|synth:release||param:3" masterKnobNames="Att||" masterKnobsSource="synth" synth_attack="0.01" synth_release="0.3"/>
+    </TRACK>
+    <TRACK uuid="track0000000000000000000000002" inputMonitoring="0" name="Track 2" outputHardwareDeviceName="">
+      <CLIP uuid="clip00000000000000000000000021" name="Clip 2-1" clipLengthInBeats="8.0" bpmMultiplier="1.0" currentQuantizationStep="0.0" wrapEventsAcrossClipLoop="1" recording="0" willStartRecordingAt="-1.0" willStopRecordingAt="-1.0" playing="0" willPlayAt="2.0" willStopAt="-1.0" playheadPositionInBeats="0.0" audioFile="/tmp/Shepherd/Audio/loop.wav" audioFreesoundId="12345" audioAttribution="loop by someone (CC0)" audioGain="-2.0" audioPitch="1.5" audioSpeed="1.0" audioStart="0.125" audioStretch="1"/>
+      <CLIP uuid="clip00000000000000000000000022" name="Clip 2-2" clipLengthInBeats="0.0" bpmMultiplier="1.0" currentQuantizationStep="0.0" wrapEventsAcrossClipLoop="1" recording="0" willStartRecordingAt="4.0" willStopRecordingAt="-1.0" playing="0" willPlayAt="-1.0" willStopAt="-1.0" playheadPositionInBeats="0.0"/>
+      <TRACK_AUDIO source="audio" gain="0.0" audioInput="1-2" audioRecordMode="overdub">
+        <AUDIO_EFFECT uuid="effect000000000000000000000001" effectType="filter" bypassed="0" cutoff="1200.0" resonance="0.4"/>
+        <AUDIO_EFFECT uuid="effect000000000000000000000002" effectType="reverb" bypassed="1" mix="0.3"/>
+      </TRACK_AUDIO>
+    </TRACK>
+    <TRACK uuid="track0000000000000000000000003" inputMonitoring="0" name="Track 3; with a semicolon" outputHardwareDeviceName="">
+      <CLIP uuid="clip00000000000000000000000031" name="Clip 3-1" clipLengthInBeats="0.0" bpmMultiplier="1.0" currentQuantizationStep="0.0" wrapEventsAcrossClipLoop="1" recording="0" willStartRecordingAt="-1.0" willStopRecordingAt="-1.0" playing="0" willPlayAt="-1.0" willStopAt="-1.0" playheadPositionInBeats="0.0"/>
+    </TRACK>
+  </SESSION>
+</STATE>

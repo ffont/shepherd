@@ -42,6 +42,15 @@ namespace
         return sequenceEvent;
     }
 
+    /** The uuid a state update names a node by (see valueTreePropertyChanged): its own, or, for a node without one (a
+        track's audio settings, TRACK_AUDIO), its parent's (the TRACK). The update also says the node's type. */
+    juce::String uuidForStateUpdate (const juce::ValueTree& tree, const juce::ValueTree& parent)
+    {
+        if (tree.hasProperty (ShepherdIDs::uuid) || ! parent.isValid())
+            return tree[ShepherdIDs::uuid].toString();
+        return parent[ShepherdIDs::uuid].toString();
+    }
+
     // Session history: properties that are not the session's content (playback, recording, monitoring, settings, the
     // plugin states stored when saving)
     bool isVolatileProperty (const juce::Identifier& id)
@@ -2209,7 +2218,7 @@ void Sequencer::valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasC
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("propertyChanged");
     message.addInt32(stateUpdateID);
-    message.addString(treeWhosePropertyHasChanged[ShepherdIDs::uuid].toString());
+    message.addString(uuidForStateUpdate(treeWhosePropertyHasChanged, treeWhosePropertyHasChanged.getParent()));
     message.addString(treeWhosePropertyHasChanged.getType().toString());
     message.addString(property.toString());
     message.addString(treeWhosePropertyHasChanged[property].toString());
@@ -2228,7 +2237,7 @@ void Sequencer::valueTreeChildAdded (juce::ValueTree& parentTree, juce::ValueTre
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("addedChild");
     message.addInt32(stateUpdateID);
-    message.addString(parentTree[ShepherdIDs::uuid].toString());
+    message.addString(uuidForStateUpdate(parentTree, parentTree.getParent()));
     message.addString(parentTree.getType().toString());
     message.addInt32(parentTree.indexOf(childWhichHasBeenAdded));
     message.addString(childWhichHasBeenAdded.toXmlString(juce::XmlElement::TextFormat().singleLine()));
@@ -2247,7 +2256,7 @@ void Sequencer::valueTreeChildRemoved (juce::ValueTree& parentTree, juce::ValueT
     juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
     message.addString("removedChild");
     message.addInt32(stateUpdateID);
-    message.addString(childWhichHasBeenRemoved[ShepherdIDs::uuid].toString());
+    message.addString(uuidForStateUpdate(childWhichHasBeenRemoved, parentTree));
     message.addString(childWhichHasBeenRemoved.getType().toString());
     sendMessageToController(message);
     stateUpdateID += 1;

@@ -99,13 +99,25 @@ else()
     set(SHEPHERD_WEB_BROWSER 1)  # The Push 2 simulator window (WKWebView) on macOS
 endif()
 
+# The WebSocket server for external controllers (pyshepherd, Push2Controller): off, as the native UI accesses the
+# state directly. On (cmake -DSHEPHERD_WS_SERVER=ON) to use pyshepherd, or run its live tests (pyshepherd/tests).
+option(SHEPHERD_WS_SERVER "WebSocket server (port 8126) for external controllers such as pyshepherd" OFF)
+if(SHEPHERD_WS_SERVER)
+    # OpenSSL: for the WebSocket handshake (on macOS, e.g. brew install openssl, found with
+    # -DOPENSSL_ROOT_DIR=$(brew --prefix openssl))
+    find_package(OpenSSL REQUIRED)
+    target_include_directories(Shepherd PRIVATE 3rdParty/Simple-WebSocket-Server 3rdParty/asio/asio/include)
+    target_compile_definitions(Shepherd PRIVATE ASIO_STANDALONE=1 USE_STANDALONE_ASIO=1)
+    target_link_libraries(Shepherd PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+
 target_compile_definitions(Shepherd PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Shepherd,JUCE_VERSION>"
     JUCE_WEB_BROWSER=${SHEPHERD_WEB_BROWSER}
     JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
-    USE_WS_SERVER=0                    # The native UI accesses the state directly (no external controller)
+    USE_WS_SERVER=$<BOOL:${SHEPHERD_WS_SERVER}>  # See SHEPHERD_WS_SERVER above
     JUCE_PLUGINHOST_AU=1               # Hosting Audio Units (AUv3 on iOS) as instruments and effects
     SHEPHERD_NATIVE_UI=1)
 
