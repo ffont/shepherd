@@ -662,6 +662,15 @@ void ShepherdUI::update()
         if (t < (int) tracks.size())
         {
             output = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+            // A hosted instrument or the test synth: its name instead of the device's
+            const auto source = tracks[(size_t) t].getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
+            if (source == "synth")
+                output = "Test synth";
+            else if (source == "plugin")
+            {
+                auto slot = audioEngine != nullptr ? audioEngine->getInstrumentSlot (t) : nullptr;
+                output = slot != nullptr && slot->description.name.isNotEmpty() ? slot->description.name : juce::String ("Plugin");
+            }
             monitoring = tracks[(size_t) t].getProperty (ShepherdIDs::inputMonitoring, false);
         }
         auto name = t < (int) tracks.size() ? tracks[(size_t) t].getProperty (ShepherdIDs::name).toString() : juce::String();
