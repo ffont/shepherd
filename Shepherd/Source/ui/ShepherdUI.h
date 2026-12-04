@@ -262,8 +262,8 @@ private:
     LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
     LedButton redoButton { "Redo", Icon::redo };
     LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer", Icon::mixer };
-    TappableLabel sessionLabel, sessionNameLabel;  // The session (its number or file, a dot if modified) and its name. Tap: the setup panel
-    LedButton saveButton { "Save", Icon::save };
+    SessionTitle sessionTitleView;  // The session (its number or file, a dot if modified) and its name. Tap: the setup panel
+    LedButton saveButton { "Save" };
     TappableLabel tempoLabel, meterLabel;  // Tap: the tempo popup (tempo and meter)
     juce::Label positionLabel;
     Toast toast;

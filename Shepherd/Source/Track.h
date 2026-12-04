@@ -89,6 +89,9 @@ private:
     
     juce::CachedValue<juce::String> hardwareDeviceName;
     juce::CachedValue<bool> inputMonitoring;
+    juce::CachedValue<bool> fixedVelocity;  // Every note on of the track (its input and its clips) with velocity 127
+    juce::MidiBuffer fixedVelocityScratch;
+    void applyFixedVelocity(juce::MidiBuffer& buffer);
     
     HardwareDevice* outputHwDevice = nullptr;
     std::atomic<bool> sendMidiToOutputDevice { true };

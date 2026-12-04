@@ -169,7 +169,7 @@ public:
     /** Icons drawn instead of the label (which is still its name, e.g. for the Push 2 display). If the label has a
         second line (e.g. "Quantize\n16th note"), it is drawn small below the icon. */
     enum class Icon { none, play, stop, record, metronome, setup, keys, undo, redo, doubleClip, deleteClip, quantize, duplicate, expand, collapse,
-                      mixer, save, freeze, plugin };
+                      mixer, save, freeze, plugin, pads4x4, padsGrid };
 
     explicit LedButton (const juce::String& text = {}, Icon iconToUse = Icon::none) : label (text), icon (iconToUse) {}
 
@@ -299,6 +299,50 @@ protected:
 
 
 /** A label that can be tapped. */
+/** The session's title: its number (bold, with a dot if modified) followed by its name (dimmer), wrapped on up to
+    two lines (smaller if it doesn't fit). Tap: onTap. */
+class SessionTitle : public juce::Component
+{
+public:
+    std::function<void()> onTap;
+    void setTitle (const juce::String& newNumber, const juce::String& newName)
+    {
+        if (newNumber == number && newName == name)
+            return;
+        number = newNumber;
+        name = newName;
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().withTrimmedLeft (2.0f);
+        for (float size = 13.0f; size >= 8.0f; size -= 1.0f)
+        {
+            juce::AttributedString text;
+            text.setWordWrap (juce::AttributedString::byWord);
+            text.setJustification (juce::Justification::centredLeft);
+            text.append (number, juce::Font (juce::FontOptions (size, juce::Font::bold)), ShepherdColours::white);
+            if (name.isNotEmpty())
+                text.append (" " + name, juce::Font (juce::FontOptions (size)), ShepherdColours::dimText);
+            juce::TextLayout layout;
+            layout.createLayout (text, area.getWidth());
+            if ((layout.getNumLines() <= 2 && layout.getHeight() <= area.getHeight()) || size <= 8.0f)
+            {
+                layout.draw (g, area.withSizeKeepingCentre (area.getWidth(), juce::jmin (area.getHeight(), layout.getHeight())));
+                return;
+            }
+        }
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (onTap && getLocalBounds().contains (e.getPosition()))
+            onTap();
+    }
+
+private:
+    juce::String number, name;
+};
+
 class TappableLabel : public juce::Label
 {
 public:

@@ -213,6 +213,22 @@ void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r
             }
             break;
         }
+        case Icon::pads4x4:
+        case Icon::padsGrid:
+        {
+            // Pads: 4x4 (drums), or a grid of 8x4 (as the 16x8 grid of notes)
+            const int columns = icon == Icon::pads4x4 ? 4 : 8, rows = 4;
+            auto area = juce::Rectangle<float> (x - s * 0.15f, y + s * 0.12f, s * 1.3f, s * 0.76f);
+            if (icon == Icon::pads4x4)
+                area = area.withSizeKeepingCentre (area.getHeight(), area.getHeight());
+            const float gap = s * (icon == Icon::pads4x4 ? 0.06f : 0.045f);
+            const float w = (area.getWidth() - gap * (float) (columns - 1)) / (float) columns;
+            const float h = (area.getHeight() - gap * (float) (rows - 1)) / (float) rows;
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < columns; ++c)
+                    g.fillRoundedRectangle (area.getX() + (float) c * (w + gap), area.getY() + (float) r * (h + gap), w, h, juce::jmin (w, h) * 0.2f);
+            break;
+        }
         case Icon::undo:
         {
             // The usual undo arrow: pointing left, then turning back down to the left (a U turn)

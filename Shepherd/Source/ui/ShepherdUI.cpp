@@ -312,16 +312,8 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
                           &doubleButton, &quantizeButton, &undoButton, &redoButton, &duplicateButton, &keysButton, &mixerButton,
                           &saveButton })
         addAndMakeVisible (button);
-    for (auto* label : { &sessionLabel, &sessionNameLabel })
-    {
-        label->setJustificationType (juce::Justification::centredLeft);
-        label->setFont (juce::Font (juce::FontOptions (label == &sessionLabel ? 13.0f : 11.0f, label == &sessionLabel ? juce::Font::bold : juce::Font::plain)));
-        label->setBorderSize ({ 0, 2, 0, 0 });
-        label->setColour (juce::Label::textColourId, label == &sessionLabel ? ShepherdColours::white : ShepherdColours::dimText);
-        label->setMinimumHorizontalScale (0.5f);
-        label->onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
-        addAndMakeVisible (*label);
-    }
+    sessionTitleView.onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
+    addAndMakeVisible (sessionTitleView);
 
     for (auto* label : std::initializer_list<juce::Label*> { &tempoLabel, &meterLabel, &positionLabel })
     {
@@ -409,12 +401,10 @@ void ShepherdUI::resized()
     // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
     auto info = right.removeFromTop (b.getY() - right.getY());
     {
-        // The session (and its save button) above the tempo
-        auto sessionRow = info.removeFromTop (juce::jlimit (34, 44, info.getHeight() / 4));
-        saveButton.setBounds (sessionRow.removeFromRight (juce::jmin (32, sessionRow.getHeight())).withSizeKeepingCentre (32, 32));
-        sessionRow.removeFromRight (2);
-        sessionLabel.setBounds (sessionRow.removeFromTop (sessionRow.getHeight() / 2));
-        sessionNameLabel.setBounds (sessionRow);
+        // The session (number and name, on up to two lines) and its Save button below, above the tempo
+        sessionTitleView.setBounds (info.removeFromTop (juce::jlimit (30, 36, info.getHeight() / 5)));
+        saveButton.setBounds (info.removeFromTop (juce::jlimit (22, 28, info.getHeight() / 6)).reduced (0, 1));
+        info.removeFromTop (2);
     }
     const int infoHeight = info.getHeight();
     tempoLabel.setBounds (info.removeFromTop (infoHeight * 2 / 5));
@@ -691,6 +681,12 @@ void ShepherdUI::update()
     recordButton.setLed (recordActive ? ShepherdColours::red : ShepherdColours::control, recordLatched);
     recordButton.setLabelColour (recordActive ? ShepherdColours::white : ShepherdColours::red);
     keysButton.setLed (keyboardPanel != nullptr ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
+    {
+        // The layout that the keyboard has (or will have for the selected track)
+        auto layout = keyboardPanel != nullptr ? keyboardPanel->getLayout() : trackKeyboardLayout (selectedTrack).value_or (keyboardLayout);
+        keysButton.setIcon (layout == KeyboardPanel::Layout::pads4x4 ? LedButton::Icon::pads4x4
+                          : layout == KeyboardPanel::Layout::pads16x8 ? LedButton::Icon::padsGrid : LedButton::Icon::keys);
+    }
     if (keyboardPanel != nullptr)
         keyboardPanel->setPlayingNotes (ShepherdColours::trackColour (selectedTrack), [this] (int note) { return sequencer.isMonitoredNoteOn (note); });
     mixerButton.setLed (isMixerOpen() ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control);
@@ -704,10 +700,9 @@ void ShepherdUI::update()
     redoButton.setEnabledLook (sequencer.canRedo());
     {
         const auto title = sessionTitle();
-        sessionLabel.setText (title.upToFirstOccurrenceOf ("\n", false, false), juce::dontSendNotification);
-        sessionNameLabel.setText (title.fromFirstOccurrenceOf ("\n", false, false), juce::dontSendNotification);
+        sessionTitleView.setTitle (title.upToFirstOccurrenceOf ("\n", false, false), title.fromFirstOccurrenceOf ("\n", false, false));
     }
-    saveButton.setLabelColour (sequencer.isSessionModified() ? ShepherdColours::white : ShepherdColours::grayDark);
+    saveButton.setEnabledLook (sequencer.isSessionModified());
     for (auto pair : { std::make_pair (&clearButton, Modifier::clear), std::make_pair (&doubleButton, Modifier::doubleClip),
                        std::make_pair (&quantizeButton, Modifier::quantize) })
         pair.first->setLed (modifier == pair.second ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control,
@@ -1783,6 +1778,17 @@ void ShepherdUI::showTrackMenu (int track)
                 notify ("Track " + juce::String (track + 1) + " keyboard: " + label);
             });
         menu.addSubMenu ("Keyboard layout", layouts);
+        // Every note of the track (its input and its clips) at velocity 127
+        const bool fixed = tracks[(size_t) track].getProperty (ShepherdIDs::fixedVelocity, false);
+        menu.addItem ("Fixed velocity (127)", true, fixed, [this, track, fixed]
+        {
+            auto trackState = ShepherdModel::getTracks (state())[(size_t) track];
+            if (fixed)
+                trackState.removeProperty (ShepherdIDs::fixedVelocity, nullptr);
+            else
+                trackState.setProperty (ShepherdIDs::fixedVelocity, true, nullptr);  // Saved with the session
+            notify ("Track " + juce::String (track + 1) + (fixed ? ": velocity as played" : ": fixed velocity (127)"));
+        });
     }
     showMenu (menu, trackButtons[(size_t) track].getBounds());
 }
