@@ -523,6 +523,7 @@ void ShepherdUI::resized()
     auto info = right.removeFromTop (b.getY() - right.getY());
     {
         // The app's load, then the session (number and name, on up to two lines) and its Save button below, above the tempo
+        info.removeFromTop (10);  // Room for the system's microphone indicator (iPad: at the top right corner)
         loadMeter.setBounds (info.removeFromTop (14));
         info.removeFromTop (2);
         sessionTitleView.setBounds (info.removeFromTop (juce::jlimit (30, 36, info.getHeight() / 5)));
@@ -992,9 +993,6 @@ void ShepherdUI::update()
         const auto sceneName = sequencer.getSceneName (t);
         sceneButtons[(size_t) t].setLabel (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (t + 1));
     }
-    // The audio input: open only while used (not while the setup, where the audio device is chosen, is open)
-    if (audioEngine != nullptr)
-        audioEngine->updateAudioInput (page != Page::setup);
     // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
     playButton.setLabel (playing ? "Stop" : "Play");
