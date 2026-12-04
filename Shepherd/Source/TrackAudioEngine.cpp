@@ -1443,25 +1443,36 @@ void TrackAudioEngine::updateAudioTakes()
         auto take = track->take;
         if (take == nullptr)
             continue;
+        // What the audio thread wrote (it writes holding the lock)
+        bool needsChunk = false, needsSegments = false;
+        size_t segmentsCapacity = 0;
+        const Clip* takeClip = nullptr;
+        {
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            needsChunk = take->capacity() - take->written < AudioTake::chunkSize / 2;
+            segmentsCapacity = take->segments.capacity();
+            needsSegments = take->segments.size() + 512 > segmentsCapacity;
+            takeClip = take->clip;
+        }
         // Room for more (made here, added holding the lock)
-        if (take->capacity() - take->written < AudioTake::chunkSize / 2)
+        if (needsChunk)
         {
             auto chunk = std::make_unique<juce::AudioBuffer<float>> (2, AudioTake::chunkSize);
             const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
             take->chunks.push_back (std::move (chunk));
         }
-        if (take->segments.size() + 512 > take->segments.capacity())
+        if (needsSegments)
         {
             std::vector<AudioTake::Segment> bigger;
-            bigger.reserve (take->segments.capacity() * 2);
+            bigger.reserve (segmentsCapacity * 2);
             const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
             bigger.insert (bigger.end(), take->segments.begin(), take->segments.end());
             std::swap (bigger, take->segments);
         }
         // A take ends when its clip stops recording
-        if (take->clip == nullptr)
+        if (takeClip == nullptr)
             continue;
-        auto* clip = findClip (track->trackIndex, take->clip);
+        auto* clip = findClip (track->trackIndex, takeClip);
         if (clip != nullptr && (clip->isRecording() || clip->isCuedToStopRecording()))
             continue;
         auto fresh = std::make_shared<AudioTake>();
