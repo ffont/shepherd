@@ -85,6 +85,10 @@ public:
     juce::String getAssignedName (const juce::String& deviceName) const;
     /** Chooses a device's definition ("" for the generic controls). */
     void assign (const juce::String& deviceName, const juce::String& definitionName);
+    /** No definition chosen for a device: it uses the one named as its short name (if any). */
+    void clearAssignment (const juce::String& deviceName);
+    /** A device was renamed (its name): its chosen definition follows it. */
+    void deviceRenamed (const juce::String& oldName, const juce::String& newName);
 
     /** Creates a definition file (a copy of the device's current definition, or the generic controls) with a name not
         used yet (based on the one given) and chooses it for the device. Returns its name, or empty if it failed. */

@@ -15,7 +15,8 @@
       current session.
     - Hardware devices: the MIDI devices of hardwareDevices.json, outputs
       (what tracks play: a MIDI port and channel, standard MIDI or MPE, and
-      the audio inputs where its sound comes back) and inputs (controllers: a
+      the audio inputs where its sound comes back, and its device definition:
+      the names and MIDI CCs of its controls) and inputs (controllers: a
       MIDI port, standard MIDI or MPE, absolute or relative CCs). + Output and
       + Input add one (Bluetooth pairs Bluetooth MIDI controllers: once paired
       their ports are listed with the others); tap a device to select it, double tap it (or Edit) to
@@ -54,6 +55,12 @@ public:
         std::function<bool (const juce::var&, const std::map<juce::String, juce::String>& renamedShortNames)> setHardwareDevices;
         std::function<juce::AudioDeviceManager*()> getAudioDeviceManager;  // nullptr: no audio
         std::function<class FreesoundClient*()> getFreesound;              // nullptr: no Freesound
+        // Device definitions (the controls of output devices, see DeviceDefinitions.h): their names, the one chosen for
+        // a device ("": automatic, by its short name; "-": the generic CCs), choosing one, and the one it uses
+        std::function<juce::StringArray()> getDefinitionNames;
+        std::function<juce::String (const juce::String& deviceName)> getDefinitionChoice;
+        std::function<void (const juce::String& oldDeviceName, const juce::String& deviceName, const juce::String& choice)> setDefinitionChoice;
+        std::function<juce::String (const juce::String& deviceName)> getDefinitionInUse;
     };
 
     explicit SetupPanel (Callbacks callbacksToUse);

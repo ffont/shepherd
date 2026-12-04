@@ -611,6 +611,8 @@ public:
         juce::StringArray details;
         const bool output = isOutput (device);
         details.add (output ? "Output" : "Input");
+        if (output && owner.callbacks.getDefinitionInUse)
+            details.add (owner.callbacks.getDefinitionInUse (property (device, "name")));  // Its controls (device definition)
         details.add (portName (device).isNotEmpty() ? portName (device) : juce::String ("no MIDI port"));
         if (output)
             details.add ("ch " + property (device, "midiChannel", "1"));
@@ -620,6 +622,7 @@ public:
             details.add ("relative CCs");
         if (output && property (device, "audioInputChannels").isNotEmpty())
             details.add ("audio in " + property (device, "audioInputChannels"));
+
         g.setColour (ShepherdColours::dimText);
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawText (details.joinIntoString ("  -  "), b, juce::Justification::centredLeft, true);
@@ -735,9 +738,21 @@ void SetupPanel::editDevice (int index, bool isNew)
     }
     window->addComboBox ("mpe", { "Standard MIDI", "MPE" }, "Expression");
     window->getComboBoxComponent ("mpe")->setSelectedItemIndex ((bool) device.getProperty ("mpe", false) ? 1 : 0, juce::dontSendNotification);
+    juce::StringArray definitionNames;
     if (output)
     {
         window->addTextEditor ("audioInputChannels", property (device, "audioInputChannels"), "Audio inputs where its sound comes in (e.g. 1-2 or 3; empty: none)");
+        // Its device definition: the names and MIDI CCs of its controls (knobs and Push 2 encoders)
+        if (callbacks.getDefinitionNames)
+        {
+            definitionNames = callbacks.getDefinitionNames();
+            juce::StringArray items { "Automatic (the one named as its short name)", "Generic CCs (0-127)" };
+            items.addArray (definitionNames);
+            window->addComboBox ("definition", items, "Device definition (its controls: names and MIDI CCs)");
+            const auto choice = isNew || ! callbacks.getDefinitionChoice ? juce::String() : callbacks.getDefinitionChoice (property (device, "name"));
+            const int selected = choice.isEmpty() ? 0 : choice == "-" ? 1 : 2 + definitionNames.indexOf (choice);
+            window->getComboBoxComponent ("definition")->setSelectedItemIndex (juce::jmax (0, selected), juce::dontSendNotification);
+        }
     }
     else
     {
@@ -746,7 +761,7 @@ void SetupPanel::editDevice (int index, bool isNew)
     }
     window->addButton (isNew ? "Add" : "Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, device, index, isNew, output] (int result)
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, device, index, isNew, output, definitionNames] (int result)
     {
         if (safe == nullptr || result != 1)
             return;
@@ -772,6 +787,7 @@ void SetupPanel::editDevice (int index, bool isNew)
         }
         auto* object = device.getDynamicObject();
         const auto oldShortName = property (device, "shortName", property (device, "name"));
+        const auto oldName = property (device, "name");
         object->setProperty ("name", name);
         object->setProperty ("shortName", shortName);
         auto port = window->getComboBoxComponent ("port")->getText();
@@ -809,6 +825,14 @@ void SetupPanel::editDevice (int index, bool isNew)
                 renamed[oldShortName] = shortName;
         }
         safe->saveDevices (newDevices, renamed, (isNew ? "Added " : "Saved ") + name);
+        if (auto* definitionBox = window->getComboBoxComponent ("definition"); definitionBox != nullptr && safe->callbacks.setDefinitionChoice)
+        {
+            // After saving (the device exists with its new name)
+            const int selected = definitionBox->getSelectedItemIndex();
+            const auto choice = selected <= 0 ? juce::String() : selected == 1 ? juce::String ("-") : definitionNames[selected - 2];
+            safe->callbacks.setDefinitionChoice (isNew ? name : oldName, name, choice);
+            safe->refreshDevices();
+        }
         if (isNew)
             safe->deviceList.selectRow (safe->devices.size() - 1);
     }), true);

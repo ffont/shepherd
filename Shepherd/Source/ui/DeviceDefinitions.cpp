@@ -166,6 +166,26 @@ void DeviceDefinitions::assign (const juce::String& deviceName, const juce::Stri
     saveAssignments();
 }
 
+void DeviceDefinitions::clearAssignment (const juce::String& deviceName)
+{
+    const auto name = canonicalName (deviceName);
+    assignments.erase (name);
+    views[name] = {};
+    saveAssignments();
+}
+
+void DeviceDefinitions::deviceRenamed (const juce::String& oldName, const juce::String& newName)
+{
+    if (oldName == newName)
+        return;
+    if (const auto it = assignments.find (oldName); it != assignments.end())
+    {
+        assignments[newName] = it->second;
+        assignments.erase (oldName);
+        saveAssignments();
+    }
+}
+
 juce::String DeviceDefinitions::createFor (const juce::String& deviceName, const juce::String& requestedName)
 {
     auto base = juce::File::createLegalFileName (requestedName.trim());

@@ -1798,6 +1798,29 @@ void ShepherdUI::toggleSetup()
     };
     callbacks.getAudioDeviceManager = [this] { return audioEngine != nullptr ? &audioEngine->getDeviceManager() : nullptr; };
     callbacks.getFreesound = [this] { return freesound.get(); };
+    callbacks.getDefinitionNames = [this]
+    {
+        juce::StringArray names;
+        for (const auto& definition : deviceDefinitions->getAll())
+            names.add (definition.name);
+        names.sortNatural();
+        return names;
+    };
+    callbacks.getDefinitionChoice = [this] (const juce::String& device) { return deviceDefinitions->getAssignedName (device); };
+    callbacks.setDefinitionChoice = [this] (const juce::String& oldName, const juce::String& device, const juce::String& choice)
+    {
+        deviceDefinitions->deviceRenamed (oldName, device);
+        if (choice.isEmpty())
+            deviceDefinitions->clearAssignment (device);
+        else
+            deviceDefinitions->assign (device, choice == "-" ? juce::String() : choice);
+        update();
+    };
+    callbacks.getDefinitionInUse = [this] (const juce::String& device)
+    {
+        const auto& definition = deviceDefinitions->forDevice (device);
+        return definition.isGeneric() ? juce::String ("generic CCs") : definition.name + " controls";
+    };
     showSheet (std::make_unique<SetupPanel> (std::move (callbacks)));
     page = Page::setup;
     update();
