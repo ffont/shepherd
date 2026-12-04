@@ -179,6 +179,8 @@ private:
     void sceneTapped (int scene);
     void selectTrack (int track);
     void recordTapped();
+    /** Duplicates a scene into the next one (and selects it). */
+    void duplicateScene (int scene);
     /** Rec tapped on the screen (not held while tapping a clip): stops the clips that record, or records in the selected
         track's playing clip (or else its clip in the selected scene). */
     void recordTappedOnScreen();

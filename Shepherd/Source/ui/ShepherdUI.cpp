@@ -356,14 +356,22 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         notify ("No fixed length recording");
     };
     setupButton.onTap = [this] { toggleSetup(); };
+    // Duplicate: held on the screen while tapping a scene, that scene (a hint shows while held); on the Push 2, a tap
+    // duplicates the selected scene
+    duplicateButton.onPressedChanged = [this] (bool pressed)
+    {
+        if (! duplicateButton.isPressedByTouch())
+            return;
+        if (pressed)
+            toast.show ("Select a scene to duplicate", true);
+        else
+            toast.hide (juce::String ("Select a scene to duplicate"));
+        update();
+    };
     duplicateButton.onTap = [this]
     {
-        if (selectedScene < 7)
-        {
-            sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (selectedScene) });
-            selectedScene += 1;
-            notify ("Duplicated scene: " + juce::String (selectedScene + 1));
-        }
+        if (! duplicateButton.isPressedByTouch())
+            duplicateScene (selectedScene);
     };
     // Modifier buttons: held while tapping clips (a hint shows while held on the screen); on the Push 2, a quick tap without
     // using them latches them. A tap on Rec: see recordTapped and recordTappedOnScreen.
@@ -2325,12 +2333,7 @@ void ShepherdUI::showSceneMenu (int scene)
                 clipAction (ACTION_ADDRESS_CLIP_STOP, t, scene);
         }
     });
-    menu.addItem ("Duplicate", scene < 7, false, [this, scene]
-    {
-        sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) });
-        selectedScene = scene + 1;
-        notify ("Duplicated scene: " + juce::String (scene + 1));
-    });
+    menu.addItem ("Duplicate", scene < 7, false, [this, scene] { duplicateScene (scene); });
     menu.addSeparator();
     const auto sceneLabel = sceneName.isNotEmpty() ? sceneName : "scene " + juce::String (scene + 1);
     menu.addItem ("Copy clips", [this, scene, sceneLabel] { sequencer.copySceneClips (scene); notify ("Copied the clips of " + sceneLabel); });
@@ -2417,8 +2420,24 @@ void ShepherdUI::padTapped (int track, int scene)
     update();
 }
 
+void ShepherdUI::duplicateScene (int scene)
+{
+    // Into the next scene (which is selected)
+    if (! juce::isPositiveAndBelow (scene, 7))
+        return;
+    sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) });
+    selectedScene = scene + 1;
+    notify ("Duplicated scene " + juce::String (scene + 1) + " into " + juce::String (scene + 2));
+    update();
+}
+
 void ShepherdUI::sceneTapped (int scene)
 {
+    if (duplicateButton.isPressed() && duplicateButton.isPressedByTouch())
+    {
+        duplicateScene (scene);
+        return;
+    }
     sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { juce::String (scene) });
     selectedScene = scene;
     update();
