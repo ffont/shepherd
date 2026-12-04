@@ -317,21 +317,23 @@ public:
     explicit ShepherdLogo (juce::Image hensToUse) : hens (hensToUse) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     std::function<void()> onTap;
     /** The height of the name for a width. */
-    static float nameHeight (float width) { return width * 0.21f; }
+    static float nameHeight (float width) { return width * 0.19f; }
+    static constexpr float gap = 5.0f;  // Between the name and the hens
 
     void paint (juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
         const float alpha = isMouseButtonDown() ? 0.6f : 1.0f;
         auto nameArea = area.removeFromTop (nameHeight (area.getWidth()));
-        // The font size that makes the name 80% as wide as the component
+        // The font size that makes the name 72% as wide as the component
         auto font = juce::Font (juce::FontOptions ("Futura", 20.0f, juce::Font::plain));
         const float width = juce::GlyphArrangement::getStringWidth (font, "Shepherd");
         if (width > 0.0f)
-            font = font.withHeight (20.0f * nameArea.getWidth() * 0.8f / width);
+            font = font.withHeight (20.0f * nameArea.getWidth() * 0.72f / width);
         g.setFont (font);
         g.setColour (ShepherdColours::white.withAlpha (alpha));
         g.drawText ("Shepherd", nameArea, juce::Justification::centred, false);
+        area.removeFromTop (gap);
         if (hens.isValid())
         {
             g.setOpacity (0.85f * alpha);

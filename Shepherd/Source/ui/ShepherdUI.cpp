@@ -551,7 +551,7 @@ void ShepherdUI::resized()
     // Left column: the Rita & Aurora logo (About), then 12 buttons (Undo and Redo share one place)
     {
         // The name (as wide as the column) and the hens below
-        const int logoHeight = (int) ShepherdLogo::nameHeight ((float) left.getWidth()) + juce::jlimit (48, 80, left.getHeight() / 11);
+        const int logoHeight = (int) (ShepherdLogo::nameHeight ((float) left.getWidth()) + ShepherdLogo::gap) + juce::jlimit (48, 80, left.getHeight() / 11);
         logoButton.setBounds (left.removeFromTop (logoHeight));
     }
     left.removeFromTop (gap);
