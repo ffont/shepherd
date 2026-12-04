@@ -594,7 +594,8 @@ void ShepherdUI::update()
     // Clip grid (the colours of the Push2 pads in ClipTriggeringMode, and the notes of each clip)
     const auto* editor = getClipEditor();
     bool anyRecording = false;
-    std::array<std::pair<TrackButton::Recording, float>, 8> trackRecording;
+    struct TrackRecording { TrackButton::Recording first; float second; float start = 0.0f; };  // State, progress, its start
+    std::array<TrackRecording, 8> trackRecording;
     trackRecording.fill ({ TrackButton::Recording::none, -1.0f });
     std::array<std::array<ClipGrid::Pad, 8>, 8> pads {};
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
@@ -644,8 +645,9 @@ void ShepherdUI::update()
                 recordingState = { TrackButton::Recording::cued, -1.0f };
             else if (clip.freezing && recordingState.first == TrackButton::Recording::none)
             {
-                const float progress = audioEngine != nullptr ? audioEngine->getFreezeProgress (t) : -1.0f;
-                recordingState = { TrackButton::Recording::freezing, progress };
+                float start = 0.0f;
+                const float progress = audioEngine != nullptr ? audioEngine->getFreezeProgress (t, &start) : -1.0f;
+                recordingState = { TrackButton::Recording::freezing, progress, start };
             }
         }
     }
@@ -666,7 +668,7 @@ void ShepherdUI::update()
         if (name.isEmpty())
             name = "Track " + juce::String (t + 1);
         trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
-        trackButtons[(size_t) t].setRecording (trackRecording[(size_t) t].first, trackRecording[(size_t) t].second);
+        trackButtons[(size_t) t].setRecording (trackRecording[(size_t) t].first, trackRecording[(size_t) t].second, trackRecording[(size_t) t].start);
         sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
         const auto sceneName = sequencer.getSceneName (t);
         sceneButtons[(size_t) t].setLabel (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (t + 1));
@@ -1476,8 +1478,22 @@ void ShepherdUI::saveSession (const juce::String& name)
 
 void ShepherdUI::loadSession (const juce::String& name)
 {
-    sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { name });
-    notify ("Loaded session " + name);
+    auto load = [safe = juce::Component::SafePointer<ShepherdUI> (this), name]
+    {
+        if (safe == nullptr)
+            return;
+        safe->sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { name });
+        safe->notify ("Loaded session " + name);
+    };
+    // Stop the current session first (as the Stop button), and load once the audio thread has stopped its clips and
+    // sent their note offs (the instruments' releases fade during the wait)
+    if ((bool) session().getProperty (ShepherdIDs::playing, false))
+    {
+        sequencer.performAction (ACTION_ADDRESS_TRANSPORT_STOP, {});
+        juce::Timer::callAfterDelay (250, load);
+        return;
+    }
+    load();
 }
 
 void ShepherdUI::toggleSetup()
@@ -2717,6 +2733,7 @@ void ShepherdUI::setUpDebugHooks()
             std::cerr << "FREEZETEST " << label << ": freezing=" << (int) clip.getProperty (ShepherdIDs::freezing, false)
                       << " file=" << clip.getProperty (ShepherdIDs::frozenAudioFile).toString()
                       << " progress=" << safe->audioEngine->getFreezeProgress (0)
+                      << " start=" << [&] { float start = 0.0f; safe->audioEngine->getFreezeProgress (0, &start); return start; }()
                       << " audio=" << (c != nullptr && c->frozenAudio != nullptr ? c->frozenAudio->getNumSamples() : 0)
                       << " peak=" << juce::jmax (left, right) << " canUndo=" << safe->sequencer.canUndo() << std::endl;
         };

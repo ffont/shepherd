@@ -222,9 +222,10 @@ public:
 
     void setTrack (const juce::String& newName, const juce::String& newOutput, juce::Colour newColour, bool isSelected, bool isMonitoring);
     /** Recording in one of its clips: a red frame (glowing while cued to record, or freezing a clip: blue), and the
-        progress of the recording (0..1, -1: none, if it has no end) as a bar at the bottom. */
+        progress of the recording (0..1, -1: none, if it has no end) as a bar at the bottom. The bar starts at
+        progressStart (0..1) and wraps at the end (a freeze that started in the middle of the clip). */
     enum class Recording { none, cued, recording, freezing };
-    void setRecording (Recording newRecording, float newProgress);
+    void setRecording (Recording newRecording, float newProgress, float newProgressStart = 0.0f);
 
     /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
     void press();
@@ -241,7 +242,7 @@ private:
     juce::String name, output;
     juce::Colour colour = ShepherdColours::orange;
     Recording recording = Recording::none;
-    float progress = -1.0f;
+    float progress = -1.0f, progressStart = 0.0f;
     bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false;
     double pressTime = 0.0;
 };

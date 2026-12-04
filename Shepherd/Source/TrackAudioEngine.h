@@ -247,8 +247,9 @@ public:
     /** The clip plays its MIDI again (its frozen audio file is kept, for undo). */
     void unfreezeClip (int trackIndex, int clipIndex);
     void cancelFreeze (int trackIndex);
-    /** 0..1 while a clip of the track is freezing, -1 if none is. */
-    float getFreezeProgress (int trackIndex) const;
+    /** 0..1 while a clip of the track is freezing, -1 if none is. With start, where in the clip (0..1) the freeze
+        started (it records one cycle from there, wrapping at the clip's end). */
+    float getFreezeProgress (int trackIndex, float* start = nullptr) const;
 
     /** Parameter automation: a parameter changed with a knob (message thread). If a clip of the track records, the value
         (0..1) goes to its lane of that parameter: "param:<index>" (the instrument plugin), "fx:<effect uuid>:<index or
@@ -285,6 +286,7 @@ private:
         int length = 0, written = 0, nextIndex = -1;  // Audio thread
         std::atomic<bool> done { false };
         std::atomic<float> progress { 0.0f };
+        std::atomic<float> start { 0.0f };  // Where in the clip (0..1) the first block was recorded
     };
     std::vector<std::shared_ptr<FreezeJob>> freezeJobs;  // Changed holding the engine lock
     std::map<juce::String, std::shared_ptr<const juce::AudioBuffer<float>>> frozenAudioCache;  // By file (message thread)

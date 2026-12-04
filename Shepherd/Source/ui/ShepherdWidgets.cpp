@@ -404,13 +404,14 @@ void TrackButton::setTrack (const juce::String& newName, const juce::String& new
     repaint();
 }
 
-void TrackButton::setRecording (Recording newRecording, float newProgress)
+void TrackButton::setRecording (Recording newRecording, float newProgress, float newProgressStart)
 {
     // Repainted continuously while cued (it glows)
-    if (newRecording == recording && newProgress == progress && newRecording != Recording::cued)
+    if (newRecording == recording && newProgress == progress && newProgressStart == progressStart && newRecording != Recording::cued)
         return;
     recording = newRecording;
     progress = newProgress;
+    progressStart = newProgressStart;
     repaint();
 }
 
@@ -475,7 +476,17 @@ void TrackButton::paint (juce::Graphics& g)
             g.setColour (juce::Colours::black.withAlpha (0.45f));
             g.fillRoundedRectangle (bar, 2.0f);
             g.setColour (frameColour);
-            g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress))), 2.0f);
+            // From progressStart, wrapping at the end
+            const float start = juce::jlimit (0.0f, 1.0f, progressStart);
+            const float end = start + juce::jlimit (0.0f, 1.0f, progress);
+            auto segment = [&] (float from, float to)
+            {
+                const float x = bar.getX() + bar.getWidth() * from;
+                g.fillRoundedRectangle (juce::Rectangle<float> (x, bar.getY(), juce::jmax (2.0f, bar.getWidth() * (to - from)), bar.getHeight()), 2.0f);
+            };
+            segment (start, juce::jmin (1.0f, end));
+            if (end > 1.0f)
+                segment (0.0f, end - 1.0f);
         }
     }
 }

@@ -857,6 +857,8 @@ void TrackAudioEngine::recordFreeze (FreezeJob& job, const juce::AudioBuffer<flo
         for (int i = 0, j = index; i < numSamples; ++i, j = (j + 1 == length ? 0 : j + 1))
             out[j] = in[i];
     }
+    if (job.written == 0)
+        job.start.store ((float) index / (float) length);
     job.nextIndex = (index + numSamples) % length;
     job.written += numSamples;
     job.progress.store (juce::jmin (1.0f, (float) job.written / (float) length));
@@ -950,11 +952,17 @@ void TrackAudioEngine::unfreezeClip (int trackIndex, int clipIndex)
     updateFreezing();
 }
 
-float TrackAudioEngine::getFreezeProgress (int trackIndex) const
+float TrackAudioEngine::getFreezeProgress (int trackIndex, float* start) const
 {
     for (const auto& job : freezeJobs)
         if (job->trackIndex == trackIndex)
+        {
+            if (start != nullptr)
+                *start = job->start.load();
             return job->progress.load();
+        }
+    if (start != nullptr)
+        *start = 0.0f;
     return -1.0f;
 }
 
