@@ -144,7 +144,7 @@ void SetupPanel::logInToFreesound()
         return;
     }
     // Freesound's page to allow Shepherd (in the browser), which then shows a code to paste here
-    juce::URL (freesound->getAuthorizeURL()).launchInDefaultBrowser();
+    juce::URL (freesound->startLogIn()).launchInDefaultBrowser();
     auto* window = new juce::AlertWindow ("Log in to Freesound",
                                           "Allow Shepherd in the Freesound page opened in your browser, then paste here the code that Freesound shows.",
                                           juce::MessageBoxIconType::NoIcon);

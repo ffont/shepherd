@@ -126,6 +126,7 @@ target_link_libraries(Shepherd PRIVATE
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_core
+    juce::juce_cryptography
     juce::juce_data_structures
     juce::juce_events
     juce::juce_graphics

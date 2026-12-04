@@ -341,9 +341,10 @@ void FreesoundClient::download (const FreesoundSound& sound, const juce::File& f
 }
 
 //==============================================================================
-juce::String FreesoundClient::getAuthorizeURL() const
+juce::String FreesoundClient::startLogIn()
 {
-    return FreesoundAuth::getAuthorizeURL (FREESOUND_CLIENT_ID);
+    login = FreesoundAuth::Login();
+    return FreesoundAuth::getAuthorizeURL (FREESOUND_CLIENT_ID, login);
 }
 
 void FreesoundClient::logIn (const juce::String& pastedCode, std::function<void (juce::String)> callback)
@@ -354,9 +355,16 @@ void FreesoundClient::logIn (const juce::String& pastedCode, std::function<void 
         callback (code.isEmpty() ? "No code" : "Logging in is not available in this build (no Freesound client ID)");
         return;
     }
-    pool.addJob ([this, code, callback]
+    // A pasted URL carries the state: it must be the one of this login
+    const auto state = FreesoundAuth::parameterIn (pastedCode, "state");
+    if (state.isNotEmpty() && state != login.state)
     {
-        const auto response = FreesoundAuth::requestTokens (FREESOUND_CLIENT_ID, FREESOUND_API_KEY, "authorization_code", code);
+        callback ("The code is from another login: log in again");
+        return;
+    }
+    pool.addJob ([this, code, callback, verifier = login.codeVerifier]
+    {
+        const auto response = FreesoundAuth::requestTokens (FREESOUND_CLIENT_ID, "authorization_code", code, verifier);
         const auto newTokens = FreesoundAuth::parseTokenResponse (response.json, juce::Time::currentTimeMillis());
         juce::String name;
         if (newTokens.isValid())
@@ -397,7 +405,7 @@ juce::String FreesoundClient::getAccessToken()
     }
     if (! current.needsRefresh (juce::Time::currentTimeMillis()))
         return current.accessToken;
-    const auto response = FreesoundAuth::requestTokens (FREESOUND_CLIENT_ID, FREESOUND_API_KEY, "refresh_token", current.refreshToken);
+    const auto response = FreesoundAuth::requestTokens (FREESOUND_CLIENT_ID, "refresh_token", current.refreshToken);
     const auto refreshed = FreesoundAuth::parseTokenResponse (response.json, juce::Time::currentTimeMillis());
     if (! refreshed.isValid())
         return current.accessToken;

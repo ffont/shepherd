@@ -89,7 +89,9 @@ public:
     bool willDownloadFullQuality() const { return isLoggedIn() && preferFullQuality; }
 
     // Logging in
-    juce::String getAuthorizeURL() const;
+    /** Starts a login (a new PKCE code verifier and state): the URL of the page where the user allows Shepherd. */
+    juce::String startLogIn();
+    /** Exchanges the code the user pasted (or the URL with it) for tokens, with the code verifier of the last startLogIn. */
     void logIn (const juce::String& pastedCode, std::function<void (juce::String error)> callback);
     void logOut();
     bool isLoggedIn() const { return tokens.isValid(); }
@@ -108,6 +110,7 @@ private:
     FreesoundAuth::Tokens tokens;  // Message thread (copied under the lock for the background threads)
     juce::CriticalSection tokensLock;
     juce::String username;
+    FreesoundAuth::Login login;  // The login in progress
     bool preferFullQuality = true;
     std::map<juce::String, juce::Image> images;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
