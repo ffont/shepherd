@@ -48,6 +48,45 @@ namespace
     }
 
     constexpr double maxUTime = 0.5;  // Beats, either way (the note controls' range)
+
+    // The step sequencer's settings, in the clip
+    const juce::Identifier editorViewId ("editorView"), stepRowsId ("stepRows"), stepBaseNoteId ("stepBaseNote"),
+                           stepSizeId ("stepSize"), stepDrumNamesId ("stepDrumNames");
+
+    // General MIDI drum names (35..81)
+    juce::String drumName (int note)
+    {
+        static const char* names[] = { "Kick 2", "Kick", "Rim", "Snare", "Clap", "Snare 2", "Low tom 2", "Closed hat", "Low tom",
+                                       "Pedal hat", "Mid tom 2", "Open hat", "Mid tom", "High tom 2", "Crash", "High tom", "Ride",
+                                       "China", "Ride bell", "Tambourine", "Splash", "Cowbell", "Crash 2", "Vibraslap", "Ride 2",
+                                       "Hi bongo", "Low bongo", "Mute conga", "Open conga", "Low conga", "High timbale", "Low timbale",
+                                       "High agogo", "Low agogo", "Cabasa", "Maracas", "Short whistle", "Long whistle", "Short guiro",
+                                       "Long guiro", "Claves", "Hi wood block", "Low wood block", "Mute cuica", "Open cuica",
+                                       "Mute triangle", "Open triangle" };
+        return note >= 35 && note <= 81 ? juce::String (names[note - 35]) : juce::String();
+    }
+
+    // Classic drum patterns: 16 steps (16th notes) per instrument (General MIDI notes), "x" a hit
+    struct DrumPattern { const char* name; std::vector<std::pair<int, const char*>> parts; };
+    const std::vector<DrumPattern>& drumPatterns()
+    {
+        static const std::vector<DrumPattern> patterns {
+            { "Four on the floor (house)", { { 36, "x...x...x...x..." }, { 39, "....x.......x..." }, { 46, "..x...x...x...x." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Rock", { { 36, "x.......x.x....." }, { 38, "....x.......x..." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Boom bap (hip hop)", { { 36, "x......x..x....." }, { 38, "....x.......x..." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Disco", { { 36, "x...x...x...x..." }, { 38, "....x.......x..." }, { 46, "..x...x...x...x." }, { 42, "x...x...x...x..." } } },
+            { "Techno", { { 36, "x...x...x...x..." }, { 39, "....x.......x..." }, { 46, "..x...x...x...x." }, { 42, "xxxxxxxxxxxxxxxx" } } },
+            { "Trap (half time)", { { 36, "x......x.x......" }, { 38, "........x......." }, { 42, "xxxxxxxxxxxxxxxx" } } },
+            { "Breakbeat", { { 36, "x.x.......xx...." }, { 38, "....x..x.x..x..x" }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Drum & bass (two step)", { { 36, "x.........x....." }, { 38, "....x.......x..." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Funk", { { 36, "x.x...x...x..x.." }, { 38, "....x..x.x..x..." }, { 42, "xxxxxxxxxxxxxxxx" } } },
+            { "Reggaeton (dembow)", { { 36, "x...x...x...x..." }, { 37, "...x..x....x..x." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Bossa nova", { { 36, "x..xx..xx..xx..x" }, { 37, "x..x..x...x..x.." }, { 42, "xxxxxxxxxxxxxxxx" } } },
+            { "Electro", { { 36, "x.....x...x.x..." }, { 39, "....x.......x..." }, { 42, "x.x.x.x.x.x.x.x." } } },
+            { "Shuffle", { { 36, "x.....x.x.....x." }, { 38, "....x.......x..." }, { 42, "x.xx.xx.xx.xx.xx" } } },
+        };
+        return patterns;
+    }
 }
 
 void ClipEditor::NoteValueControl::paint (juce::Graphics& g)
@@ -108,7 +147,24 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
             removeNote (selectedNote);
     };
     generateButton.onTap = [this] { setGeneratorShown (mode != Mode::generator); };
-    gridButton.onTap = [this] { snapIndex = (snapIndex + 1) % (int) snaps.size(); };
+    // The step's length (the step sequencer's; the piano roll snaps to 16th notes)
+    gridButton.onTap = [this]
+    {
+        if (! stepsMode())
+        {
+            snapIndex = (snapIndex + 1) % (int) snaps.size();
+            return;
+        }
+        const double current = stepSize();
+        double next = snaps[1];
+        for (size_t i = 1; i < snaps.size(); ++i)
+            if (snaps[i] == current)
+                next = snaps[i + 1 < snaps.size() ? i + 1 : 1];
+        setClipProperty (stepSizeId, next);
+        update();
+    };
+    viewButton.onTap = [this] { setStepsMode (! stepsMode()); };
+    stepRowsButton.onTap = [this] { showStepRowsMenu(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
     expressionButton.onTap = [this] { showExpressionMenu(); };
     lanesButton.onTap = [this] { showLanesMenu(); };
@@ -204,7 +260,8 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     uTimeControl.onReset = [editSelected] { editSelected ("utime", 0.0); };
 
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton, &expressionButton, &lanesButton, &expandButton, &closeButton })
+                          &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton, &expressionButton, &lanesButton, &expandButton, &closeButton,
+                          &viewButton, &stepRowsButton })
         addAndMakeVisible (button);
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
@@ -214,6 +271,103 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
         addChildComponent (control);
     addChildComponent (generatorPanel);
+}
+
+//==============================================================================
+// Step sequencer
+
+bool ClipEditor::stepsMode() const { return clipState().getProperty (editorViewId).toString() == "steps"; }
+int ClipEditor::stepRows() const { return juce::jlimit (1, 64, (int) clipState().getProperty (stepRowsId, 16)); }
+int ClipEditor::stepBaseNote() const { return juce::jlimit (0, 127, (int) clipState().getProperty (stepBaseNoteId, 36)); }
+double ClipEditor::stepSize() const { return juce::jlimit (0.0625, 4.0, (double) clipState().getProperty (stepSizeId, 0.25)); }
+bool ClipEditor::stepDrumNames() const { return clipState().getProperty (stepDrumNamesId, true); }
+
+void ClipEditor::setClipProperty (const juce::Identifier& id, const juce::var& value)
+{
+    auto clip = clipState();
+    if (! clip.isValid())
+        return;
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    clip.setProperty (id, value, nullptr);
+}
+
+void ClipEditor::clampLowestNote()
+{
+    if (stepsMode())
+        lowestNote = juce::jlimit (stepBaseNote(), juce::jmax (stepBaseNote(), stepBaseNote() + stepRows() - roll.numVisibleRows()), lowestNote);
+    else
+        lowestNote = juce::jlimit (0, juce::jmax (0, 128 - roll.numVisibleRows()), lowestNote);
+}
+
+juce::String ClipEditor::rowName (int note) const
+{
+    const auto drum = stepDrumNames() ? drumName (note) : juce::String();
+    return drum.isNotEmpty() ? drum : noteName (note);
+}
+
+void ClipEditor::setStepsMode (bool steps)
+{
+    setClipProperty (editorViewId, steps ? juce::var ("steps") : juce::var ("roll"));
+    selectNote ({});
+    const auto algorithms = availableAlgorithms();
+    if (std::find (algorithms.begin(), algorithms.end(), algorithm) == algorithms.end())
+        algorithm = algorithms.front();
+    viewScale = 0.0;
+    viewStart = 0.0;
+    if (steps)
+        lowestNote = stepBaseNote();
+    else
+        centreViewOnNotes();
+    resized();
+    generatorPanel.refresh();
+    update();
+    if (notify)
+        notify (steps ? "Step sequencer" : "Piano roll");
+}
+
+void ClipEditor::showStepRowsMenu()
+{
+    juce::PopupMenu menu;
+    auto safe = juce::Component::SafePointer<ClipEditor> (this);
+    juce::PopupMenu rows;
+    for (int n : { 4, 8, 12, 16, 24, 32 })
+        rows.addItem (juce::String (n), true, stepRows() == n, [safe, n] { if (safe != nullptr) { safe->setClipProperty (stepRowsId, n); safe->clampLowestNote(); safe->update(); } });
+    menu.addSubMenu ("Rows: " + juce::String (stepRows()), rows);
+    juce::PopupMenu base;
+    for (int note = 0; note <= 96; note += 12)
+        base.addItem (noteName (note) + (note == 36 ? " (drums)" : ""), true, stepBaseNote() == note,
+                      [safe, note] { if (safe != nullptr) { safe->setClipProperty (stepBaseNoteId, note); safe->lowestNote = note; safe->update(); } });
+    base.addItem ("Other...", [safe]
+    {
+        if (safe == nullptr)
+            return;
+        auto* window = new juce::AlertWindow ("Lowest note", "The MIDI note of the bottom row (0 to 127)", juce::MessageBoxIconType::NoIcon);
+        window->addTextEditor ("note", juce::String (safe->stepBaseNote()), "MIDI note");
+        window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            const int note = juce::jlimit (0, 127, window->getTextEditorContents ("note").getIntValue());
+            safe->setClipProperty (stepBaseNoteId, note);
+            safe->lowestNote = note;
+            safe->update();
+        }), true);
+    });
+    menu.addSubMenu ("Lowest note: " + noteName (stepBaseNote()), base);
+    menu.addItem ("Drum names", true, stepDrumNames(), [safe] { if (safe != nullptr) { safe->setClipProperty (stepDrumNamesId, ! safe->stepDrumNames()); safe->update(); } });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
+}
+
+juce::String ClipEditor::algorithmName (int index)
+{
+    return index == 0 ? "Rnd" : index == 1 ? "Rnd+" : "Pattern";
+}
+
+std::vector<int> ClipEditor::availableAlgorithms() const
+{
+    return stepsMode() ? std::vector<int> { 0, 2 } : std::vector<int> { 0, 1 };
 }
 
 void ClipEditor::setGeneratorShown (bool shown)
@@ -248,8 +402,8 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
     algorithmButton.onTap = [this]
     {
         juce::PopupMenu menu;
-        const char* names[] = { "Rnd (random notes)", "Rnd+ (random notes, max duration)" };
-        for (int i = 0; i < 2; ++i)
+        const char* names[] = { "Rnd (random notes)", "Rnd+ (random notes, max duration)", "Pattern (classic drum patterns)" };
+        for (int i : owner.availableAlgorithms())
             menu.addItem (names[i], true, owner.algorithm == i, [safe = juce::Component::SafePointer<GeneratorPanel> (this), i]
             {
                 if (safe == nullptr)
@@ -260,6 +414,21 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
             });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&algorithmButton));
     };
+    patternButton.onTap = [this]
+    {
+        juce::PopupMenu menu;
+        for (int i = 0; i < (int) drumPatterns().size(); ++i)
+            menu.addItem (drumPatterns()[(size_t) i].name, true, owner.patternIndex == i, [safe = juce::Component::SafePointer<GeneratorPanel> (this), i]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->owner.patternIndex = i;
+                safe->refresh();
+                safe->owner.generateSequence();  // Hear it
+            });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&patternButton));
+    };
+    addChildComponent (patternButton);
     // Generate as many times as wanted: each replaces the sequence with a new one
     generateButton.onTap = [this] { owner.generateSequence(); };
     closeButton.onTap = [this] { owner.setGeneratorShown (false); };
@@ -271,6 +440,8 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
 std::vector<ClipEditor::GeneratorPanel::Row*> ClipEditor::GeneratorPanel::visibleRows() const
 {
     auto* self = const_cast<GeneratorPanel*> (this);
+    if (owner.algorithm == 2)
+        return { &self->lengthRow };  // And the pattern
     std::vector<Row*> rows { &self->lengthRow, &self->densityRow };
     if (owner.algorithm == 1)
         rows.push_back (&self->maxDurationRow);
@@ -280,12 +451,14 @@ std::vector<ClipEditor::GeneratorPanel::Row*> ClipEditor::GeneratorPanel::visibl
 int ClipEditor::GeneratorPanel::getIdealHeight() const
 {
     // Title, algorithm, the parameters and Generate
-    return 10 + 30 + 42 + (int) visibleRows().size() * 42 + 8 + 48 + 10;
+    return 10 + 30 + 42 + (owner.algorithm == 2 ? 42 : 0) + (int) visibleRows().size() * 42 + 8 + 48 + 10;
 }
 
 void ClipEditor::GeneratorPanel::refresh()
 {
-    algorithmButton.setLabel (owner.algorithm == 0 ? "Rnd" : "Rnd+");
+    algorithmButton.setLabel (algorithmName (owner.algorithm));
+    patternButton.setLabel (drumPatterns()[(size_t) juce::jlimit (0, (int) drumPatterns().size() - 1, owner.patternIndex)].name);
+    patternButton.setVisible (owner.algorithm == 2);
     const auto colour = ShepherdColours::trackColour (owner.track);
     generateButton.setLed (colour.darker (0.3f));
     const auto rows = visibleRows();
@@ -307,6 +480,12 @@ void ClipEditor::GeneratorPanel::resized()
     auto algorithmRow = b.removeFromTop (42);
     algorithmTitleArea = algorithmRow.removeFromLeft (110);
     algorithmButton.setBounds (algorithmRow.reduced (0, 4));
+    if (owner.algorithm == 2)
+    {
+        auto patternRow = b.removeFromTop (42);
+        patternTitleArea = patternRow.removeFromLeft (110);
+        patternButton.setBounds (patternRow.reduced (0, 4));
+    }
     for (auto* row : visibleRows())
     {
         row->area = b.removeFromTop (42);
@@ -334,6 +513,8 @@ void ClipEditor::GeneratorPanel::paint (juce::Graphics& g)
     g.setColour (ShepherdColours::dimText);
     g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
     g.drawText ("ALGORITHM", algorithmTitleArea, juce::Justification::centredLeft);
+    if (owner.algorithm == 2)
+        g.drawText ("PATTERN", patternTitleArea, juce::Justification::centredLeft);
     for (auto* row : visibleRows())
     {
         auto area = row->area.withTrimmedRight (88);
@@ -372,7 +553,7 @@ void ClipEditor::layoutOverlays()
     }
     generatorPanel.setVisible (generatorShown);
     const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator;
-    auto controls = juce::Rectangle<int> (area.getX() + (int) PianoRoll::keyboardWidth + 8, notesBottom - 8 - 40, 3 * 160, 40);
+    auto controls = juce::Rectangle<int> (area.getX() + (int) roll.keyboardWidth() + 8, notesBottom - 8 - 40, 3 * 160, 40);
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
     {
         control->setBounds (controls.removeFromLeft (160).reduced (3, 0));
@@ -629,6 +810,12 @@ void ClipEditor::centreViewOnNotes()
     if (roll.getHeight() <= 0)
         return;
     needsCentring = false;
+    if (stepsMode())
+    {
+        lowestNote = stepBaseNote();
+        clampLowestNote();
+        return;
+    }
     const auto notes = ClipInfo::getNoteEvents (clipState());
     if (notes.empty())
     {
@@ -647,18 +834,43 @@ void ClipEditor::centreViewOnNotes()
 
 void ClipEditor::generateSequence()
 {
-    // Random notes (Push2Controller's RandomGeneratorAlgorithm and RandomGeneratorAlgorithmPlus)
+    if (algorithm == 2 && stepsMode())
+        return generatePattern();
+    // Random notes (Push2Controller's RandomGeneratorAlgorithm and RandomGeneratorAlgorithmPlus); in the step
+    // sequencer, a step long, on the steps and the rows
     juce::Random random;
     juce::Array<juce::var> events;
     const int numNotes = juce::jmax (1, generatorDensity + random.nextInt (5) - 2);
+    const bool steps = stepsMode();
+    const double step = stepSize();
+    const int numSteps = juce::jmax (1, (int) std::floor (generatorLength / step));
+    std::set<std::pair<int, int>> used;  // Step sequencer: (step, note), a note per step and row
     for (int i = 0; i < numNotes; ++i)
     {
         auto* event = new juce::DynamicObject();
         event->setProperty ("type", (int) SequenceEventType::note);
-        event->setProperty ("midiNote", 64 + random.nextInt (22));
-        event->setProperty ("midiVelocity", 1.0);
-        event->setProperty ("timestamp", (generatorLength - 0.5) * random.nextDouble());
-        event->setProperty ("duration", algorithm == 0 ? random.nextDouble() * 1.5 + 0.01 : juce::jmax (0.1, random.nextDouble() * generatorMaxDuration));
+        if (steps)
+        {
+            int stepIndex = 0, note = 0;
+            for (int attempt = 0; attempt < 20; ++attempt)
+            {
+                stepIndex = random.nextInt (numSteps);
+                note = stepBaseNote() + random.nextInt (stepRows());
+                if (used.insert ({ stepIndex, note }).second)
+                    break;
+            }
+            event->setProperty ("midiNote", note);
+            event->setProperty ("midiVelocity", 0.6 + 0.4 * random.nextDouble());
+            event->setProperty ("timestamp", stepIndex * step);
+            event->setProperty ("duration", step);
+        }
+        else
+        {
+            event->setProperty ("midiNote", 64 + random.nextInt (22));
+            event->setProperty ("midiVelocity", 1.0);
+            event->setProperty ("timestamp", (generatorLength - 0.5) * random.nextDouble());
+            event->setProperty ("duration", algorithm == 0 ? random.nextDouble() * 1.5 + 0.01 : juce::jmax (0.1, random.nextDouble() * generatorMaxDuration));
+        }
         events.add (juce::var (event));
     }
     auto* sequence = new juce::DynamicObject();
@@ -670,6 +882,44 @@ void ClipEditor::generateSequence()
     fitPadsToNotes();
     if (notify)
         notify ("Generated a new sequence");
+}
+
+void ClipEditor::generatePattern()
+{
+    // A classic drum pattern (16 steps), repeated over the length; each instrument in its row (General MIDI notes; if
+    // the rows don't have it, the instruments go to the rows from the bottom)
+    const auto& pattern = drumPatterns()[(size_t) juce::jlimit (0, (int) drumPatterns().size() - 1, patternIndex)];
+    const int base = stepBaseNote(), rows = stepRows();
+    const double step = stepSize();
+    const int numSteps = juce::jmax (1, (int) std::floor (generatorLength / step));
+    juce::Array<juce::var> events;
+    for (size_t part = 0; part < pattern.parts.size(); ++part)
+    {
+        const auto [gmNote, hits] = pattern.parts[part];
+        const int note = gmNote >= base && gmNote < base + rows ? gmNote : base + juce::jmin ((int) part, rows - 1);
+        const bool hat = gmNote == 42 || gmNote == 46;
+        for (int s = 0; s < numSteps; ++s)
+        {
+            if (hits[s % 16] != 'x')
+                continue;
+            auto* event = new juce::DynamicObject();
+            event->setProperty ("type", (int) SequenceEventType::note);
+            event->setProperty ("midiNote", note);
+            // Hats softer off the beat
+            event->setProperty ("midiVelocity", hat ? (s % 4 == 0 ? 0.8 : 0.6) : (s % 4 == 0 ? 1.0 : 0.85));
+            event->setProperty ("timestamp", s * step);
+            event->setProperty ("duration", step);
+            events.add (juce::var (event));
+        }
+    }
+    auto* sequence = new juce::DynamicObject();
+    sequence->setProperty ("clipLength", numSteps * step);
+    sequence->setProperty ("sequenceEvents", events);
+    clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, { juce::JSON::toString (juce::var (sequence), true) });
+    selectNote ({});
+    fitPadsToNotes();
+    if (notify)
+        notify (juce::String ("Pattern: ") + pattern.name);
 }
 
 //==============================================================================
@@ -820,7 +1070,20 @@ void ClipEditor::update()
     playButton.setLabelColour (info.playing ? ShepherdColours::white : ShepherdColours::green);
     recordButton.setLabelColour (info.recording ? ShepherdColours::white : ShepherdColours::red);
     quantizeButton.setLabel ("Quantize\n" + (info.quantizationStep > 0.0 ? quantizationLabel (info.quantizationStep) : juce::String ("Off")));
-    gridButton.setLabel ("Grid\n" + snapLabel (snapStep()));
+    const bool steps = stepsMode();
+    gridButton.setLabel ("Step\n" + snapLabel (stepSize()));
+    viewButton.setLabel (steps ? "View\nSteps" : "View\nPiano roll");
+    viewButton.setLed (steps ? colour.darker (0.3f) : ShepherdColours::control);
+    stepRowsButton.setLabel ("Rows\n" + juce::String (stepRows()));
+    // Each view's buttons
+    if (gridButton.isVisible() != steps || expressionButton.isVisible() == steps)
+    {
+        gridButton.setVisible (steps);
+        stepRowsButton.setVisible (steps);
+        expressionButton.setVisible (! steps);
+        resized();
+    }
+    clampLowestNote();
     expressionButton.setLabel ("Expr.\n" + ClipExpression::name (expressionDimension));
     const auto lane = getShownLane();
     if (! lane.has_value())
@@ -850,7 +1113,7 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
     if (mode == Mode::generator)
     {
         std::array<PushDisplay::KnobInfo, 8> knobs {{
-            { "ALGORITHM", algorithm == 0 ? "Rnd" : "Rnd+", colour },
+            { "ALGORITHM", algorithmName (algorithm), colour },
             { "LENGTH", juce::String (generatorLength, 1) },
             { "DENSITY", juce::String (generatorDensity) },
         }};
@@ -891,7 +1154,8 @@ void ClipEditor::knobIncrement (int knob, int increment)
 {
     if (knob == 7 && mode != Mode::generator)
     {
-        lowestNote = juce::jlimit (0, juce::jmax (0, 128 - roll.numVisibleRows()), lowestNote + increment);
+        lowestNote += increment;
+        clampLowestNote();
         roll.repaint();
         return;
     }
@@ -899,7 +1163,14 @@ void ClipEditor::knobIncrement (int knob, int increment)
     {
         switch (knob)
         {
-            case 0: algorithm = (algorithm + 1) % 2; break;
+            case 0:
+            {
+                // The next of the view's algorithms
+                const auto algorithms = availableAlgorithms();
+                auto it = std::find (algorithms.begin(), algorithms.end(), algorithm);
+                algorithm = it == algorithms.end() || it + 1 == algorithms.end() ? algorithms.front() : *(it + 1);
+                break;
+            }
             case 1: generatorLength = juce::jlimit (1.0, 32.0, generatorLength + increment); break;
             case 2: generatorDensity = juce::jlimit (1, 15, generatorDensity + increment); break;
             case 3: if (algorithm == 1) generatorMaxDuration = juce::jlimit (0.1, 10.0, generatorMaxDuration + 0.125 * increment); break;
@@ -1000,10 +1271,12 @@ void ClipEditor::resized()
     header.removeFromRight (4);
     expandButton.setBounds (header.removeFromRight (48));
     header.removeFromRight (10);
-    const std::array<LedButton*, 12> buttons { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton,
-                                               &undoButton, &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton,
-                                               &expressionButton, &lanesButton };
-    const int width = juce::jmin (100, header.getWidth() / (int) buttons.size());
+    std::vector<LedButton*> buttons;
+    for (auto* button : { &playButton, &recordButton, &viewButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
+                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
+        if (button->isVisible())
+            buttons.push_back (button);
+    const int width = juce::jmin (100, header.getWidth() / juce::jmax (1, (int) buttons.size()));
     roll.repaint();
     for (auto* button : buttons)
         button->setBounds (header.removeFromLeft (width).reduced (2, 0));
@@ -1015,6 +1288,19 @@ void ClipEditor::resized()
 
 //==============================================================================
 // PianoRoll
+
+float ClipEditor::PianoRoll::keyboardWidth() const
+{
+    return owner.stepsMode() ? 96.0f : 46.0f;
+}
+
+float ClipEditor::PianoRoll::rowHeight() const
+{
+    // The step sequencer's rows fit the height (at least 16 pixels each, then it scrolls)
+    if (owner.stepsMode())
+        return juce::jmax (16.0f, notesHeight() / (float) owner.stepRows());
+    return 18.0f;
+}
 
 juce::Rectangle<float> ClipEditor::PianoRoll::lengthHandle() const
 {
@@ -1036,12 +1322,12 @@ double ClipEditor::PianoRoll::beatForX (float x) const
 
 float ClipEditor::PianoRoll::yForNote (int note) const
 {
-    return notesHeight() - (float) (note - owner.lowestNote + 1) * rowHeight;
+    return notesHeight() - (float) (note - owner.lowestNote + 1) * rowHeight();
 }
 
 int ClipEditor::PianoRoll::noteForY (float y) const
 {
-    return owner.lowestNote + (int) std::floor ((notesHeight() - y) / rowHeight);
+    return owner.lowestNote + (int) std::floor ((notesHeight() - y) / rowHeight());
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::noteBounds (const NoteEvent& note) const
@@ -1049,20 +1335,32 @@ juce::Rectangle<float> ClipEditor::PianoRoll::noteBounds (const NoteEvent& note)
     // Where it plays: quantized, if the clip is (as the clips of the grid)
     const bool quantized = owner.clipInfo().quantizationStep > 0.0 && note.renderedStart >= 0.0;
     const double start = quantized ? note.renderedStart : note.timestamp;
+    if (owner.stepsMode())
+    {
+        // A step (with a gap)
+        const float x1 = xForBeat (start), x2 = xForBeat (start + owner.stepSize());
+        return juce::Rectangle<float> (x1, yForNote (note.midiNote), juce::jmax (4.0f, x2 - x1), rowHeight()).reduced (1.5f, 2.0f);
+    }
     const float x1 = xForBeat (start), x2 = juce::jmax (x1 + 4.0f, xForBeat (start + note.duration));
-    return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight - 2.0f };
+    return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight() - 2.0f };
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::originalNoteBounds (const NoteEvent& note) const
 {
     const float x1 = xForBeat (note.timestamp), x2 = juce::jmax (x1 + 4.0f, xForBeat (note.end()));
-    return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight - 2.0f };
+    return { x1, yForNote (note.midiNote) + 1.0f, x2 - x1, rowHeight() - 2.0f };
 }
 
 const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) const
 {
     static thread_local std::vector<NoteEvent> notes;
     notes = ClipInfo::getNoteEvents (owner.clipState());
+    if (owner.stepsMode())
+    {
+        // Only the notes of the rows
+        const int base = owner.stepBaseNote(), rows = owner.stepRows();
+        notes.erase (std::remove_if (notes.begin(), notes.end(), [&] (const NoteEvent& n) { return n.midiNote < base || n.midiNote >= base + rows; }), notes.end());
+    }
     // The selected note first, then the others (the last drawn is on top)
     for (const auto& note : notes)
         if (note.uuid == owner.selectedNote && noteBounds (note).expanded (2.0f, 0.0f).contains (position))
@@ -1078,13 +1376,13 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
 
 bool ClipEditor::PianoRoll::editsExpression() const
 {
-    return owner.mode == Mode::note && owner.getNote (owner.selectedNote).has_value();
+    return owner.mode == Mode::note && ! owner.stepsMode() && owner.getNote (owner.selectedNote).has_value();
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::expressionBand (const NoteEvent& note) const
 {
     const auto bounds = noteBounds (note);
-    const float height = rowHeight * (float) expressionBandRows;
+    const float height = rowHeight() * (float) expressionBandRows;
     return { bounds.getX(), yForNote (note.midiNote) - height, bounds.getWidth(), height };
 }
 
@@ -1092,7 +1390,7 @@ juce::Point<float> ClipEditor::PianoRoll::expressionPosition (const NoteEvent& n
 {
     const float x = xForBeat (note.timestamp + point.time);
     if (dimension == ClipExpression::glide)
-        return { x, yForNote (note.midiNote) + rowHeight * 0.5f - point.value * rowHeight };
+        return { x, yForNote (note.midiNote) + rowHeight() * 0.5f - point.value * rowHeight() };
     const auto band = expressionBand (note).reduced (0.0f, handleRadius);
     return { x, band.getBottom() - point.value * band.getHeight() };
 }
@@ -1104,7 +1402,7 @@ ClipExpression::Point ClipEditor::PianoRoll::expressionPointAt (const NoteEvent&
     float value;
     if (dimension == ClipExpression::glide)
     {
-        value = (yForNote (note.midiNote) + rowHeight * 0.5f - position.y) / rowHeight;
+        value = (yForNote (note.midiNote) + rowHeight() * 0.5f - position.y) / rowHeight();
         // Snap to whole semitones (the notes' rows) when close, unless the grid is off
         if (owner.snapStep() > 0.0 && std::abs (value - std::round (value)) < 0.2f)
             value = std::round (value);
@@ -1276,7 +1574,7 @@ void ClipEditor::PianoRoll::drawExpression (juce::Graphics& g, const NoteEvent& 
     {
         // The note's centre line
         g.setColour (trackColour.withAlpha (0.4f));
-        const float y = yForNote (note.midiNote) + rowHeight * 0.5f;
+        const float y = yForNote (note.midiNote) + rowHeight() * 0.5f;
         g.drawHorizontalLine ((int) y, bounds.getX(), bounds.getRight());
     }
     auto positionOf = [&] (const ClipExpression::Point& p) { return expressionPosition (note, dimension, p); };
@@ -1305,12 +1603,12 @@ void ClipEditor::PianoRoll::drawLane (juce::Graphics& g) const
     g.setColour (juce::Colour (0xff161616));
     g.fillRect (area);
     g.setColour (juce::Colour (0xff202020));
-    g.fillRect (juce::Rectangle<float> (0.0f, area.getY(), keyboardWidth - 2.0f, area.getHeight()));
+    g.fillRect (juce::Rectangle<float> (0.0f, area.getY(), keyboardWidth() - 2.0f, area.getHeight()));
     g.setColour (ShepherdColours::grayDark);
     g.drawHorizontalLine ((int) area.getY(), 0.0f, area.getRight());
     g.setColour (ShepherdColours::dimText);
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawFittedText (ClipExpression::controllerName (lane->controller), juce::Rectangle<int> (2, (int) area.getY() + 4, (int) keyboardWidth - 6, (int) area.getHeight() - 8),
+    g.drawFittedText (ClipExpression::controllerName (lane->controller), juce::Rectangle<int> (2, (int) area.getY() + 4, (int) keyboardWidth() - 6, (int) area.getHeight() - 8),
                       juce::Justification::centred, 3);
 
     juce::Graphics::ScopedSaveState saved (g);
@@ -1378,21 +1676,49 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     g.setColour (ShepherdColours::black);
     g.fillRect (getLocalBounds());
 
+    const bool steps = owner.stepsMode();
+    const int stepsBase = owner.stepBaseNote(), stepsRows = owner.stepRows();
+    if (steps)
+    {
+        // Step sequencer: the rows (their names on the left), every other beat lighter
+        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        {
+            const float y = yForNote (note);
+            const auto row = juce::Rectangle<float> (area.getX(), y, area.getWidth(), rowHeight());
+            g.setColour ((note - stepsBase) % 2 == 0 ? juce::Colour (0xff1c1c1c) : juce::Colour (0xff181818));
+            g.fillRect (row);
+            const double viewEnd = owner.viewStart + owner.viewLength();
+            for (double beat = std::floor (owner.viewStart); beat < viewEnd; beat += 1.0)
+                if (((int) beat) % 2 == 1)
+                {
+                    g.setColour (juce::Colours::white.withAlpha (0.025f));
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (beat)), y, juce::jmin (area.getRight(), xForBeat (beat + 1.0)), y + rowHeight()));
+                }
+            g.setColour (juce::Colour (0xff262626));
+            g.drawHorizontalLine ((int) (y + rowHeight()) - 1, area.getX(), area.getRight());
+            auto label = juce::Rectangle<float> (2.0f, y + 1.0f, keyboardWidth() - 6.0f, rowHeight() - 2.0f);
+            g.setColour (juce::Colour (0xff2a2a2a));
+            g.fillRoundedRectangle (label, 3.0f);
+            g.setColour (ShepherdColours::white);
+            g.setFont (juce::Font (juce::FontOptions (juce::jlimit (10.0f, 13.0f, rowHeight() * 0.55f), juce::Font::bold)));
+            g.drawText (owner.rowName (note), label.reduced (5.0f, 0.0f), juce::Justification::centredLeft, true);
+        }
+    }
     // Rows (black keys darker) and the keyboard
-    for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < 128; ++note)
+    for (int note = owner.lowestNote; ! steps && note < owner.lowestNote + numVisibleRows() && note < 128; ++note)
     {
         const float y = yForNote (note);
         g.setColour (isBlackKey (note) ? juce::Colour (0xff141414) : juce::Colour (0xff1e1e1e));
-        g.fillRect (area.getX(), y, area.getWidth(), rowHeight);
+        g.fillRect (area.getX(), y, area.getWidth(), rowHeight());
         g.setColour (isBlackKey (note) ? juce::Colour (0xff202020) : juce::Colour (0xffd8d8d8));
-        g.fillRect (0.0f, y, keyboardWidth - 2.0f, rowHeight - 1.0f);
+        g.fillRect (0.0f, y, keyboardWidth() - 2.0f, rowHeight() - 1.0f);
         if (note % 12 == 0)
         {
             g.setColour (ShepherdColours::black);
             g.setFont (juce::Font (juce::FontOptions (11.0f)));
-            g.drawText (noteName (note), juce::Rectangle<float> (2.0f, y, keyboardWidth - 6.0f, rowHeight), juce::Justification::centredRight);
+            g.drawText (noteName (note), juce::Rectangle<float> (2.0f, y, keyboardWidth() - 6.0f, rowHeight()), juce::Justification::centredRight);
             g.setColour (juce::Colour (0xff2c2c2c));
-            g.drawHorizontalLine ((int) (y + rowHeight) - 1, area.getX(), area.getRight());
+            g.drawHorizontalLine ((int) (y + rowHeight()) - 1, area.getX(), area.getRight());
         }
     }
 
@@ -1464,6 +1790,8 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         }
         for (const auto& note : notes)
         {
+            if (steps && (note.midiNote < stepsBase || note.midiNote >= stepsBase + stepsRows))
+                continue;
             const auto bounds = noteBounds (note);
             const bool selected = note.uuid == owner.selectedNote;
             const bool outside = note.timestamp >= info.length;
@@ -1480,9 +1808,12 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             {
                 g.setColour (ShepherdColours::white);
                 g.drawRoundedRectangle (bounds.expanded (1.0f), 3.0f, 2.0f);
-                // Handles to change the start and the end
-                g.fillRect (bounds.withWidth (3.0f).reduced (0.0f, 3.0f));
-                g.fillRect (bounds.withLeft (bounds.getRight() - 3.0f).reduced (0.0f, 3.0f));
+                // Handles to change the start and the end (the step sequencer's notes are a step long)
+                if (! steps)
+                {
+                    g.fillRect (bounds.withWidth (3.0f).reduced (0.0f, 3.0f));
+                    g.fillRect (bounds.withLeft (bounds.getRight() - 3.0f).reduced (0.0f, 3.0f));
+                }
             }
             drawExpression (g, note, false);
         }
@@ -1542,7 +1873,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     addOnTap = Add::none;
     dragPoint = -1;
     dragText.clear();
-    if (e.position.x < keyboardWidth)
+    if (e.position.x < keyboardWidth())
         return;
     // The clip's length: its handle
     if (lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
@@ -1587,9 +1918,12 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         tappedSelectedNote = note->uuid == owner.selectedNote ? note->uuid : juce::String();
         const auto bounds = noteBounds (*note);
         const float edge = juce::jmin (edgeWidth, bounds.getWidth() / 3.0f);
-        drag = e.position.x >= bounds.getRight() - edge ? Drag::resizeEnd
+        drag = owner.stepsMode() ? Drag::move
+             : e.position.x >= bounds.getRight() - edge ? Drag::resizeEnd
              : e.position.x <= bounds.getX() + edge ? Drag::resizeStart : Drag::move;
-        owner.selectNote (note->uuid);
+        // The step sequencer: a tap on a note removes it (a long press selects it, see mouseUp)
+        if (! owner.stepsMode())
+            owner.selectNote (note->uuid);
     }
 }
 
@@ -1601,7 +1935,7 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
         return;
     const double beatsPerPixel = owner.viewLength() / (double) rollArea().getWidth();
     const double deltaBeats = (double) e.getOffsetFromDragStart().x * beatsPerPixel;
-    const int deltaRows = (int) std::round ((float) -e.getOffsetFromDragStart().y / rowHeight);
+    const int deltaRows = (int) std::round ((float) -e.getOffsetFromDragStart().y / rowHeight());
     const double minDuration = owner.snapStep() > 0.0 ? owner.snapStep() : 0.05;
     juce::DynamicObject::Ptr properties = new juce::DynamicObject();
     const auto current = owner.getNote (dragNote.uuid);
@@ -1615,7 +1949,8 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
         case Drag::scroll:
             // The content follows the finger
             owner.viewStart = juce::jmax (0.0, dragViewStart - deltaBeats);
-            owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), dragLowestNote - deltaRows);
+            owner.lowestNote = dragLowestNote - deltaRows;
+            owner.clampLowestNote();
             repaint();
             return;
         case Drag::clipLength:
@@ -1632,11 +1967,15 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
         case Drag::move:
         {
             const double start = juce::jmax (0.0, owner.snap (dragNote.timestamp + deltaBeats));
-            const int note = juce::jlimit (0, 127, dragNote.midiNote + deltaRows);
+            int note = juce::jlimit (0, 127, dragNote.midiNote + deltaRows);
+            if (owner.stepsMode())
+                note = juce::jlimit (owner.stepBaseNote(), owner.stepBaseNote() + owner.stepRows() - 1, note);
             if (current.has_value() && (current->timestamp != start || current->midiNote != note))
             {
                 properties->setProperty ("timestamp", start);
                 properties->setProperty ("midiNote", note);
+                if (owner.stepsMode())
+                    properties->setProperty ("duration", owner.stepSize());  // A step long
             }
             break;
         }
@@ -1719,13 +2058,41 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
                     owner.setLength (std::ceil (note->end() / owner.meter()) * owner.meter());
         return;
     }
+    if (owner.stepsMode())
+    {
+        if (finishedDrag == Drag::move)
+        {
+            // A note: a long press selects it (its velocity, chance, micro time), a tap removes it (or unselects it)
+            if (e.getLengthOfMousePress() >= 350)
+                owner.selectNote (dragNote.uuid);
+            else if (dragNote.uuid == owner.selectedNote)
+                owner.selectNote ({});
+            else
+                owner.removeNote (dragNote.uuid);
+            repaint();
+            return;
+        }
+        if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth())
+        {
+            // An empty step of a row: a note of a step
+            const int note = noteForY (e.position.y);
+            if (note < owner.stepBaseNote() || note >= owner.stepBaseNote() + owner.stepRows())
+                return;
+            const double step = owner.stepSize();
+            const double start = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
+            owner.selectNote ({});
+            lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
+            repaint();
+        }
+        return;
+    }
     if (finishedDrag != Drag::scroll && finishedDrag != Drag::none && e.getNumberOfClicks() == 1 && dragNote.uuid == tappedSelectedNote)
     {
         // Tap on the selected note: unselect it
         owner.selectNote ({});
         return;
     }
-    if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth)
+    if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth())
     {
         // Tap on an empty cell: a new note of the grid's length
         const double step = owner.snapStep() > 0.0 ? owner.snapStep() : 0.25;
@@ -1764,7 +2131,9 @@ void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
         if (isInExpressionArea (*note, e.position))
             return;
     }
-    // Double tap on a note: delete it
+    // Double tap on a note: delete it (the step sequencer's taps toggle the notes)
+    if (owner.stepsMode())
+        return;
     if (const auto* note = noteAt (e.position))
         if (note->uuid != lastAddedNote)
             owner.removeNote (note->uuid);
@@ -1774,7 +2143,8 @@ void ClipEditor::PianoRoll::mouseWheelMove (const juce::MouseEvent&, const juce:
 {
     // As a Viewport (the deltas already follow the system's scrolling direction)
     owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) wheel.deltaX * owner.viewLength() * 0.5);
-    owner.lowestNote = juce::jlimit (0, juce::jmax (0, 128 - numVisibleRows()), owner.lowestNote + juce::roundToInt (wheel.deltaY * 20.0f));
+    owner.lowestNote += juce::roundToInt (wheel.deltaY * 20.0f);
+    owner.clampLowestNote();
     repaint();
 }
 

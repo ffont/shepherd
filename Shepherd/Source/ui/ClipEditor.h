@@ -82,7 +82,7 @@ public:
     /** Debug: shows the generator panel (Rnd+) and generates a number of times. */
     void debugGenerate (int times)
     {
-        algorithm = 1;
+        algorithm = stepsMode() ? 2 : 1;
         setGeneratorShown (true);
         for (int i = 0; i < times; ++i)
         {
@@ -90,6 +90,8 @@ public:
             std::cerr << "GENTEST " << i << ": notes=" << ClipInfo::getNoteEvents (clipState()).size() << " length=" << length() << std::endl;
         }
     }
+    /** Debug: the step sequencer view. */
+    void debugStepsMode() { setStepsMode (true); }
     /** Deletes the selected note (false if none is selected). */
     bool deleteSelectedNote()
     {
@@ -169,8 +171,8 @@ private:
         std::vector<Row*> visibleRows() const;
         ClipEditor& owner;
         Row lengthRow, densityRow, maxDurationRow;
-        LedButton algorithmButton, generateButton { "Generate" }, closeButton { "Close" };
-        juce::Rectangle<int> algorithmTitleArea;
+        LedButton algorithmButton, patternButton, generateButton { "Generate" }, closeButton { "Close" };
+        juce::Rectangle<int> algorithmTitleArea, patternTitleArea;
     };
     GeneratorPanel generatorPanel { *this };
     void setGeneratorShown (bool shown);
@@ -187,14 +189,18 @@ private:
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
         void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
 
-        static constexpr float keyboardWidth = 46.0f, rowHeight = 18.0f, edgeWidth = 10.0f, laneHeight = 96.0f, handleRadius = 5.0f;
+        static constexpr float edgeWidth = 10.0f, laneHeight = 96.0f, handleRadius = 5.0f;
         static constexpr int expressionBandRows = 4;
-        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil (notesHeight() / rowHeight)); }
+        /** The keyboard (piano roll) or the names of the rows (step sequencer), and the height of a row (the step
+            sequencer's fit its rows, if they are not too small). */
+        float keyboardWidth() const;
+        float rowHeight() const;
+        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil (notesHeight() / rowHeight())); }
 
     private:
         float notesHeight() const { return (float) getHeight() - (owner.getShownLane().has_value() ? laneHeight : 0.0f); }
-        juce::Rectangle<float> rollArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth).withHeight (notesHeight()); }
-        juce::Rectangle<float> laneArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth).withTrimmedTop (notesHeight()); }
+        juce::Rectangle<float> rollArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth()).withHeight (notesHeight()); }
+        juce::Rectangle<float> laneArea() const { return getLocalBounds().toFloat().withTrimmedLeft (keyboardWidth()).withTrimmedTop (notesHeight()); }
 
         // Expression of the selected note: where its points are, and the point for a position
         bool editsExpression() const;
@@ -271,7 +277,20 @@ private:
     int padsLowestNote = 64;
     double padsBeatOffset = 0.0;
 
-    double snapStep() const { return snaps[(size_t) snapIndex]; }
+    double snapStep() const { return stepsMode() ? stepSize() : snaps[(size_t) snapIndex]; }
+
+    // Step sequencer (the clip's editorView "steps"): rows of notes (stepRows of them from stepBaseNote), each note
+    // one step long (stepSize), on the steps. Saved in the clip.
+    bool stepsMode() const;
+    int stepRows() const;
+    int stepBaseNote() const;
+    double stepSize() const;
+    bool stepDrumNames() const;
+    void setClipProperty (const juce::Identifier& id, const juce::var& value);
+    void setStepsMode (bool steps);
+    void showStepRowsMenu();
+    void clampLowestNote();
+    juce::String rowName (int note) const;
     double snap (double beats) const { return snapStep() > 0.0 ? std::round (beats / snapStep()) * snapStep() : beats; }
     double viewLength() const;
     void centreViewOnNotes();
@@ -291,7 +310,11 @@ private:
     float lastVelocity = 0.8f;
 
     // Generator (as Push2Controller/modes/generator_algorithms.py)
-    int algorithm = 0;  // 0: Rnd, 1: Rnd+
+    int algorithm = 0;  // 0: Rnd, 1: Rnd+ (piano roll), 2: Pattern (step sequencer)
+    int patternIndex = 0;
+    static juce::String algorithmName (int index);
+    std::vector<int> availableAlgorithms() const;
+    void generatePattern();
     double generatorLength = 8.0, generatorMaxDuration = 0.5;
     int generatorDensity = 5;
 
@@ -301,6 +324,7 @@ private:
     LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
+    LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows
     LedButton expandButton { "Expand", Icon::expand };
     LedButton bpmMultiplierButton { "BPM" };
     LedButton zoomOutButton { "-" }, zoomFitButton { "Fit" }, zoomInButton { "+" };  // Over the piano roll

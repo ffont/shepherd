@@ -2505,6 +2505,10 @@ void ShepherdUI::setUpDebugHooks()
             if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_NOTE", {}) == "1")
                 if (auto* editor = safe->getClipEditor())
                     editor->selectFirstNote();
+            // SHEPHERD_DEBUG_EDIT_CLIP_STEPS=1: in the step sequencer view
+            if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_STEPS", {}) == "1")
+                if (auto* editor = safe->getClipEditor())
+                    editor->debugStepsMode();
             // SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>: opens the generator (Rnd+) and generates n times
             const int generations = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR", "-1").getIntValue();
             if (generations >= 0)
