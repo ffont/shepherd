@@ -94,6 +94,13 @@ public:
         used yet (based on the one given) and chooses it for the device. Returns its name, or empty if it failed. */
     juce::String createFor (const juce::String& deviceName, const juce::String& requestedName);
 
+    /** Saves a definition (its controls in their order; its sections in the order they first appear) as <name>.json:
+        over the file of the definition named originalName if the name is still its name (keeping its other keys, e.g.
+        presets, and its controls' value labels), or as a new file (a name not used yet). Returns the name it was saved
+        with ("" if it failed). */
+    juce::String saveDefinition (const juce::String& originalName, const juce::String& requestedName,
+                                 const std::vector<DeviceDefinition::Control>& controls);
+
     /** Renames a control of the device's definition (in its file; not the generic one). Returns whether it did. */
     bool renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& oldName, const juce::String& newName);
 

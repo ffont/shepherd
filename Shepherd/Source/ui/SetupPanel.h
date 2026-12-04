@@ -16,7 +16,8 @@
     - Hardware devices: the MIDI devices of hardwareDevices.json, outputs
       (what tracks play: a MIDI port and channel, standard MIDI or MPE, and
       the audio inputs where its sound comes back, and its device definition:
-      the names and MIDI CCs of its controls) and inputs (controllers: a
+      the names and MIDI CCs of its controls, edited with "Edit controls..."
+      in its dialog, see DefinitionEditor) and inputs (controllers: a
       MIDI port, standard MIDI or MPE, absolute or relative CCs). + Output and
       + Input add one (Bluetooth pairs Bluetooth MIDI controllers: once paired
       their ports are listed with the others); tap a device to select it, double tap it (or Edit) to
@@ -61,6 +62,7 @@ public:
         std::function<juce::String (const juce::String& deviceName)> getDefinitionChoice;
         std::function<void (const juce::String& oldDeviceName, const juce::String& deviceName, const juce::String& choice)> setDefinitionChoice;
         std::function<juce::String (const juce::String& deviceName)> getDefinitionInUse;
+        std::function<void (const juce::String& deviceName)> editDefinition;  // Its definition's controls (or a new one)
     };
 
     explicit SetupPanel (Callbacks callbacksToUse);

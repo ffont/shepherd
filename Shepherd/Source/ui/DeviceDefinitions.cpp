@@ -228,6 +228,74 @@ juce::String DeviceDefinitions::createFor (const juce::String& deviceName, const
     return file.getFileNameWithoutExtension();
 }
 
+juce::String DeviceDefinitions::saveDefinition (const juce::String& originalName, const juce::String& requestedName,
+                                               const std::vector<DeviceDefinition::Control>& controls)
+{
+    auto base = juce::File::createLegalFileName (requestedName.trim());
+    if (base.isEmpty())
+        base = "Device";
+    const DeviceDefinition* original = nullptr;
+    for (const auto& definition : definitions)
+        if (originalName.isNotEmpty() && definition.name == originalName)
+            original = &definition;
+
+    juce::File file;
+    if (original != nullptr && base == originalName)
+    {
+        file = original->file;
+    }
+    else
+    {
+        file = getFolder().getChildFile (base + ".json");
+        for (int i = 2; file.exists(); ++i)
+            file = getFolder().getChildFile (base + " " + juce::String (i) + ".json");
+    }
+    // The original's other keys and value labels are kept (a deep copy)
+    juce::var json = original != nullptr ? juce::JSON::parse (juce::JSON::toString (original->json)) : juce::var (new juce::DynamicObject());
+    auto* object = json.getDynamicObject();
+    if (! object->hasProperty ("default_layout"))
+        object->setProperty ("default_layout", "lmelodic");
+    std::map<juce::String, juce::var> labelMaps;  // By control name
+    if (original != nullptr)
+        if (const auto* sections = original->json.getProperty ("midi_cc", {}).getArray())
+            for (const auto& section : *sections)
+                if (auto* maps = section.getProperty ("control_value_label_maps", {}).getDynamicObject())
+                    for (const auto& property : maps->getProperties())
+                        labelMaps[property.name.toString()] = property.value;
+
+    juce::StringArray sectionNames;
+    for (const auto& control : controls)
+        sectionNames.addIfNotAlreadyThere (control.section);
+    juce::Array<juce::var> sections;
+    for (const auto& sectionName : sectionNames)
+    {
+        auto* section = new juce::DynamicObject();
+        section->setProperty ("section", sectionName);
+        juce::Array<juce::var> sectionControls;
+        auto* maps = new juce::DynamicObject();
+        for (const auto& control : controls)
+        {
+            if (control.section != sectionName)
+                continue;
+            sectionControls.add (juce::Array<juce::var> { control.name, juce::jlimit (0, 127, control.cc) });
+            if (const auto it = labelMaps.find (control.name); it != labelMaps.end())
+                maps->setProperty (control.name, it->second);
+        }
+        section->setProperty ("controls", sectionControls);
+        if (! maps->getProperties().isEmpty())
+            section->setProperty ("control_value_label_maps", juce::var (maps));
+        else
+            delete maps;
+        sections.add (juce::var (section));
+    }
+    object->setProperty ("midi_cc", sections);
+    getFolder().createDirectory();
+    if (! file.replaceWithText (juce::JSON::toString (json)))
+        return {};
+    reload();
+    return file.getFileNameWithoutExtension();
+}
+
 bool DeviceDefinitions::renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& oldName, const juce::String& newName)
 {
     const auto& current = forDevice (deviceName);

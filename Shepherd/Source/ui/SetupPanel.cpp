@@ -760,10 +760,12 @@ void SetupPanel::editDevice (int index, bool isNew)
         window->getComboBoxComponent ("relative")->setSelectedItemIndex ((bool) device.getProperty ("controlChangeMessagesAreRelative", false) ? 1 : 0, juce::dontSendNotification);
     }
     window->addButton (isNew ? "Add" : "Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (output && callbacks.editDefinition)
+        window->addButton ("Edit controls...", 2);  // Saves, then edits its definition (names and MIDI CCs)
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, device, index, isNew, output, definitionNames] (int result)
     {
-        if (safe == nullptr || result != 1)
+        if (safe == nullptr || (result != 1 && result != 2))
             return;
         const auto name = window->getTextEditorContents ("name").trim();
         auto shortName = window->getTextEditorContents ("shortName").trim();
@@ -835,6 +837,8 @@ void SetupPanel::editDevice (int index, bool isNew)
         }
         if (isNew)
             safe->deviceList.selectRow (safe->devices.size() - 1);
+        if (result == 2 && safe->callbacks.editDefinition)
+            safe->callbacks.editDefinition (name);
     }), true);
 }
 

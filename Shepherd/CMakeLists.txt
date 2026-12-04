@@ -74,6 +74,7 @@ target_sources(Shepherd PRIVATE
     Source/AudioClip.cpp
     Source/freesound/FreesoundClient.cpp
     Source/ui/FreesoundPanel.cpp
+    Source/ui/DefinitionEditor.cpp
     Source/ui/ShepherdUI.cpp
     Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp

@@ -68,6 +68,7 @@
 #include "SetupPanel.h"
 #include "FreesoundClient.h"
 #include "FreesoundPanel.h"
+#include "DefinitionEditor.h"
 #include "DeviceDefinitions.h"
 #include "PluginWindow.h"
 #include "push/Push2Device.h"
@@ -290,6 +291,9 @@ private:
     // Freesound: the client (its login, kept in the app's support folder) and the import panel of an audio clip
     std::unique_ptr<FreesoundClient> freesound;
     std::unique_ptr<FreesoundPanel> freesoundPanel;
+    /** Editing an output device's definition (its controls: names and MIDI CCs), from Setup. */
+    std::unique_ptr<DefinitionEditor> definitionEditor;
+    void showDefinitionEditor (const juce::String& deviceName);
     /** The Freesound sounds being downloaded into clips (track, scene): their name and progress (0 to 1). */
     std::map<std::pair<int, int>, std::pair<juce::String, float>> freesoundDownloads;
     void downloadFreesoundSound (int track, int scene, const FreesoundSound& sound);

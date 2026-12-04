@@ -521,6 +521,8 @@ void ShepherdUI::resized()
         sheet->setBounds (sheetBounds());
     if (freesoundPanel != nullptr)
         freesoundPanel->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
+    if (definitionEditor != nullptr)
+        definitionEditor->setBounds (getLocalBounds().reduced (juce::jmin (40, getWidth() / 30), juce::jmin (30, getHeight() / 30)));
     toast.layOut (grid.getBounds());
 }
 
@@ -690,6 +692,40 @@ void ShepherdUI::showFreesoundPanel (int track, int scene)
     addAndMakeVisible (*freesoundPanel);
     resized();
     freesoundPanel->grabKeyboardFocus();
+}
+
+void ShepherdUI::showDefinitionEditor (const juce::String& deviceName)
+{
+    if (deviceDefinitions == nullptr)
+        return;
+    definitionEditor = std::make_unique<DefinitionEditor> (deviceName, deviceDefinitions->forDevice (deviceName));
+    definitionEditor->notify = [this] (const juce::String& message) { notify (message); };
+    definitionEditor->onClose = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)]
+        {
+            if (safe != nullptr)
+                safe->definitionEditor.reset();
+        });
+    };
+    definitionEditor->onSave = [this, deviceName] (const juce::String& originalName, const juce::String& name, const std::vector<DeviceDefinition::Control>& controls)
+    {
+        // Saved, and chosen for the device
+        const auto saved = deviceDefinitions->saveDefinition (originalName, name, controls);
+        if (saved.isEmpty())
+        {
+            notify ("Could not save the definition in " + deviceDefinitions->getFolder().getFullPathName());
+            return false;
+        }
+        deviceDefinitions->assign (deviceName, saved);
+        notify ("Saved device definition " + saved + " (" + juce::String ((int) controls.size()) + " controls) for " + deviceName);
+        if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
+            setup->refreshDevices();
+        update();
+        return true;
+    };
+    addAndMakeVisible (*definitionEditor);
+    resized();
 }
 
 void ShepherdUI::downloadFreesoundSound (int track, int scene, const FreesoundSound& sound)
@@ -1848,6 +1884,7 @@ void ShepherdUI::toggleSetup()
             deviceDefinitions->assign (device, choice == "-" ? juce::String() : choice);
         update();
     };
+    callbacks.editDefinition = [this] (const juce::String& device) { showDefinitionEditor (device); };
     callbacks.getDefinitionInUse = [this] (const juce::String& device)
     {
         const auto& definition = deviceDefinitions->forDevice (device);
@@ -2825,6 +2862,14 @@ void ShepherdUI::setUpDebugHooks()
     // SHEPHERD_DEBUG_MENU=clip|track|scene|tempo  opens the menu of clip 1-1, track 1 or scene 1 (as a long press), or
     //                                             the tempo popup; =assign: with the track panel, the master knob menu
     //                                             of its 2nd parameter knob (after 5 s)
+    // SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>: edits the device's definition (as Setup > Edit > Edit controls)
+    const auto definitionDevice = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_DEFINITION_EDITOR", {});
+    if (definitionDevice.isNotEmpty())
+        juce::Timer::callAfterDelay (800, [safe = juce::Component::SafePointer<ShepherdUI> (this), definitionDevice]
+        {
+            if (safe != nullptr)
+                safe->showDefinitionEditor (definitionDevice);
+        });
     const auto debugMenu = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_MENU", {});
     if (debugMenu.isNotEmpty())
         juce::Timer::callAfterDelay (1200, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugMenu]

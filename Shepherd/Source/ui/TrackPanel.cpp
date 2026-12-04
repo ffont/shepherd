@@ -381,7 +381,7 @@ void TrackPanel::rebuildCards()
         auto* card = cards.add (new Card ("SOURCE", colour, 310));
         std::vector<std::pair<juce::Slider*, juce::Label*>> parameterKnobs;  // Instrument plugin parameters or device CCs
         LedButton* parametersButton = nullptr;
-        std::vector<juce::Component*> definitionRow;  // External device: its definition (above its CC knobs)
+        bool deviceControls = false;  // External device: the CC knobs of its definition (on the right)
         juce::Component* sectionBox = nullptr;
         bool knobsBelow = false;  // Test Synth: its knobs below the rows (the card isn't wider)
         std::vector<std::pair<juce::Component*, juce::Component*>> rowButtons;  // A button at the right of a row (MPE)
@@ -579,13 +579,7 @@ void TrackPanel::rebuildCards()
                 const auto deviceName = current;
                 const auto& definition = deviceDefinitions->forDevice (deviceName);
                 // Its definition is the device's (chosen in Setup > Hardware devices)
-                auto* definitionLabel = card->add (makeLabel ("Controls: " + (definition.isGeneric() ? juce::String ("generic CCs") : definition.name), 13.0f, ShepherdColours::white));
-                definitionLabel->setTooltip ("The device's definition (Setup > Hardware devices > Edit)");
-                definitionRow.push_back (definitionLabel);
-               #if JUCE_MAC
-                if (! definition.isGeneric())
-                    definitionRow.push_back (card->add (makeButton ("Show", [file = definition.file] { file.revealToUser(); })));
-               #endif
+                deviceControls = true;
 
                 // Sections and pages (8 controls each)
                 if (! definition.sections.isEmpty())
@@ -722,23 +716,15 @@ void TrackPanel::rebuildCards()
                 card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
             }
         }
-        card->layout = [deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, definitionRow, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (parametersButton != nullptr)
                 parametersButton->setBounds (header.removeFromRight (150));
-            if (! definitionRow.empty())
+            if (deviceControls)
             {
-                // External device: its definition and the section shown above its CC knobs (on the right)
+                // External device: the section shown above its CC knobs (on the right)
                 auto area = body.removeFromRight (84 * 4);
                 body.removeFromRight (6);
-                auto row = area.removeFromTop (34);
-                for (int i = (int) definitionRow.size() - 1; i > 0; --i)
-                {
-                    definitionRow[(size_t) i]->setBounds (row.removeFromRight (56).reduced (2, 0));
-                    row.removeFromRight (2);
-                }
-                definitionRow.front()->setBounds (row.reduced (2, 0));
-                area.removeFromTop (6);
                 if (sectionBox != nullptr)
                     sectionBox->setBounds (area.removeFromTop (30).reduced (2, 0));
                 area.removeFromTop (6);
