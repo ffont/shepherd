@@ -16,12 +16,13 @@
       expression, lanes.
     - Note (Push 2 knobs, when a note is selected): note, start, duration,
       micro time, chance, velocity.
-    - Generator (knobs, also the app's, "Generate" button): algorithm (Rnd,
-      Rnd+) and its parameters; tap the first knob to replace the sequence
-      with a new one.
+    - Generator ("Generate" button): a panel below it with the algorithm (Rnd,
+      Rnd+), its parameters and a Generate button that replaces the sequence
+      with a new one (again and again while the panel is open). The Push 2
+      shows them on its knobs (tap the first knob to generate).
 
-    In the app the knobs keep controlling the track's instrument (except with
-    the generator): the editor has its own controls. The handle at the top of
+    In the app the knobs keep controlling the track's instrument: the editor
+    has its own controls. The handle at the top of
     the clip's end line changes its length (drag it; the view fits the clip
     with a bar more, to make it longer). The zoom buttons (top right of the
     piano roll) zoom in and out in time, and fit the clip. With a note
@@ -78,14 +79,23 @@ public:
     /** Freeze or unfreeze the clip (see TrackAudioEngine::freezeClip). */
     std::function<void (int track, int scene)> onFreeze;
     int getTrack() const { return track; }
+    /** Debug: shows the generator panel (Rnd+) and generates a number of times. */
+    void debugGenerate (int times)
+    {
+        algorithm = 1;
+        setGeneratorShown (true);
+        for (int i = 0; i < times; ++i)
+        {
+            generateSequence();
+            std::cerr << "GENTEST " << i << ": notes=" << ClipInfo::getNoteEvents (clipState()).size() << " length=" << length() << std::endl;
+        }
+    }
     /** Selects the clip's first note (none if it has no notes). */
     void selectFirstNote() { const auto notes = ClipInfo::getNoteEvents (clipState()); selectNote (notes.empty() ? juce::String() : notes.front().uuid); update(); }
     int getScene() const { return scene; }
 
     void update() override;
     bool usesKnobs() const override { return true; }
-    /** Whether the app's knobs control the editor (the generator); otherwise they keep controlling the instrument. */
-    bool usesAppKnobs() const { return mode == Mode::generator; }
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTapped (int knob) override;
@@ -127,6 +137,33 @@ private:
         float lastX = 0.0f;
     };
     void zoom (double factor);
+
+    /** The generator's options (below the Generate button, while the generator is on). */
+    class GeneratorPanel : public juce::Component
+    {
+    public:
+        explicit GeneratorPanel (ClipEditor& ownerToUse);
+        void refresh();      // The values and the parameters of the algorithm
+        int getIdealHeight() const;
+        void paint (juce::Graphics& g) override;
+        void resized() override;
+    private:
+        struct Row
+        {
+            juce::String title;
+            std::function<juce::String()> getValue;
+            std::function<void (int direction)> change;
+            LedButton minus { "-" }, plus { "+" };
+            juce::Rectangle<int> area;
+        };
+        std::vector<Row*> visibleRows() const;
+        ClipEditor& owner;
+        Row lengthRow, densityRow, maxDurationRow;
+        LedButton algorithmButton, generateButton { "Generate" }, closeButton { "Close" };
+        juce::Rectangle<int> algorithmTitleArea;
+    };
+    GeneratorPanel generatorPanel { *this };
+    void setGeneratorShown (bool shown);
 
     class PianoRoll : public juce::Component
     {

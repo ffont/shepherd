@@ -107,13 +107,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         if (selectedNote.isNotEmpty())
             removeNote (selectedNote);
     };
-    generateButton.onTap = [this]
-    {
-        mode = mode == Mode::generator ? (selectedNote.isNotEmpty() ? Mode::note : Mode::clip) : Mode::generator;
-        if (mode == Mode::generator && notify)
-            notify ("Generator: tap the first knob to generate");
-        layoutOverlays();
-    };
+    generateButton.onTap = [this] { setGeneratorShown (mode != Mode::generator); };
     gridButton.onTap = [this] { snapIndex = (snapIndex + 1) % (int) snaps.size(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
     expressionButton.onTap = [this] { showExpressionMenu(); };
@@ -194,6 +188,137 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         addAndMakeVisible (button);
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
         addChildComponent (control);
+    addChildComponent (generatorPanel);
+}
+
+void ClipEditor::setGeneratorShown (bool shown)
+{
+    mode = shown ? Mode::generator : (selectedNote.isNotEmpty() ? Mode::note : Mode::clip);
+    generatorPanel.refresh();
+    layoutOverlays();
+    update();
+}
+
+//==============================================================================
+// Generator panel
+
+ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (ownerToUse)
+{
+    lengthRow.title = "Length";
+    lengthRow.getValue = [this] { return lengthLabel (owner.generatorLength, owner.meter()); };
+    lengthRow.change = [this] (int direction) { owner.generatorLength = juce::jlimit (1.0, 32.0, owner.generatorLength + direction); };
+    densityRow.title = "Density";
+    densityRow.getValue = [this] { return juce::String (owner.generatorDensity); };
+    densityRow.change = [this] (int direction) { owner.generatorDensity = juce::jlimit (1, 15, owner.generatorDensity + direction); };
+    maxDurationRow.title = "Max duration";
+    maxDurationRow.getValue = [this] { return juce::String (owner.generatorMaxDuration, 3) + " beats"; };
+    maxDurationRow.change = [this] (int direction) { owner.generatorMaxDuration = juce::jlimit (0.125, 10.0, owner.generatorMaxDuration + 0.125 * direction); };
+    for (auto* row : { &lengthRow, &densityRow, &maxDurationRow })
+    {
+        row->minus.onTap = [this, row] { row->change (-1); repaint(); };
+        row->plus.onTap = [this, row] { row->change (1); repaint(); };
+        addChildComponent (row->minus);
+        addChildComponent (row->plus);
+    }
+    algorithmButton.onTap = [this]
+    {
+        juce::PopupMenu menu;
+        const char* names[] = { "Rnd (random notes)", "Rnd+ (random notes, max duration)" };
+        for (int i = 0; i < 2; ++i)
+            menu.addItem (names[i], true, owner.algorithm == i, [safe = juce::Component::SafePointer<GeneratorPanel> (this), i]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->owner.algorithm = i;
+                safe->owner.layoutOverlays();  // Its parameters
+                safe->refresh();
+            });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&algorithmButton));
+    };
+    // Generate as many times as wanted: each replaces the sequence with a new one
+    generateButton.onTap = [this] { owner.generateSequence(); };
+    closeButton.onTap = [this] { owner.setGeneratorShown (false); };
+    for (auto* button : { &algorithmButton, &generateButton, &closeButton })
+        addAndMakeVisible (button);
+    refresh();
+}
+
+std::vector<ClipEditor::GeneratorPanel::Row*> ClipEditor::GeneratorPanel::visibleRows() const
+{
+    auto* self = const_cast<GeneratorPanel*> (this);
+    std::vector<Row*> rows { &self->lengthRow, &self->densityRow };
+    if (owner.algorithm == 1)
+        rows.push_back (&self->maxDurationRow);
+    return rows;
+}
+
+int ClipEditor::GeneratorPanel::getIdealHeight() const
+{
+    // Title, algorithm, the parameters and Generate
+    return 10 + 30 + 42 + (int) visibleRows().size() * 42 + 8 + 48 + 10;
+}
+
+void ClipEditor::GeneratorPanel::refresh()
+{
+    algorithmButton.setLabel (owner.algorithm == 0 ? "Rnd" : "Rnd+");
+    const auto colour = ShepherdColours::trackColour (owner.track);
+    generateButton.setLed (colour.darker (0.3f));
+    const auto rows = visibleRows();
+    for (auto* row : { &lengthRow, &densityRow, &maxDurationRow })
+    {
+        const bool visible = std::find (rows.begin(), rows.end(), row) != rows.end();
+        row->minus.setVisible (visible);
+        row->plus.setVisible (visible);
+    }
+    resized();
+    repaint();
+}
+
+void ClipEditor::GeneratorPanel::resized()
+{
+    auto b = getLocalBounds().reduced (10);
+    auto title = b.removeFromTop (30);
+    closeButton.setBounds (title.removeFromRight (64).withSizeKeepingCentre (64, 28));
+    auto algorithmRow = b.removeFromTop (42);
+    algorithmTitleArea = algorithmRow.removeFromLeft (110);
+    algorithmButton.setBounds (algorithmRow.reduced (0, 4));
+    for (auto* row : visibleRows())
+    {
+        row->area = b.removeFromTop (42);
+        auto controls = row->area;
+        row->plus.setBounds (controls.removeFromRight (40).reduced (0, 4));
+        controls.removeFromRight (4);
+        row->minus.setBounds (controls.removeFromRight (40).reduced (0, 4));
+    }
+    b.removeFromTop (8);
+    generateButton.setBounds (b.removeFromTop (48));
+}
+
+void ClipEditor::GeneratorPanel::paint (juce::Graphics& g)
+{
+    const auto colour = ShepherdColours::trackColour (owner.track);
+    auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (juce::Colour (0xf0181818));
+    g.fillRoundedRectangle (bounds, 8.0f);
+    g.setColour (colour.withAlpha (0.8f));
+    g.drawRoundedRectangle (bounds, 8.0f, 1.5f);
+    auto b = getLocalBounds().reduced (10);
+    g.setColour (ShepherdColours::white);
+    g.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
+    g.drawText ("Generator", b.removeFromTop (30), juce::Justification::centredLeft);
+    g.setColour (ShepherdColours::dimText);
+    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+    g.drawText ("ALGORITHM", algorithmTitleArea, juce::Justification::centredLeft);
+    for (auto* row : visibleRows())
+    {
+        auto area = row->area.withTrimmedRight (88);
+        g.setColour (ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawText (row->title.toUpperCase(), area.removeFromLeft (110), juce::Justification::centredLeft);
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
+        g.drawText (row->getValue(), area.reduced (4, 0), juce::Justification::centredRight, true);
+    }
 }
 
 void ClipEditor::zoom (double factor)
@@ -212,6 +337,15 @@ void ClipEditor::layoutOverlays()
     auto zoomArea = juce::Rectangle<int> (area.getRight() - 8 - 3 * 44, notesBottom - 8 - 36, 3 * 44, 36);
     for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
         button->setBounds (zoomArea.removeFromLeft (44).reduced (2, 0));
+    // The generator's panel: below its button, inside the piano roll
+    const bool generatorShown = mode == Mode::generator;
+    if (generatorShown)
+    {
+        const int width = 340;
+        const int x = juce::jlimit (area.getX() + 4, juce::jmax (area.getX() + 4, area.getRight() - width - 4), generateButton.getX());
+        generatorPanel.setBounds (x, area.getY() + 4, width, juce::jmin (generatorPanel.getIdealHeight(), area.getHeight() - 8));
+    }
+    generatorPanel.setVisible (generatorShown);
     const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator;
     auto controls = juce::Rectangle<int> (area.getX() + (int) PianoRoll::keyboardWidth + 8, notesBottom - 8 - 40, 3 * 160, 40);
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
@@ -678,6 +812,8 @@ void ClipEditor::update()
     bpmMultiplierButton.setLed (std::abs (info.bpmMultiplier - 1.0) > 0.0005 ? colour.darker (0.3f) : ShepherdColours::control);
     zoomFitButton.setLed (viewScale > 0.0 ? ShepherdColours::control : colour.darker (0.3f));
     layoutOverlays();
+    if (generatorPanel.isVisible())
+        generatorPanel.refresh();  // Also its values changed with the Push 2's knobs
     roll.repaint();
     repaint (getLocalBounds().removeFromTop (44));
 }

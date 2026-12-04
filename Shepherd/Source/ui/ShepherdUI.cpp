@@ -1424,29 +1424,19 @@ void ShepherdUI::knobTapped (int knob)
 
 std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
 {
-    // The selected track's instrument, whatever is open (the clip editor has its own controls; only its generator uses
-    // the knobs)
-    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
-        return sheet->getKnobs();
+    // The selected track's instrument, whatever is open (the clip editor has its own controls)
     return getInstrumentKnobs();
 }
 
 void ShepherdUI::appKnobIncrement (int knob, int increment)
 {
-    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
-        sheet->knobIncrement (knob, increment);
-    else
-        instrumentKnobIncrement (knob, increment);
+    instrumentKnobIncrement (knob, increment);
     update();
 }
 
-void ShepherdUI::appKnobTapped (int knob)
+void ShepherdUI::appKnobTapped (int)
 {
-    if (auto* editor = getClipEditor(); editor != nullptr && editor->usesAppKnobs())
-    {
-        sheet->knobTapped (knob);
-        update();
-    }
+    // The instrument's knobs: nothing on a tap
 }
 
 void ShepherdUI::undo()
@@ -2496,6 +2486,11 @@ void ShepherdUI::setUpDebugHooks()
             if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_NOTE", {}) == "1")
                 if (auto* editor = safe->getClipEditor())
                     editor->selectFirstNote();
+            // SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>: opens the generator (Rnd+) and generates n times
+            const int generations = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR", "-1").getIntValue();
+            if (generations >= 0)
+                if (auto* editor = safe->getClipEditor())
+                    editor->debugGenerate (generations);
         });
     const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
     if (trackPanel > 0)
