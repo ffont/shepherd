@@ -66,7 +66,7 @@ namespace TrackControllers
     {
         if (! controller.startsWith ("cc:"))
         {
-            engine.setControllerValue (track, controller, value);
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER, track, { controller, juce::String (value, 6) });
             return;
         }
         if (definitions == nullptr)

@@ -75,6 +75,7 @@
 #define ACTION_ADDRESS_TRACK_SET_MUTE "/track/setMute"
 #define ACTION_ADDRESS_TRACK_SET_SOLO "/track/setSolo"
 #define ACTION_ADDRESS_TRACK_SET_PARAMETER "/track/setParameter"              // Controller (param:, fx:, synth:), 0..1
+#define ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE "/track/setParameterPage"     // Effect uuid ("" for the instrument), page
 #define ACTION_ADDRESS_TRACK_ADD_EFFECT "/track/addEffect"                    // Type, plugin identifier (plugin); result: effect
 #define ACTION_ADDRESS_TRACK_REMOVE_EFFECT "/track/removeEffect"
 #define ACTION_ADDRESS_TRACK_MOVE_EFFECT "/track/moveEffect"                  // Effect uuid, delta

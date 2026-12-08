@@ -52,7 +52,7 @@ def all_commands(app):
         lambda: device.send_midi(FakeMidoMessage()), device.all_notes_off, lambda: device.load_preset(1, 2),
         lambda: device.set_notes_mapping([0, 1, 2]), lambda: device.set_control_change_mapping([3, 4]),
         app.state.toggle_shepherd_backend_debug_synth, app.state.send_controller_ready_message_to_backend,
-    ]
+    ] + [lambda call=call: call(app) for call, _ in TRACK_AUDIO_COMMANDS]
     for call in calls:
         call()
     assert len(sent(app)) == len(calls), 'every command sends one message'
@@ -74,6 +74,55 @@ def test_edit_sequence_actions_are_ones_the_backend_knows(app):
         if message.startswith('/clip/editSequence:'):
             data = json.loads(message.split(';', 2)[2])
             assert data['action'] in backend_actions, message
+
+
+T1 = 'track0000000000000000000000001'
+T2 = 'track0000000000000000000000002'
+FX1 = 'effect000000000000000000000001'
+
+# The track audio actions (instrument, mixer, parameters, effects), with the messages they send
+TRACK_AUDIO_COMMANDS = [
+    (lambda app: app.session.tracks[0].set_source('synth'), '/track/setSource:{};synth'.format(T1)),
+    (lambda app: app.session.tracks[0].set_instrument('AudioUnit:Synths/aumu,abcd,ABCD'),
+     '/track/setInstrument:{};AudioUnit:Synths/aumu,abcd,ABCD'.format(T1)),
+    (lambda app: app.session.tracks[0].set_instrument({'name': 'S', 'identifier': 'id1', 'is_instrument': True}),
+     '/track/setInstrument:{};id1'.format(T1)),
+    (lambda app: app.session.tracks[0].set_instrument_mpe(True), '/track/setInstrumentMpe:{};1'.format(T1)),
+    (lambda app: app.session.tracks[0].set_gain(-6.0), '/track/setGain:{};-6.0'.format(T1)),
+    (lambda app: app.session.tracks[0].set_pan(-0.5), '/track/setPan:{};-0.5'.format(T1)),
+    (lambda app: app.session.tracks[0].set_mute(True), '/track/setMute:{};1'.format(T1)),
+    (lambda app: app.session.tracks[0].set_solo(False), '/track/setSolo:{};0'.format(T1)),
+    (lambda app: app.session.tracks[0].set_parameter('synth:cutoff', 0.5),
+     '/track/setParameter:{};synth:cutoff;0.5'.format(T1)),
+    (lambda app: app.session.tracks[0].set_parameter_page(2), '/track/setParameterPage:{};;2'.format(T1)),
+    (lambda app: app.session.tracks[0].add_effect('delay'), '/track/addEffect:{};delay'.format(T1)),
+    (lambda app: app.session.tracks[0].add_effect('plugin', 'id2'), '/track/addEffect:{};plugin;id2'.format(T1)),
+    (lambda app: app.session.tracks[0].set_master_knob(3, 'synth:decay'),
+     '/track/setMasterKnob:{};3;synth:decay'.format(T1)),
+    (lambda app: app.session.tracks[0].set_master_knob(3, None), '/track/setMasterKnob:{};3;'.format(T1)),
+    (lambda app: app.session.tracks[0].set_master_knob_name(0, 'Att'), '/track/setMasterKnobName:{};0;Att'.format(T1)),
+    (lambda app: app.session.tracks[0].reset_master_knobs(), '/track/resetMasterKnobs:{};'.format(T1)),
+    (lambda app: app.session.tracks[0].reset_master_knobs(['synth:attack', 'synth:decay']),
+     '/track/resetMasterKnobs:{};synth:attack|synth:decay'.format(T1)),
+    (lambda app: app.session.tracks[1].set_audio_input('1-2'), '/track/setAudioInput:{};1-2'.format(T2)),
+    (lambda app: app.session.tracks[1].set_audio_record_mode('overdub'),
+     '/track/setAudioRecordMode:{};overdub'.format(T2)),
+    (lambda app: app.session.tracks[1].audio.effects[0].remove(), '/track/removeEffect:{};{}'.format(T2, FX1)),
+    (lambda app: app.session.tracks[1].audio.effects[0].move(1), '/track/moveEffect:{};{};1'.format(T2, FX1)),
+    (lambda app: app.session.tracks[1].audio.effects[0].set_bypassed(True),
+     '/track/setEffectBypassed:{};{};1'.format(T2, FX1)),
+    (lambda app: app.session.tracks[1].audio.effects[0].set_parameter('cutoff', 0.25),
+     '/track/setParameter:{};fx:{}:cutoff;0.25'.format(T2, FX1)),
+    (lambda app: app.session.tracks[1].audio.effects[0].set_parameter_page(1),
+     '/track/setParameterPage:{};{};1'.format(T2, FX1)),
+    (lambda app: app.session.set_master_gain(-2.5), '/session/setMasterGain:-2.5'),
+]
+
+
+@pytest.mark.parametrize('command,expected', TRACK_AUDIO_COMMANDS)
+def test_track_audio_messages(app, command, expected):
+    command(app)
+    assert sent(app) == [expected]
 
 
 @pytest.mark.parametrize('command,expected', [

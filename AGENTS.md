@@ -115,7 +115,9 @@ the full state is sent on `/get_state`; a reordered child is `movedChild` (paren
 wants the result of an action sends it as `#<id> /address:params`: it gets `/actionResult:<id>;<ok|error|started>;
 <error text>;<result JSON>` (e.g. `{"event": "<uuid>"}`), on its connection only and after the state updates the
 action caused. Long actions (freezing, loading plugins or audio files, the audio device) answer `started` and then
-again with the same id when they finish. `performAction` returns an `ActionResult` (`Source/ActionResult.h`). Keep pyshepherd
+again with the same id when they finish. `performAction` returns an `ActionResult` (`Source/ActionResult.h`). The track audio actions (`/track/setGain`,
+`/track/addEffect`...) are handled by `TrackAudioEngine` (`TrackAudioEngineActions.cpp`), which registers its handler
+with the Sequencer; the UI calls them with `TrackAudioEngine::performTrackAction`. Keep pyshepherd
 in step when the state or the actions change.
 
 ## Debug hooks (environment variables, macOS)

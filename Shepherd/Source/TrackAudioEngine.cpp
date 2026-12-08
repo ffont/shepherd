@@ -600,11 +600,19 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
     };
     rebuild();
     startTimerHz (50);  // Parameter automation (the rest every 5th tick)
+    sequencer.setAudioActionHandler ([this] (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
+    {
+        return performAction (action, parameters, std::move (onFinished));
+    });
 }
 
 TrackAudioEngine::~TrackAudioEngine()
 {
     stopTimer();
+    sequencer.setAudioActionHandler (nullptr);
+    for (auto& completion : pendingCompletions)
+        completion.onFinished (ActionResult::fail ("The audio engine was closed"));
+    pendingCompletions.clear();
     audioLoader.removeAllJobs (true, 10000);
     state.removeListener (this);
     sequencer.onSessionRestored = nullptr;
@@ -2060,6 +2068,8 @@ void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
 
 void TrackAudioEngine::timerCallback()
 {
+    if (! pendingCompletions.empty())
+        checkPendingCompletions();
     playAutomation();
     updateAudioTakes();
     if (++timerTicks % 5 != 0)

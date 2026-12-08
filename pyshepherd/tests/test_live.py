@@ -235,3 +235,57 @@ def test_updates_keep_the_state_in_sync(live):
             clip.set_length(length)
         live.wait_for(lambda: not clip.sequence_events and clip.clip_length_in_beats == length,
                       what='the clip to be as it was')
+
+
+# With a connected app, whose methods wait for Shepherd's replies
+
+@pytest.fixture
+def connected():
+    from pyshepherd import pyshepherd as ps
+    app = ps.ShepherdBackendControllerApp(ws_port=PORT, verbose_level=0)
+    try:
+        app.wait_for_state(timeout=TIMEOUT)
+        yield app
+    finally:
+        app.disconnect()
+
+
+def test_errors_of_actions(connected):
+    from pyshepherd import pyshepherd as ps
+    track = connected.session.tracks[0]
+    with pytest.raises(ps.ShepherdActionError, match='Unknown effect type'):
+        track.add_effect('not-an-effect')
+    with pytest.raises(ps.ShepherdActionError, match='No instrument plugin'):
+        track.set_instrument('No such plugin')
+    with pytest.raises(ps.ShepherdActionError, match='No session named'):
+        connected.session.load('No such session 1234')
+
+
+def test_track_mixer_and_effects(connected):
+    track = connected.session.tracks[0]
+    audio = track.audio
+    old_gain, old_pan, old_source = getattr(audio, 'gain', 0.0), getattr(audio, 'pan', 0.0), audio.source
+    try:
+        track.set_gain(-7.5)
+        assert track.audio.gain == -7.5
+        track.set_pan(0.5)
+        assert track.audio.pan == 0.5
+        delay = track.add_effect('delay')
+        assert delay is track.audio.effects[-1] and delay.effect_type == 'delay'
+        delay.set_bypassed(True)
+        assert delay.bypassed is True
+        reverb = track.add_effect('reverb')
+        reverb.move(-1)
+        assert track.audio.effects.index(reverb) == track.audio.effects.index(delay) - 1
+        reverb.set_parameter('mix', 1.0)
+        assert float(getattr(reverb, 'mix')) == pytest.approx(100.0, abs=0.5)  # 0..1 is the whole range (%)
+        delay.remove()
+        reverb.remove()
+        assert delay not in track.audio.effects and reverb not in track.audio.effects
+        track.set_source('synth')
+        track.set_parameter('synth:sustain', 0.25)
+        assert float(track.audio.synth_sustain) == pytest.approx(0.25, abs=0.01)
+    finally:
+        track.set_gain(old_gain)
+        track.set_pan(old_pan)
+        track.set_source(old_source)

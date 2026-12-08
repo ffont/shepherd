@@ -1,0 +1,323 @@
+/*
+  ==============================================================================
+
+    TrackAudioEngineActions.cpp
+
+    The audio engine's actions (see Sequencer::performAction): the /track/...
+    actions of a track's audio (source, instrument, mixer, parameters,
+    effects, master knobs, audio input) and /session/setMasterGain. The UI and
+    API clients both call them. Actions that load a plugin answer "started"
+    and finish when it has loaded (checked by the timer).
+
+  ==============================================================================
+*/
+
+#include "TrackAudioEngine.h"
+
+namespace
+{
+    bool isNumber (const juce::String& text)
+    {
+        return text.trim().isNotEmpty() && text.trim().containsOnly ("0123456789.-+eE");
+    }
+
+    bool isBoolean (const juce::String& text)
+    {
+        return text == "0" || text == "1";
+    }
+}
+
+ActionResult TrackAudioEngine::performTrackAction (const juce::String& action, int trackIndex, juce::StringArray parameters)
+{
+    parameters.insert (0, getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
+    return performUiAction (action, parameters);
+}
+
+ActionResult TrackAudioEngine::performUiAction (const juce::String& action, const juce::StringArray& parameters)
+{
+    auto result = sequencer.performAction (action, parameters);
+    if (result.isError() && onMessage != nullptr)
+        onMessage (result.error);
+    return result;
+}
+
+float TrackAudioEngine::normalisedValueOf (const EffectParameterSpec& spec, float value)
+{
+    if (! spec.choices.isEmpty())
+        return spec.choices.size() > 1 ? juce::jlimit (0.0f, 1.0f, value / (float) (spec.choices.size() - 1)) : 0.0f;
+    return rangeFor (spec).convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value));
+}
+
+float TrackAudioEngine::normalisedValueOf (int trackIndex, const juce::String& controller, float value)
+{
+    std::vector<EffectParameterSpec> specs;
+    juce::String id;
+    if (controller.startsWith ("synth:"))
+    {
+        specs = TestSynthSpec::getParameters();
+        id = controller.substring (6);
+    }
+    else if (controller.startsWith ("fx:"))
+    {
+        const auto rest = controller.substring (3);
+        const auto effect = getEffectState (trackIndex, rest.upToFirstOccurrenceOf (":", false, false));
+        specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
+        id = rest.fromFirstOccurrenceOf (":", false, false);
+    }
+    for (const auto& spec : specs)
+        if (spec.id == id)
+            return normalisedValueOf (spec, value);
+    return value;
+}
+
+ActionResult TrackAudioEngine::setParameterAction (int trackIndex, const juce::String& controller, float value)
+{
+    return performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER, trackIndex, { controller, juce::String (normalisedValueOf (trackIndex, controller, value), 6) });
+}
+
+std::optional<juce::PluginDescription> TrackAudioEngine::findPlugin (const juce::String& identifierOrName, bool instrument) const
+{
+    const auto& plugins = instrument ? instrumentPlugins : effectPlugins;
+    for (const auto& description : plugins)
+        if (description.createIdentifierString() == identifierOrName)
+            return description;
+    for (const auto& description : plugins)
+        if (description.name == identifierOrName)
+            return description;
+    return std::nullopt;
+}
+
+void TrackAudioEngine::finishWhenPluginLoaded (std::function<std::shared_ptr<PluginSlot>()> getSlot, juce::var result, ActionCompletion onFinished)
+{
+    if (onFinished == nullptr)
+        return;
+    pendingCompletions.push_back ({ [getSlot = std::move (getSlot), result]() -> std::optional<ActionResult>
+    {
+        const auto slot = getSlot();
+        if (slot == nullptr || slot->loading)
+            return std::nullopt;
+        if (slot->instance == nullptr)
+            return ActionResult::fail (slot->error.isNotEmpty() ? slot->error : "The plugin could not be loaded");
+        return ActionResult::ok (result);
+    }, std::move (onFinished), juce::Time::getMillisecondCounterHiRes() + 120000.0 });
+}
+
+void TrackAudioEngine::checkPendingCompletions()
+{
+    // Completions may add others (or the engine may be gone after one), so take them out first
+    auto pending = std::move (pendingCompletions);
+    pendingCompletions.clear();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    std::vector<std::pair<ActionCompletion, ActionResult>> finished;
+    for (auto& completion : pending)
+    {
+        if (auto result = completion.check())
+            finished.emplace_back (std::move (completion.onFinished), *result);
+        else if (now > completion.deadline)
+            finished.emplace_back (std::move (completion.onFinished), ActionResult::fail ("The action did not finish in time"));
+        else
+            pendingCompletions.push_back (std::move (completion));
+    }
+    for (auto& [onFinished, result] : finished)
+        onFinished (result);
+}
+
+std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
+{
+    if (action == ACTION_ADDRESS_SESSION_SET_MASTER_GAIN)
+    {
+        if (parameters.size() < 1 || ! isNumber (parameters[0]))
+            return ActionResult::fail ("Missing the gain (dB)");
+        setMasterGain (parameters[0].getFloatValue());
+        return ActionResult::ok();
+    }
+
+    static const juce::StringArray trackActions {
+        ACTION_ADDRESS_TRACK_SET_SOURCE, ACTION_ADDRESS_TRACK_SET_INSTRUMENT, ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE,
+        ACTION_ADDRESS_TRACK_SET_GAIN, ACTION_ADDRESS_TRACK_SET_PAN, ACTION_ADDRESS_TRACK_SET_MUTE, ACTION_ADDRESS_TRACK_SET_SOLO,
+        ACTION_ADDRESS_TRACK_SET_PARAMETER, ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, ACTION_ADDRESS_TRACK_ADD_EFFECT,
+        ACTION_ADDRESS_TRACK_REMOVE_EFFECT, ACTION_ADDRESS_TRACK_MOVE_EFFECT, ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED,
+        ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS,
+        ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE };
+    if (! trackActions.contains (action))
+        return std::nullopt;
+
+    if (parameters.size() < 1)
+        return ActionResult::fail ("Missing the track");
+    const int track = sequencer.getTrackIndexWithUUID (parameters[0]);
+    if (track < 0)
+        return ActionResult::fail ("No track with uuid " + parameters[0]);
+    auto need = [&parameters] (int count, const juce::String& what) -> std::optional<ActionResult>
+    {
+        if (parameters.size() < count + 1)
+            return ActionResult::fail ("Missing " + what);
+        return std::nullopt;
+    };
+    auto effectOf = [this, track, &parameters]() -> std::optional<ActionResult>
+    {
+        if (parameters.size() < 2)
+            return ActionResult::fail ("Missing the effect");
+        if (! getEffectState (track, parameters[1]).isValid())
+            return ActionResult::fail ("No effect with uuid " + parameters[1]);
+        return std::nullopt;
+    };
+    const auto trackUuid = parameters[0];
+
+    if (action == ACTION_ADDRESS_TRACK_SET_SOURCE)
+    {
+        if (auto error = need (1, "the source")) return error;
+        if (! juce::StringArray { "none", "device", "plugin", "synth", "audio" }.contains (parameters[1]))
+            return ActionResult::fail ("Unknown source: " + parameters[1] + " (none, device, plugin, synth or audio)");
+        setSource (track, parameters[1]);
+        if (parameters[1] == "plugin" && getTrackAudioState (track).getProperty (TrackAudioIDs::pluginDescription).toString().isNotEmpty() && onFinished != nullptr)
+        {
+            finishWhenPluginLoaded ([this, trackUuid] { return getInstrumentSlot (sequencer.getTrackIndexWithUUID (trackUuid)); }, {}, std::move (onFinished));
+            return ActionResult::started();
+        }
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_INSTRUMENT)
+    {
+        if (auto error = need (1, "the plugin")) return error;
+        const auto description = findPlugin (parameters[1], true);
+        if (! description)
+            return ActionResult::fail ("No instrument plugin " + parameters[1]);
+        setInstrument (track, *description);
+        if (onFinished == nullptr)
+            return ActionResult::ok();
+        finishWhenPluginLoaded ([this, trackUuid] { return getInstrumentSlot (sequencer.getTrackIndexWithUUID (trackUuid)); }, {}, std::move (onFinished));
+        return ActionResult::started();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE || action == ACTION_ADDRESS_TRACK_SET_MUTE || action == ACTION_ADDRESS_TRACK_SET_SOLO)
+    {
+        if (parameters.size() < 2 || ! isBoolean (parameters[1]))
+            return ActionResult::fail ("Missing 0 or 1");
+        const bool on = parameters[1] == "1";
+        if (action == ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE) setInstrumentMpe (track, on);
+        else if (action == ACTION_ADDRESS_TRACK_SET_MUTE) setMute (track, on);
+        else setSolo (track, on);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_GAIN || action == ACTION_ADDRESS_TRACK_SET_PAN)
+    {
+        if (parameters.size() < 2 || ! isNumber (parameters[1]))
+            return ActionResult::fail (action == ACTION_ADDRESS_TRACK_SET_GAIN ? "Missing the gain (dB)" : "Missing the pan (-1..1)");
+        if (action == ACTION_ADDRESS_TRACK_SET_GAIN) setGain (track, parameters[1].getFloatValue());
+        else setPan (track, parameters[1].getFloatValue());
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_PARAMETER)
+    {
+        if (parameters.size() < 3 || ! isNumber (parameters[2]))
+            return ActionResult::fail ("Missing the controller and its value (0..1)");
+        const auto controller = parameters[1];
+        const float value = juce::jlimit (0.0f, 1.0f, parameters[2].getFloatValue());
+        if (controller.startsWith ("cc:"))
+        {
+            if (setExternalController == nullptr || ! setExternalController (track, controller, value))
+                return ActionResult::fail ("The track has no device definition with " + controller);
+            return ActionResult::ok();
+        }
+        if (! getControllerInfo (track, controller).valid)
+            return ActionResult::fail ("The track has no parameter " + controller);
+        setControllerValue (track, controller, value);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE)
+    {
+        if (parameters.size() < 3 || ! isNumber (parameters[2]))
+            return ActionResult::fail ("Missing the effect (empty for the instrument) and the page");
+        if (parameters[1].isNotEmpty() && ! getEffectState (track, parameters[1]).isValid())
+            return ActionResult::fail ("No effect with uuid " + parameters[1]);
+        setPluginParameterPage (track, parameters[1], parameters[2].getIntValue());
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_ADD_EFFECT)
+    {
+        if (auto error = need (1, "the effect type")) return error;
+        const auto type = parameters[1];
+        if (type == "plugin")
+        {
+            if (auto error = need (2, "the plugin")) return error;
+            const auto description = findPlugin (parameters[2], false);
+            if (! description)
+                return ActionResult::fail ("No effect plugin " + parameters[2]);
+            const auto uuid = addEffect (track, type, &*description);
+            const auto result = ActionResult::object ("effect", uuid);
+            if (onFinished == nullptr)
+                return ActionResult::ok (result);
+            finishWhenPluginLoaded ([this, trackUuid, uuid] { return getEffectPluginSlot (sequencer.getTrackIndexWithUUID (trackUuid), uuid); }, result, std::move (onFinished));
+            return ActionResult::started();
+        }
+        if (! BuiltInEffects::getTypes().contains (type))
+            return ActionResult::fail ("Unknown effect type: " + type + " (" + BuiltInEffects::getTypes().joinIntoString (", ") + " or plugin)");
+        return ActionResult::ok (ActionResult::object ("effect", addEffect (track, type)));
+    }
+    if (action == ACTION_ADDRESS_TRACK_REMOVE_EFFECT)
+    {
+        if (auto error = effectOf()) return error;
+        removeEffect (track, parameters[1]);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_MOVE_EFFECT)
+    {
+        if (auto error = effectOf()) return error;
+        if (parameters.size() < 3 || ! isNumber (parameters[2]))
+            return ActionResult::fail ("Missing how many places to move it");
+        moveEffect (track, parameters[1], parameters[2].getIntValue());
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED)
+    {
+        if (auto error = effectOf()) return error;
+        if (parameters.size() < 3 || ! isBoolean (parameters[2]))
+            return ActionResult::fail ("Missing 0 or 1");
+        setEffectBypassed (track, parameters[1], parameters[2] == "1");
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_MASTER_KNOB || action == ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME)
+    {
+        if (parameters.size() < 2 || ! isNumber (parameters[1]) || ! juce::isPositiveAndBelow (parameters[1].getIntValue(), 8))
+            return ActionResult::fail ("Missing the knob (0..7)");
+        const int knob = parameters[1].getIntValue();
+        const auto value = parameters.size() > 2 ? parameters[2] : juce::String();
+        if (action == ACTION_ADDRESS_TRACK_SET_MASTER_KNOB)
+        {
+            if (value.isNotEmpty() && ! value.startsWith ("cc:") && ! getControllerInfo (track, value).valid)
+                return ActionResult::fail ("The track has no parameter " + value);
+            setMasterKnob (track, knob, value);
+        }
+        else
+        {
+            setMasterKnobName (track, knob, value);
+        }
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS)
+    {
+        juce::StringArray controllers;
+        if (parameters.size() > 1 && parameters[1].isNotEmpty())
+            controllers.addTokens (parameters[1], "|", "");
+        else
+            controllers = getDefaultMasterControllersForTrack != nullptr ? getDefaultMasterControllersForTrack (track) : getDefaultMasterControllers (track);
+        resetMasterKnobs (track, controllers, getMasterKnobsSignatureForTrack != nullptr ? getMasterKnobsSignatureForTrack (track) : juce::String());
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT)
+    {
+        // "" (the device's), "none", or channels from 1: "1", "1-2"
+        const auto channels = parameters.size() > 1 ? parameters[1] : juce::String();
+        if (channels.isNotEmpty() && channels != "none" && ! channels.containsOnly ("0123456789-"))
+            return ActionResult::fail ("Unknown audio input: " + channels + " (\"\", none, 1, 1-2...)");
+        setAudioInput (track, channels);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE)
+    {
+        if (parameters.size() < 2 || (parameters[1] != "replace" && parameters[1] != "overdub"))
+            return ActionResult::fail ("Missing the mode (replace or overdub)");
+        setAudioRecordMode (track, parameters[1]);
+        return ActionResult::ok();
+    }
+    return std::nullopt;
+}

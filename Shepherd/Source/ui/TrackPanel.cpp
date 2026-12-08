@@ -436,11 +436,11 @@ void TrackPanel::rebuildCards()
             button->setLabelColour (on ? ShepherdColours::black : ShepherdColours::white);
             return button;
         };
-        auto* noneButton = card->add (makeButton ("None", [this] { engine.setSource (track, "none"); }));
-        auto* deviceButton = card->add (makeButton ("Device", [this] { engine.setSource (track, "device"); }));
-        auto* pluginButton = card->add (makeButton ("Plugin", [this] { engine.setSource (track, "plugin"); }));
-        auto* synthButton = card->add (makeButton ("Test synth", [this] { engine.setSource (track, "synth"); }));
-        auto* audioButton = card->add (makeButton ("Audio", [this] { engine.setSource (track, "audio"); }));
+        auto* noneButton = card->add (makeButton ("None", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "none" }); }));
+        auto* deviceButton = card->add (makeButton ("Device", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "device" }); }));
+        auto* pluginButton = card->add (makeButton ("Plugin", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "plugin" }); }));
+        auto* synthButton = card->add (makeButton ("Test synth", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" }); }));
+        auto* audioButton = card->add (makeButton ("Audio", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "audio" }); }));
         noneButton->setLed (useNone ? colour.darker (0.2f) : ShepherdColours::control);
         deviceButton->setLed (! usePlugin && ! useTestSynth && ! useAudio && ! useNone ? colour.darker (0.2f) : ShepherdColours::control);
         pluginButton->setLed (usePlugin ? colour.darker (0.2f) : ShepherdColours::control);
@@ -484,7 +484,7 @@ void TrackPanel::rebuildCards()
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), value]
                 {
                     if (safe != nullptr)
-                        engine.setAudioInput (track, value);
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, track, { value });
                 });
             };
             rows.push_back (inputs);
@@ -495,7 +495,7 @@ void TrackPanel::rebuildCards()
             mode->addItem ("Replace it", 1);
             mode->addItem ("Overdub (add to it)", 2);
             mode->setSelectedId (engine.getAudioRecordMode (track) == "overdub" ? 2 : 1, juce::dontSendNotification);
-            mode->onChange = [this, mode] { engine.setAudioRecordMode (track, mode->getSelectedId() == 2 ? "overdub" : "replace"); };
+            mode->onChange = [this, mode] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE, track, { mode->getSelectedId() == 2 ? "overdub" : "replace" }); };
             rows.push_back (mode);
         }
         else if (useTestSynth)
@@ -507,7 +507,7 @@ void TrackPanel::rebuildCards()
                 const bool mpe = engine.getTestSynthParameter (track, "mpe") > 0.5f;
                 rowButtons.push_back ({ description, makeMpeButton (mpe, [this, mpe]
                 {
-                    engine.setTestSynthParameter (track, "mpe", mpe ? 0.0f : 1.0f);
+                    engine.setParameterAction (track, "synth:mpe", mpe ? 0.0f : 1.0f);
                     if (notify)
                         notify (juce::String ("Test Synth: ") + (mpe ? "standard MIDI" : "MPE"));
                     rebuildCards();
@@ -533,7 +533,7 @@ void TrackPanel::rebuildCards()
                 slider->setValue (engine.getTestSynthParameter (track, spec.id), juce::dontSendNotification);
                 slider->updateText();
                 const auto id = spec.id;
-                slider->onValueChange = [this, slider, id] { engine.setTestSynthParameter (track, id, (float) slider->getValue()); };
+                slider->onValueChange = [this, slider, id] { engine.setParameterAction (track, "synth:" + id, (float) slider->getValue()); };
                 auto* label = card->add (makeLabel (spec.name + knobSuffix ("synth:" + spec.id), 11.0f));
                 label->setJustificationType (juce::Justification::centred);
                 parameterKnobs.push_back ({ slider, label });
@@ -616,7 +616,7 @@ void TrackPanel::rebuildCards()
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), value]
                 {
                     if (safe != nullptr)
-                        engine.setAudioInput (track, value);
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, track, { value });
                 });
             };
             rows.push_back (inputs);
@@ -735,7 +735,7 @@ void TrackPanel::rebuildCards()
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), index]
                 {
                     if (safe != nullptr && juce::isPositiveAndBelow (index, (int) engine.getInstrumentPlugins().size()))
-                        engine.setInstrument (track, engine.getInstrumentPlugins()[(size_t) index]);
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { engine.getInstrumentPlugins()[(size_t) index].createIdentifierString() });
                 });
             };
             rows.push_back (plugins);
@@ -744,7 +744,7 @@ void TrackPanel::rebuildCards()
                 const bool mpe = engine.getInstrumentMpe (track);
                 rowButtons.push_back ({ plugins, makeMpeButton (mpe, [this, mpe]
                 {
-                    engine.setInstrumentMpe (track, ! mpe);
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE, track, { mpe ? "0" : "1" });
                     if (notify)
                         notify (juce::String ("Instrument: ") + (mpe ? "standard MIDI" : "MPE"));
                     rebuildCards();
@@ -859,9 +859,9 @@ void TrackPanel::rebuildCards()
         int width = type == "plugin" ? 230 : type == "eq" ? 400 : juce::jmax (270, 20 + 84 * (int) specs.size());
         auto* card = cards.add (new Card (name.toUpperCase(), colour, width));
         card->dimmed = bypassed;
-        auto* left = card->add (makeButton ("<", [this, uuid] { engine.moveEffect (track, uuid, -1); }));
-        auto* right = card->add (makeButton (">", [this, uuid] { engine.moveEffect (track, uuid, 1); }));
-        auto* bypass = card->add (makeButton (bypassed ? "Off" : "On", [this, uuid, bypassed] { engine.setEffectBypassed (track, uuid, ! bypassed); }));
+        auto* left = card->add (makeButton ("<", [this, uuid] { engine.performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, "-1" }); }));
+        auto* right = card->add (makeButton (">", [this, uuid] { engine.performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, "1" }); }));
+        auto* bypass = card->add (makeButton (bypassed ? "Off" : "On", [this, uuid, bypassed] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { uuid, bypassed ? "0" : "1" }); }));
         bypass->setLed (bypassed ? ShepherdColours::control : colour.darker (0.2f));
         auto* remove = card->add (makeButton ("X", [this, uuid, slot]
         {
@@ -870,7 +870,7 @@ void TrackPanel::rebuildCards()
             juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), uuid]
             {
                 if (safe != nullptr)
-                    engine.removeEffect (track, uuid);
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_EFFECT, track, { uuid });
             });
         }));
         std::vector<std::pair<juce::Component*, juce::Label*>> controls;
@@ -963,9 +963,9 @@ void TrackPanel::rebuildCards()
             eq->onBandSelected = selectBand;
             eq->onBandChanged = [this, uuid, specs] (int b, EqVisualization::Band values)
             {
-                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3)].id, values.frequency);
-                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3 + 1)].id, values.gain);
-                engine.setEffectParameter (track, uuid, specs[(size_t) (b * 3 + 2)].id, values.q);
+                engine.setParameterAction (track, "fx:" + uuid + ":" + specs[(size_t) (b * 3)].id, values.frequency);
+                engine.setParameterAction (track, "fx:" + uuid + ":" + specs[(size_t) (b * 3 + 1)].id, values.gain);
+                engine.setParameterAction (track, "fx:" + uuid + ":" + specs[(size_t) (b * 3 + 2)].id, values.q);
             };
             refreshVisualization = [eq, effect, specs]
             {
@@ -988,7 +988,7 @@ void TrackPanel::rebuildCards()
                     auto* box = card->add (std::make_unique<juce::ComboBox>());
                     box->addItemList (spec.choices, 1);
                     box->setSelectedId (juce::roundToInt (value) + 1, juce::dontSendNotification);
-                    box->onChange = [this, box, uuid, id = spec.id] { engine.setEffectParameter (track, uuid, id, (float) (box->getSelectedId() - 1)); };
+                    box->onChange = [this, box, uuid, id = spec.id] { engine.setParameterAction (track, "fx:" + uuid + ":" + id, (float) (box->getSelectedId() - 1)); };
                     controls.push_back ({ box, card->add (makeLabel (spec.name, 12.0f)) });
                     controls.back().second->setJustificationType (juce::Justification::centred);
                 }
@@ -1123,7 +1123,7 @@ void TrackPanel::rebuildCards()
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]
                 {
                     if (safe != nullptr)
-                        engine.addEffect (track, type);
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
                 });
             })));
         auto* pluginButton = card->add (makeButton ("Plugin...", {}));
@@ -1139,7 +1139,7 @@ void TrackPanel::rebuildCards()
                 menu.addItem (pluginLabel (description), [this, safe = juce::Component::SafePointer<TrackPanel> (this), description]
                 {
                     if (safe != nullptr)
-                        engine.addEffect (track, "plugin", &description);
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { "plugin", description.createIdentifierString() });
                 });
             }
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pluginButton).withParentComponent (getTopLevelComponent()));
@@ -1193,12 +1193,9 @@ std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParamet
         slider->setValue (parameter->getValue(), juce::dontSendNotification);
         slider->updateText();
         slider->setDoubleClickReturnValue (true, parameter->getDefaultValue());
-        slider->onDragStart = [parameter] { parameter->beginChangeGesture(); };
-        slider->onDragEnd = [parameter] { parameter->endChangeGesture(); };
-        slider->onValueChange = [this, parameter, slider, controller]
+        slider->onValueChange = [this, slider, controller]
         {
-            parameter->setValueNotifyingHost ((float) slider->getValue());
-            engine.parameterChangedByUser (track, controller, (float) slider->getValue());
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER, track, { controller, juce::String (slider->getValue(), 6) });
         };
         auto* label = card.add (makeLabel (parameter->getName (20) + knobSuffix (controller), 11.0f));
         label->setJustificationType (juce::Justification::centred);
@@ -1277,7 +1274,7 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
         menu.addItem ("Knob " + juce::String (k + 1) + (assignedName.isNotEmpty() && k != current ? "  (replaces " + assignedName + ")" : juce::String()),
                       true, k == current, [this, controller, k, name = info.name]
                       {
-                          engine.setMasterKnob (track, k, controller);
+                          engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (k), controller });
                           if (notify)
                               notify ("Master knob " + juce::String (k + 1) + ": " + name);
                           rebuildCards();
@@ -1288,7 +1285,7 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
         menu.addSeparator();
         menu.addItem ("Unassign from knob " + juce::String (current + 1), [this, current]
         {
-            engine.setMasterKnob (track, current, {});
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (current), "" });
             rebuildCards();
         });
     }
@@ -1309,7 +1306,7 @@ juce::Component* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot
         {
             if (safe == nullptr)
                 return;
-            engine.setPluginParameterPage (track, effectUuid, page);
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, track, { effectUuid, juce::String (page) });
             rebuildCards();
         }));
 }
@@ -1356,7 +1353,7 @@ void TrackPanel::update()
 
 void TrackPanel::sliderValueChanged (juce::Slider* slider)
 {
-    engine.setEffectParameter (track, slider->getProperties()["effect"].toString(), slider->getProperties()["parameter"].toString(), (float) slider->getValue());
+    engine.setParameterAction (track, "fx:" + slider->getProperties()["effect"].toString() + ":" + slider->getProperties()["parameter"].toString(), (float) slider->getValue());
 }
 
 void TrackPanel::paint (juce::Graphics& g)

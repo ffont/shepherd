@@ -317,9 +317,44 @@ public:
 
     std::function<void (const juce::String&)> onMessage;  // Errors and notifications for the UI
 
+    /** Performs a /track/... action of the track (Sequencer::performAction, with the track's uuid first), as the UI
+        changes the session. Errors go to onMessage. */
+    ActionResult performTrackAction (const juce::String& action, int trackIndex, juce::StringArray parameters = {});
+    /** The same for other actions (e.g. /session/setMasterGain). */
+    ActionResult performUiAction (const juce::String& action, const juce::StringArray& parameters = {});
+
+    /** The value (0..1) of a built-in effect's or the test synth's parameter, for /track/setParameter. */
+    static float normalisedValueOf (const EffectParameterSpec& spec, float value);
+    /** The same for a controller of the track ("synth:<id>", "fx:<uuid>:<id>" of a built-in effect); other
+        controllers' values are already 0..1. */
+    float normalisedValueOf (int trackIndex, const juce::String& controller, float value);
+    /** Sets a parameter from a value in its own range (e.g. Hz), with /track/setParameter. */
+    ActionResult setParameterAction (int trackIndex, const juce::String& controller, float value);
+    /** An installed plugin by its identifier (PluginDescription::createIdentifierString) or its name. */
+    std::optional<juce::PluginDescription> findPlugin (const juce::String& identifierOrName, bool instrument) const;
+
+    // Set by the UI, which knows the device definitions: the first 8 parameters of a track and what they start from
+    // (see TrackControllers), for /track/resetMasterKnobs, and setting a "cc:<n>" parameter of the track's device.
+    std::function<juce::StringArray (int)> getDefaultMasterControllersForTrack;
+    std::function<juce::String (int)> getMasterKnobsSignatureForTrack;
+    std::function<bool (int, const juce::String&, float)> setExternalController;
+
 private:
     struct TrackRender;
     class TestSynth;
+
+    /** The actions of the engine (TrackAudioEngineActions.cpp), registered with the Sequencer. */
+    std::optional<ActionResult> performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished);
+    /** Long actions: their completion is called (by the timer) when check gives a result. */
+    struct PendingCompletion
+    {
+        std::function<std::optional<ActionResult>()> check;
+        ActionCompletion onFinished;
+        double deadline;
+    };
+    std::vector<PendingCompletion> pendingCompletions;
+    void finishWhenPluginLoaded (std::function<std::shared_ptr<PluginSlot>()> getSlot, juce::var result, ActionCompletion onFinished);
+    void checkPendingCompletions();
 
     void rebuild();
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;

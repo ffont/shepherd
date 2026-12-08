@@ -161,6 +161,11 @@ class StaleObjectError(Exception):
     """An object of a session that is no longer loaded (after Session.new or Session.load): use the new session's."""
 
 
+def _plugin_identifier(plugin):
+    """A plugin's identifier: from a plugin dict (State.get_plugins), or the string (an identifier or a name)."""
+    return plugin['identifier'] if isinstance(plugin, dict) else str(plugin)
+
+
 class BaseShepherdClass(object):
     """The objects of Shepherd's state. Their methods that send an action wait for Shepherd's reply (see
     StateSynchronizer.send_msg_to_app): when they return, the local state shows the change, methods that create
@@ -412,6 +417,9 @@ class Session(BaseShepherdClass):
     def set_fixed_velocity(self, velocity, wait=True):
         return self._send_msg_to_app('/settings/fixedVelocity', [velocity], wait=wait)
 
+    def set_master_gain(self, decibels, wait=True):
+        return self._send_msg_to_app('/session/setMasterGain', [decibels], wait=wait)
+
     def set_record_automation_on_off(self, wait=True):
         return self._send_msg_to_app('/settings/toggleRecordAutomation', [], wait=wait)
         
@@ -455,6 +463,75 @@ class Track(BaseShepherdClass):
 
     def set_output_hardware_device(self, device_name, wait=True):
         return self._send_msg_to_app('/track/setOutputHardwareDevice', [self.uuid, device_name], wait=wait)
+
+    # The track's audio (its instrument, mixer, parameters and effects: see Track.audio)
+
+    def _track_action(self, address, values, wait=True):
+        return self._send_msg_to_app(address, [self.uuid] + list(values), wait=wait)
+
+    def set_source(self, source, wait=True):
+        """What the track plays: 'none', 'device' (its MIDI output device), 'plugin' (its instrument plugin), 'synth'
+        (the test synth) or 'audio' (audio clips). Waits for the plugin to load with 'plugin'."""
+        return self._track_action('/track/setSource', [source], wait=wait)
+
+    def set_instrument(self, plugin, wait=True):
+        """Plays an instrument plugin (its identifier, a plugin dict from State.get_plugins, or its name); waits until it
+        has loaded (ShepherdActionError if it can't)."""
+        return self._track_action('/track/setInstrument', [_plugin_identifier(plugin)], wait=wait)
+
+    def set_instrument_mpe(self, enabled, wait=True):
+        """Whether the instrument plugin gets the notes as MPE."""
+        return self._track_action('/track/setInstrumentMpe', [1 if enabled else 0], wait=wait)
+
+    def set_gain(self, decibels, wait=True):
+        return self._track_action('/track/setGain', [decibels], wait=wait)
+
+    def set_pan(self, pan, wait=True):
+        """-1 (left) to 1 (right)."""
+        return self._track_action('/track/setPan', [pan], wait=wait)
+
+    def set_mute(self, muted, wait=True):
+        return self._track_action('/track/setMute', [1 if muted else 0], wait=wait)
+
+    def set_solo(self, soloed, wait=True):
+        return self._track_action('/track/setSolo', [1 if soloed else 0], wait=wait)
+
+    def set_parameter(self, controller, value, wait=True):
+        """Sets a parameter (value 0..1; recorded as automation if a clip of the track records). controller:
+        'param:<index>' (the instrument plugin), 'synth:<id>' (the test synth, e.g. 'synth:cutoff'),
+        'fx:<effect uuid>:<index or id>' (see AudioEffect.set_parameter) or 'cc:<n>' (the track's device)."""
+        return self._track_action('/track/setParameter', [controller, value], wait=wait)
+
+    def set_parameter_page(self, page, wait=True):
+        """The page of 8 instrument plugin parameters shown (from 0)."""
+        return self._track_action('/track/setParameterPage', ['', page], wait=wait)
+
+    def add_effect(self, effect_type, plugin=None, wait=True) -> Optional[AudioEffect]:
+        """Adds an effect at the end and returns it (None with wait=False): a built-in type ('filter', 'eq', 'delay',
+        'reverb', 'drive', 'compressor') or 'plugin' with an effect plugin (identifier, plugin dict or name). Waits
+        until a plugin has loaded."""
+        values = [effect_type] if plugin is None else ['plugin', _plugin_identifier(plugin)]
+        return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')
+
+    def set_master_knob(self, knob, controller, wait=True):
+        """Assigns a parameter (a controller, see set_parameter; '' for none) to one of the 8 knobs at the top (0..7)."""
+        return self._track_action('/track/setMasterKnob', [knob, controller or ''], wait=wait)
+
+    def set_master_knob_name(self, knob, name, wait=True):
+        """The name shown for a knob at the top ('' for the parameter's)."""
+        return self._track_action('/track/setMasterKnobName', [knob, name], wait=wait)
+
+    def reset_master_knobs(self, controllers=None, wait=True):
+        """Assigns the knobs at the top again: the first 8 parameters of the track, or these controllers."""
+        return self._track_action('/track/resetMasterKnobs', ['|'.join(controllers or [])], wait=wait)
+
+    def set_audio_input(self, channels, wait=True):
+        """The audio input an audio track records: '' (its device's), 'none', '1' or '1-2' (channels from 1)."""
+        return self._track_action('/track/setAudioInput', [channels], wait=wait)
+
+    def set_audio_record_mode(self, mode, wait=True):
+        """Recording over a clip's audio: 'replace' or 'overdub'."""
+        return self._track_action('/track/setAudioRecordMode', [mode], wait=wait)
 
 
 class Clip(BaseShepherdClass):
@@ -787,6 +864,31 @@ class AudioEffect(BaseShepherdClass):
     @property
     def track_audio(self) -> TrackAudio:
         return self._parent
+
+    @property
+    def track(self) -> Track:
+        return self._parent.track
+
+    def _effect_action(self, address, values, wait=True):
+        return self._send_msg_to_app(address, [self.track.uuid, self.uuid] + list(values), wait=wait)
+
+    def remove(self, wait=True):
+        return self._effect_action('/track/removeEffect', [], wait=wait)
+
+    def move(self, delta, wait=True):
+        """Moves it delta places in the chain (-1: one earlier)."""
+        return self._effect_action('/track/moveEffect', [delta], wait=wait)
+
+    def set_bypassed(self, bypassed, wait=True):
+        return self._effect_action('/track/setEffectBypassed', [1 if bypassed else 0], wait=wait)
+
+    def set_parameter(self, parameter, value, wait=True):
+        """Sets a parameter (value 0..1): a built-in effect's by its id (e.g. 'cutoff'), a plugin's by its index."""
+        return self.track.set_parameter('fx:{}:{}'.format(self.uuid, parameter), value, wait=wait)
+
+    def set_parameter_page(self, page, wait=True):
+        """The page of 8 plugin parameters shown (from 0)."""
+        return self._send_msg_to_app('/track/setParameterPage', [self.track.uuid, self.uuid, page], wait=wait)
 
 
 class HardwareDevice(BaseShepherdClass):

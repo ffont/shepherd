@@ -463,9 +463,22 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     loadMeter.getCpu = [this] { return audioEngine != nullptr ? audioEngine->getDeviceManager().getCpuUsage() : 0.0; };
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
-    if (audioEngine != nullptr)
-        audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
     deviceDefinitions = std::make_unique<DeviceDefinitions> (sequencer);
+    if (audioEngine != nullptr)
+    {
+        audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
+        // What the engine's actions need from the device definitions (see TrackControllers)
+        audioEngine->getDefaultMasterControllersForTrack = [this] (int track) { return TrackControllers::getDefaults (*audioEngine, deviceDefinitions.get(), track); };
+        audioEngine->getMasterKnobsSignatureForTrack = [this] (int track) { return TrackControllers::getSourceSignature (*audioEngine, deviceDefinitions.get(), track); };
+        audioEngine->setExternalController = [this] (int track, const juce::String& controller, float value)
+        {
+            const auto device = deviceDefinitions->getTrackDeviceName (track);
+            if (device.isEmpty())
+                return false;
+            deviceDefinitions->sendValue (device, controller.substring (3).getIntValue(), juce::roundToInt (juce::jlimit (0.0f, 1.0f, value) * 127.0f));
+            return true;
+        };
+    }
     setUpPush();
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (this);
@@ -488,7 +501,12 @@ ShepherdUI::~ShepherdUI()
     push.setTransport (nullptr);
     debugStressTimer.reset();
     if (audioEngine != nullptr)
+    {
         audioEngine->onMessage = nullptr;
+        audioEngine->getDefaultMasterControllersForTrack = nullptr;
+        audioEngine->getMasterKnobsSignatureForTrack = nullptr;
+        audioEngine->setExternalController = nullptr;
+    }
     floatingPanels.clear();
     pluginWindows.clear();
     keyboardPanel.reset();
@@ -1235,7 +1253,7 @@ void ShepherdUI::pushButtonPressed (int cc)
             else if (instrumentControlsActive() && getSelectedInstrumentPlugin() != nullptr)
             {
                 // The instrument plugin's parameters, a page of 8 at a time
-                audioEngine->setPluginParameterPage (selectedTrack, {}, audioEngine->getPluginParameterPage (selectedTrack, {}) + (cc == Push2::pageRight ? 1 : -1));
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, selectedTrack, { "", juce::String (audioEngine->getPluginParameterPage (selectedTrack, {}) + (cc == Push2::pageRight ? 1 : -1)) });
                 notify (instrumentControlsText());
                 update();
             }
@@ -1316,7 +1334,7 @@ void ShepherdUI::pushEncoderRotated (int encoder, int increment)
     else if (encoder == Push2::masterEncoder && audioEngine != nullptr)
     {
         const float db = juce::jlimit (MixerPanel::minimumDb, MixerPanel::maximumDb, juce::jmax (MixerPanel::minimumDb, audioEngine->getMasterGain()) + 0.5f * (float) increment);
-        audioEngine->setMasterGain (db <= MixerPanel::minimumDb ? -100.0f : db);
+        audioEngine->performUiAction (ACTION_ADDRESS_SESSION_SET_MASTER_GAIN, { juce::String (db <= MixerPanel::minimumDb ? -100.0f : db) });
         notify ("Master volume: " + MixerPanel::dbText (db) + " dB");
     }
     update();
@@ -1839,21 +1857,20 @@ void ShepherdUI::showMasterKnobMenu (int knob)
         {
             if (safe == nullptr || result != 1)
                 return;
-            audioEngine->setMasterKnobName (track, knob, window->getTextEditorContents ("name").trim());
+            audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, track, { juce::String (knob), window->getTextEditorContents ("name").trim() });
             update();
         }), true);
     });
     menu.addItem ("Clear assignment", controller.isNotEmpty(), false, [this, track, knob]
     {
-        audioEngine->setMasterKnob (track, knob, {});
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (knob), "" });
         notify ("Knob " + juce::String (knob + 1) + ": nothing assigned");
         update();
     });
     menu.addSeparator();
     menu.addItem ("Reset all knobs (the first 8 parameters)", [this, track]
     {
-        audioEngine->resetMasterKnobs (track, TrackControllers::getDefaults (*audioEngine, deviceDefinitions.get(), track),
-                                       TrackControllers::getSourceSignature (*audioEngine, deviceDefinitions.get(), track));
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS, track);
         update();
     });
     menu.addItem ("Assign: long press a knob in the track panel", false, false, nullptr);
@@ -2596,10 +2613,7 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
                 auto* parameter = parameters[index];
                 const int steps = parameter->getNumSteps();
                 const float step = steps > 1 && steps < 128 ? 1.0f / (float) (steps - 1) : 0.01f;
-                parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, parameter->getValue() + step * (float) increment));
-                parameter->endChangeGesture();
-                audioEngine->parameterChangedByUser (selectedTrack, "param:" + juce::String (index), parameter->getValue());
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER, selectedTrack, { "param:" + juce::String (index), juce::String (juce::jlimit (0.0f, 1.0f, parameter->getValue() + step * (float) increment), 6) });
                 return;
             }
         }
@@ -2613,7 +2627,7 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
             return;
         const auto& spec = specs[(size_t) knob];
         const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
-        audioEngine->setTestSynthParameter (selectedTrack, spec.id, TestSynthSpec::increment (spec, value, increment));
+        audioEngine->setParameterAction (selectedTrack, "synth:" + spec.id, TestSynthSpec::increment (spec, value, increment));
         return;
     }
     if (! selectedTrackUsesDevice())
@@ -2956,12 +2970,12 @@ void ShepherdUI::debugStressStep (juce::Random& random)
         case 8: if (random.nextInt (20) == 0) sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); break;
         case 9:
             if (audioEngine != nullptr)
-                audioEngine->setGain (track, -24.0f + (float) random.nextInt (24));
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, track, { juce::String (-24 + random.nextInt (24)) });
             sequencer.previewNote (track, 48 + random.nextInt (24), 0.8f, random.nextInt (8) * 0.25);  // The clip editor's preview
             break;
         case 10:
             if (audioEngine != nullptr && random.nextInt (4) == 0)
-                audioEngine->addEffect (track, BuiltInEffects::getTypes()[random.nextInt (BuiltInEffects::getTypes().size())]);
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { BuiltInEffects::getTypes()[random.nextInt (BuiltInEffects::getTypes().size())] });
             break;
         case 11:
             if (audioEngine != nullptr)
@@ -2974,14 +2988,14 @@ void ShepherdUI::debugStressStep (juce::Random& random)
                     const auto specs = BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString());
                     switch (random.nextInt (4))
                     {
-                        case 0: audioEngine->removeEffect (track, uuid); break;
-                        case 1: audioEngine->moveEffect (track, uuid, random.nextBool() ? 1 : -1); break;
-                        case 2: audioEngine->setEffectBypassed (track, uuid, random.nextBool()); break;
+                        case 0: audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_EFFECT, track, { uuid }); break;
+                        case 1: audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, random.nextBool() ? "1" : "-1" }); break;
+                        case 2: audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { uuid, random.nextBool() ? "1" : "0" }); break;
                         default:
                             if (! specs.empty())
                             {
                                 const auto& spec = specs[(size_t) random.nextInt ((int) specs.size())];
-                                audioEngine->setEffectParameter (track, uuid, spec.id, spec.minimum + random.nextFloat() * (spec.maximum - spec.minimum));
+                                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER, track, { "fx:" + uuid + ":" + spec.id, juce::String (random.nextFloat()) });
                             }
                             break;
                     }
@@ -2997,9 +3011,9 @@ void ShepherdUI::debugStressStep (juce::Random& random)
                     if (description.manufacturerName == "Apple" || description.fileOrIdentifier.contains ("appl"))
                         plugins.push_back (description);
                 if (random.nextBool() && ! plugins.empty())
-                    audioEngine->setInstrument (track, plugins[(size_t) random.nextInt ((int) plugins.size())]);
+                    audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { plugins[(size_t) random.nextInt ((int) plugins.size())].createIdentifierString() });
                 else
-                    audioEngine->setSource (track, random.nextBool() ? "device" : "plugin");
+                    audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { random.nextBool() ? "device" : "plugin" });
             }
             break;
         case 13: selectTrack (track); break;

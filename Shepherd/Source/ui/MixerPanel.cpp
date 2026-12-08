@@ -60,9 +60,9 @@ ChannelStrip::ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool 
     {
         const float db = fader.getValue() <= Mixer::minimumDb + 0.05 ? -100.0f : (float) fader.getValue();
         if (track >= 0)
-            engine.setGain (track, db);
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, track, { juce::String (db) });
         else
-            engine.setMasterGain (db);
+            engine.performUiAction (ACTION_ADDRESS_SESSION_SET_MASTER_GAIN, { juce::String (db) });
     };
     addAndMakeVisible (fader);
     addAndMakeVisible (meter);
@@ -84,10 +84,10 @@ ChannelStrip::ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool 
         pan.getProperties().set ("bipolar", true);  // Filled from the centre
         pan.setColour (juce::Slider::rotarySliderFillColourId, colour);
         pan.setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
-        pan.onValueChange = [this] { engine.setPan (track, (float) pan.getValue()); };
+        pan.onValueChange = [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PAN, track, { juce::String (pan.getValue()) }); };
         addAndMakeVisible (pan);
-        muteButton.onTap = [this] { engine.setMute (track, ! isOn (TrackAudioIDs::mute)); };
-        soloButton.onTap = [this] { engine.setSolo (track, ! isOn (TrackAudioIDs::solo)); };
+        muteButton.onTap = [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MUTE, track, { isOn (TrackAudioIDs::mute) ? "0" : "1" }); };
+        soloButton.onTap = [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOLO, track, { isOn (TrackAudioIDs::solo) ? "0" : "1" }); };
         addAndMakeVisible (muteButton);
         addAndMakeVisible (soloButton);
     }
@@ -263,7 +263,7 @@ void MixerPanel::knobIncrement (int knob, int increment)
     // Steps of 1% of the fader (finer near 0 dB, as the faders)
     const float db = juce::jmax (minimumDb, (float) engine.getTrackAudioState (knob, false).getProperty (TrackAudioIDs::gain, 0.0f));
     const float newDb = dbForPosition (positionForDb (db) + 0.01f * (float) increment);
-    engine.setGain (knob, newDb <= minimumDb + 0.05f ? -100.0f : std::round (newDb * 10.0f) / 10.0f);
+    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, knob, { juce::String (newDb <= minimumDb + 0.05f ? -100.0f : std::round (newDb * 10.0f) / 10.0f) });
 }
 
 std::array<LedButton*, 8> MixerPanel::getUpperRowButtons()
@@ -277,5 +277,5 @@ std::array<LedButton*, 8> MixerPanel::getUpperRowButtons()
 void MixerPanel::knobTapped (int knob)
 {
     if (juce::isPositiveAndBelow (knob, getNumTracks()))
-        engine.setGain (knob, 0.0f);
+        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, knob, { "0" });
 }

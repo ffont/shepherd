@@ -80,6 +80,7 @@ target_sources(Shepherd PRIVATE
     Source/MusicalContext.cpp
     Source/HardwareDevice.cpp
     Source/TrackAudioEngine.cpp
+    Source/TrackAudioEngineActions.cpp
     Source/AudioClip.cpp
     Source/freesound/FreesoundClient.cpp
     Source/ui/FreesoundPanel.cpp
