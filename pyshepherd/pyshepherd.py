@@ -97,7 +97,7 @@ parameters_data = {
     'shortname': (str, "short_name"),
     'slide': (str, "slide"),  # Note expression curve (0.0-1.0, 0.5 neutral)
     'solo': (bool, "solo"),
-    'source': (str, "source"),  # Track audio: "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    'source': (str, "source"),  # Track audio: "none", "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
     'stepbasenote': (int, "step_base_note"),
     'stepdrumnames': (str, "step_drum_names"),
     'steprows': (str, "step_rows"),
@@ -526,6 +526,11 @@ class Clip(BaseShepherdClass):
 
     def play(self):
         self._send_msg_to_app('/clip/play', [self.track.uuid, self.uuid])
+
+    def play_from(self, position):
+        """Plays the clip now from that position (in beats; restarts it if it is playing, starts the transport if it
+        is stopped)."""
+        self._send_msg_to_app('/clip/playFrom', [self.track.uuid, self.uuid, position])
 
     def stop(self):
         self._send_msg_to_app('/clip/stop', [self.track.uuid, self.uuid])

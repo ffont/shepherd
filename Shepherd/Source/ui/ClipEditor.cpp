@@ -752,6 +752,7 @@ void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
     {
         const int midiNote = padsLowestNote + (7 - row);
         addNote (midiNote, padsBeatOffset + column * padStep(), padStep(), (float) juce::jlimit (1, 127, velocity) / 127.0f);
+        previewNote (midiNote, padStep(), (float) juce::jlimit (1, 127, velocity) / 127.0f);
     }
     update();
 }
@@ -823,6 +824,11 @@ void ClipEditor::removeNote (const juce::String& uuid)
     clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
     if (uuid == selectedNote)
         selectNote ({});
+}
+
+void ClipEditor::previewNote (int midiNote, double duration, float velocity)
+{
+    sequencer.previewNote (track, midiNote, velocity, juce::jmin (duration, (double) meter()));
 }
 
 juce::String ClipEditor::addNote (int midiNote, double timestamp, double duration, float velocity)
@@ -1298,7 +1304,11 @@ void ClipEditor::knobIncrement (int knob, int increment)
         const double step = snapStep() > 0.0 ? snapStep() : 0.25;
         switch (knob)
         {
-            case 0: properties->setProperty ("midiNote", juce::jlimit (0, 127, note->midiNote + increment)); break;
+            case 0:
+                properties->setProperty ("midiNote", juce::jlimit (0, 127, note->midiNote + increment));
+                if ((int) properties->getProperty ("midiNote") != note->midiNote)
+                    previewNote (properties->getProperty ("midiNote"), note->duration, note->velocity);
+                break;
             case 1:
             {
                 double start = std::round ((note->timestamp + increment * step) * 1000.0) / 1000.0;
@@ -2022,6 +2032,13 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         }
         return;
     }
+    // A right click in the notes: Play from here
+    if (e.mods.isPopupMenu())
+    {
+        drag = Drag::none;
+        owner.showPlayFromMenu (beatForX (e.position.x), localPointToGlobal (e.position).roundToInt());
+        return;
+    }
     // The clip's length: its handle
     if (lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
     {
@@ -2070,6 +2087,19 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
              : e.position.x <= bounds.getX() + edge ? Drag::resizeStart : Drag::move;
         owner.selectNote (note->uuid);
     }
+    // A long press (on a note or not): Play from here
+    static int pressCount = 0;
+    const int press = rollPress = ++pressCount;
+    const auto position = e.position;
+    juce::Timer::callAfterDelay ((int) (LedButton::longPressSeconds * 1000.0), [safe = juce::Component::SafePointer<PianoRoll> (this), press, position]
+    {
+        if (safe != nullptr && safe->rollPress == press && ! safe->dragged)
+        {
+            safe->rollPress = 0;
+            safe->drag = Drag::none;
+            safe->owner.showPlayFromMenu (safe->beatForX (position.x), safe->localPointToGlobal (position).roundToInt());
+        }
+    });
 }
 
 void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
@@ -2121,6 +2151,8 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
                 properties->setProperty ("midiNote", note);
                 if (owner.stepsMode())
                     properties->setProperty ("duration", owner.stepSize());  // A step long
+                if (current->midiNote != note)
+                    owner.previewNote (note, owner.stepsMode() ? owner.stepSize() : current->duration, current->velocity);
             }
             break;
         }
@@ -2155,6 +2187,7 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
 void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 {
     rowPress = 0;
+    rollPress = 0;
     const auto finishedDrag = drag;
     drag = Drag::none;
     if (finishedDrag == Drag::clipLength)
@@ -2223,6 +2256,7 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
             const double step = owner.stepSize();
             const double start = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
             lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
+            owner.previewNote (note, step, owner.lastVelocity);
             owner.selectNote (lastAddedNote);
             repaint();
         }
@@ -2241,6 +2275,7 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
         const double start = juce::jmax (0.0, owner.snapStep() > 0.0 ? std::floor (beatForX (e.position.x) / step) * step : beatForX (e.position.x));
         const int note = juce::jlimit (0, 127, noteForY (e.position.y));
         lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
+        owner.previewNote (note, step, owner.lastVelocity);
         owner.selectNote (lastAddedNote);
     }
 }
@@ -2281,9 +2316,14 @@ void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 
 void ClipEditor::PianoRoll::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
-    // As a Viewport (the deltas already follow the system's scrolling direction)
-    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) wheel.deltaX * owner.viewLength() * 0.5);
-    owner.lowestNote += juce::roundToInt (wheel.deltaY * 20.0f);
+    // As a Viewport (the deltas already follow the system's scrolling direction): the content moves wheelPixels per
+    // unit of delta; the rows by whole rows, with what is left for the next event (small trackpad deltas add up)
+    const double beatsPerPixel = owner.viewLength() / (double) juce::jmax (1.0f, rollArea().getWidth());
+    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) wheel.deltaX * wheelPixels * beatsPerPixel);
+    wheelRows += wheel.deltaY * wheelPixels / rowHeight();
+    const int rows = (int) wheelRows;  // Towards zero
+    wheelRows -= (float) rows;
+    owner.lowestNote += rows;
     owner.clampLowestNote();
     repaint();
 }
@@ -2536,6 +2576,27 @@ void ClipEditor::AudioView::mouseDown (const juce::MouseEvent& e)
     dragViewTo = geo.to;
     const float startX = geo.x (geo.positionOf (0.0)), endX = geo.x (geo.positionOf (geo.length));
     const float x = e.position.x;
+    // In the part the clip plays: a right click or a long press, Play from here
+    if (x > startX && x < endX && geo.length > 0.0)
+    {
+        const auto screenPosition = localPointToGlobal (e.position).roundToInt();
+        if (e.mods.isPopupMenu())
+        {
+            owner.showPlayFromMenu (beatAt (x), screenPosition);
+            return;
+        }
+        static int pressCount = 0;
+        const int thisPress = press = ++pressCount;
+        juce::Timer::callAfterDelay ((int) (LedButton::longPressSeconds * 1000.0), [safe = juce::Component::SafePointer<AudioView> (this), thisPress, x, screenPosition]
+        {
+            if (safe != nullptr && safe->press == thisPress)
+            {
+                safe->press = 0;
+                safe->drag = Drag::none;
+                safe->owner.showPlayFromMenu (safe->beatAt (x), screenPosition);
+            }
+        });
+    }
     const bool onHandles = e.position.y < geo.area.getY();
     if (std::abs (x - endX) < 16.0f || (onHandles && x > endX - 42.0f && x < endX + 4.0f))
         drag = Drag::end;
@@ -2548,6 +2609,8 @@ void ClipEditor::AudioView::mouseDown (const juce::MouseEvent& e)
 
 void ClipEditor::AudioView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (e.getDistanceFromDragStart() > 3)
+        press = 0;  // Not a long press
     auto geo = geometry();
     if (geo.playback == nullptr)
         return;
@@ -2581,6 +2644,7 @@ void ClipEditor::AudioView::mouseDrag (const juce::MouseEvent& e)
 
 void ClipEditor::AudioView::mouseUp (const juce::MouseEvent&)
 {
+    press = 0;
     drag = Drag::none;
     owner.update();
 }
@@ -2597,7 +2661,8 @@ void ClipEditor::AudioView::zoom (double factor)
 void ClipEditor::AudioView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
     const auto geo = geometry();
-    const double shift = -(double) (wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY) * (geo.to - geo.from) * 0.5;
+    const double shift = -(double) (wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY) * PianoRoll::wheelPixels
+                       * (geo.to - geo.from) / (double) juce::jmax (1.0f, geo.area.getWidth());
     viewFrom = geo.from + shift;
     viewTo = geo.to + shift;
     repaint();
@@ -2627,4 +2692,22 @@ void ClipEditor::InputMeter::paint (juce::Graphics& g)
     bar = bar.removeFromBottom (bar.getHeight() * fraction);
     g.setColour (level >= 0.99f ? ShepherdColours::red : db > -6.0f ? juce::Colours::orange : ShepherdColours::green);
     g.fillRoundedRectangle (bar, 2.0f);
+}
+
+double ClipEditor::AudioView::beatAt (float x) const
+{
+    const auto geo = geometry();
+    return geo.secondsPerBeat > 0.0 ? (geo.seconds (x) - geo.startPosition) / geo.secondsPerBeat : 0.0;
+}
+
+void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition)
+{
+    const double position = juce::jlimit (0.0, juce::jmax (0.0, length() - 0.001), snap (beat));
+    juce::PopupMenu menu;
+    menu.addItem ("Play from here", [safe = juce::Component::SafePointer<ClipEditor> (this), position]
+    {
+        if (safe != nullptr)
+            safe->clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, { juce::String (position) });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
 }

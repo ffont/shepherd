@@ -164,6 +164,16 @@ void Clip::playAt(double positionInGlobalPlayhead)
     playhead->playAt(positionInGlobalPlayhead);
 }
 
+void Clip::playFrom(double positionInClip, double positionInGlobalPlayhead)
+{
+    if (isRecording()){
+        stopRecordingNow();
+    }
+    clearStopCue();
+    startPositionInClip = juce::jlimit(0.0, juce::jmax(0.0, clipLengthInBeats.get()), positionInClip);
+    playhead->playAt(positionInGlobalPlayhead);
+}
+
 void Clip::stopNow()
 {
     if (isRecording()){
@@ -483,6 +493,7 @@ void Clip::doubleSequence()
             child.setProperty(ShepherdIDs::points, ClipExpression::toString(curve), nullptr);
         } else if (child.hasType (ShepherdIDs::SEQUENCE_EVENT)){
             auto childAtDoubleTime = child.createCopy();
+            ShepherdHelpers::updateUuidProperty(childAtDoubleTime);  // A new event (its own uuid)
             childAtDoubleTime.setProperty(ShepherdIDs::timestamp, (double)child.getProperty(ShepherdIDs::timestamp) + clipLengthInBeats, nullptr);
             state.addChild(childAtDoubleTime, -1, nullptr);
         }
@@ -595,8 +606,11 @@ bool Clip::getLastSliceInClip (juce::Range<double>& slice, double& length)
     return true;
 }
 
-void Clip::renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill)
+void Clip::renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill, int samplePosition)
 {
+    if (samplePosition < 0){
+        samplePosition = getGlobalSettings().samplesPerSlice - 1;
+    }
     // Add midi messages to the buffer to stop all currently playing midi notes
     // Also send sustain pedal off message if sustain was on
     // Add all the messages at the very end of the buffer to make sure they go after any potential note on message sent in this buffer
@@ -606,14 +620,14 @@ void Clip::renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill)
             bool noteIsActive = notesCurrentlyPlayed[i] == true;
             if (noteIsActive){
                 juce::MidiMessage msg = juce::MidiMessage::noteOff(midiOutputChannel, i, 0.0f);
-                if (bufferToFill != nullptr) bufferToFill->addEvent(msg, getGlobalSettings().samplesPerSlice - 1);
+                if (bufferToFill != nullptr) bufferToFill->addEvent(msg, samplePosition);
                 notesCurrentlyPlayed.setBit(i, false);
             }
         }
         
         if (sustainPedalBeingPressed){
             juce::MidiMessage msg = juce::MidiMessage::controllerEvent(midiOutputChannel, MIDI_SUSTAIN_PEDAL_CC, 0);  // Sustain pedal down!
-            if (bufferToFill != nullptr) bufferToFill->addEvent(msg, getGlobalSettings().samplesPerSlice - 1);
+            if (bufferToFill != nullptr) bufferToFill->addEvent(msg, samplePosition);
             sustainPedalBeingPressed = false;
         }
     }
@@ -714,8 +728,13 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
     
     if (isCuedToPlayInThisSlice){
         // When calling playNow we set the playhead position so that clip start is not quantized to the start time of the
-        // current slice but at the exact block sample corresponding to the start time cue
-        playhead->playNow(playhead->getPlayAtCueBeats() - parentSliceInBeats.getStart());
+        // current slice but at the exact block sample corresponding to the start time cue. It starts at the start of the
+        // clip, or where playFrom said (an already playing clip restarts there: the notes it plays stop first)
+        if (playhead->isPlaying()){
+            renderRemainingNoteOffsIntoMidiBuffer(bufferToFill, 0);
+        }
+        playhead->playNow(playhead->getPlayAtCueBeats() - parentSliceInBeats.getStart() - startPositionInClip);
+        startPositionInClip = 0.0;
     }
     
     if (playhead->isPlaying()){

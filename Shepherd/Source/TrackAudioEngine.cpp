@@ -1345,13 +1345,17 @@ void TrackAudioEngine::updateAudioClips()
         audioLoads->done.clear();
     }
 
-    // Clips with a take not composed yet (they keep hasAudio, for their length)
+    // Clips with a take not composed yet (they keep hasAudio, for their length). The audio thread sets a take's clip:
+    // read holding the lock
     std::set<const Clip*> withTakes;
-    for (auto& track : renderTracks)
-        if (track->take != nullptr && track->take->clip != nullptr)
-            withTakes.insert (track->take->clip);
-    for (auto& take : finishedTakes)
-        withTakes.insert (take->clip);
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        for (auto& track : renderTracks)
+            if (track->take != nullptr && track->take->clip != nullptr)
+                withTakes.insert (track->take->clip);
+        for (auto& take : finishedTakes)
+            withTakes.insert (take->clip);
+    }
 
     std::set<juce::String> usedKeys;
     std::set<const Clip*> seenClips;
@@ -1473,8 +1477,12 @@ void TrackAudioEngine::updateAudioTakes()
         if (takeClip == nullptr)
             continue;
         auto* clip = findClip (track->trackIndex, takeClip);
-        if (clip != nullptr && (clip->isRecording() || clip->isCuedToStopRecording()))
-            continue;
+        {
+            // The audio thread stops the recording: read holding the lock
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            if (clip != nullptr && (clip->isRecording() || clip->isCuedToStopRecording()))
+                continue;
+        }
         auto fresh = std::make_shared<AudioTake>();
         {
             const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
@@ -1886,7 +1894,8 @@ void TrackAudioEngine::rebuild()
         config.usePlugin = source == "plugin";
         config.useTestSynth = source == "synth";
         config.useAudio = source == "audio";
-        if (config.useAudio)
+        const bool noSource = source == "none";  // The track plays nothing (new sessions start so)
+        if (config.useAudio || noSource)
             config.sendMidiToDevice = false;
         config.instrumentMpe = audio.getProperty (TrackAudioIDs::instrumentMpe, false);
         if (config.useTestSynth)
@@ -1921,7 +1930,7 @@ void TrackAudioEngine::rebuild()
             const auto own = audio.getProperty (TrackAudioIDs::audioInput).toString();
             config.inputChannels = parseChannels (own.isEmpty() ? juce::String ("1-2") : own);
         }
-        else
+        else if (! noSource)
         {
             config.inputChannels = parseChannels (getEffectiveAudioInput (t));
         }
@@ -2454,7 +2463,7 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
                 controllers.add ("synth:" + spec.id);
         return controllers;
     }
-    if (source == "device" || source.isEmpty())
+    if (source == "device" || source == "none" || source.isEmpty())
         return controllers;  // See TrackControllers::getDefaults
     // Audio tracks: the parameters of the effects, in order
     for (const auto& effect : audio)

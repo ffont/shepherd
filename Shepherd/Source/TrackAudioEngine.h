@@ -39,7 +39,7 @@ namespace TrackAudioIDs
     #define DECLARE_TRACK_AUDIO_ID(name) const juce::Identifier name (#name);
     DECLARE_TRACK_AUDIO_ID (TRACK_AUDIO)
     DECLARE_TRACK_AUDIO_ID (AUDIO_EFFECT)
-    DECLARE_TRACK_AUDIO_ID (source)             // "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    DECLARE_TRACK_AUDIO_ID (source)             // "none", "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
     DECLARE_TRACK_AUDIO_ID (audioRecordMode)    // Audio tracks: "replace" (default) or "overdub"
     DECLARE_TRACK_AUDIO_ID (pluginDescription)  // PluginDescription as XML
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
@@ -191,7 +191,7 @@ public:
     /** The settings of a track (created if needed). */
     juce::ValueTree getTrackAudioState (int trackIndex, bool createIfNeeded = true);
 
-    void setSource (int trackIndex, const juce::String& source);          // "device", "plugin", "synth" or "audio"
+    void setSource (int trackIndex, const juce::String& source);          // "none", "device", "plugin", "synth" or "audio"
     bool isAudioTrack (int trackIndex) const;
 
     // Audio tracks (see AudioClip.h) ---------------------------------------------------------------------------------

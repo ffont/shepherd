@@ -986,6 +986,56 @@ void Sequencer::addOnScreenKeyboardMessage(const juce::MidiMessage& message)
     }
 }
 
+void Sequencer::previewNote(int trackIndex, int note, float velocity, double durationInBeats)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (tracks == nullptr || !juce::isPositiveAndBelow(trackIndex, juce::jmin(tracks->objects.size(), (int)previewNotes.size()))
+        || !juce::isPositiveAndBelow(note, 128) || sampleRate <= 0){
+        return;
+    }
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    auto& preview = previewNotes[(size_t)trackIndex];
+    if (preview.note >= 0 && preview.started){
+        // The note the track is previewing stops before the new one
+        preview.noteToStop = preview.note;
+        preview.channelToStop = preview.channel;
+    }
+    const double bpm = juce::jmax(1.0, musicalContext->getBpm());
+    preview.note = note;
+    preview.channel = tracks->objects[trackIndex]->getMidiOutputChannel();
+    preview.velocity = juce::jlimit(0.01f, 1.0f, velocity);
+    preview.started = false;
+    preview.samplesLeft = juce::jmax((juce::int64)1, (juce::int64)(juce::jmax(0.05, durationInBeats) * 60.0 / bpm * sampleRate));
+}
+
+void Sequencer::renderPreviewNotes(int sliceNumSamples)
+{
+    for (int t = 0; t < juce::jmin(tracks->objects.size(), (int)previewNotes.size()); t++){
+        auto& preview = previewNotes[(size_t)t];
+        if (preview.noteToStop < 0 && preview.note < 0){
+            continue;
+        }
+        auto* buffer = tracks->objects[t]->getLastSliceMidiBuffer();
+        if (preview.noteToStop >= 0){
+            buffer->addEvent(juce::MidiMessage::noteOff(preview.channelToStop, preview.noteToStop), 0);
+            preview.noteToStop = -1;
+        }
+        if (preview.note < 0){
+            continue;
+        }
+        if (!preview.started){
+            buffer->addEvent(juce::MidiMessage::noteOn(preview.channel, preview.note, preview.velocity), 0);
+            preview.started = true;
+        }
+        if (preview.samplesLeft < sliceNumSamples){
+            buffer->addEvent(juce::MidiMessage::noteOff(preview.channel, preview.note), (int)preview.samplesLeft);
+            preview.note = -1;
+        } else {
+            preview.samplesLeft -= sliceNumSamples;
+        }
+    }
+}
+
 void Sequencer::collectorsRetrieveLatestBlockOfMessages(int sliceNumSamples)
 {
     for (auto deviceData: midiInDevices){
@@ -1417,6 +1467,7 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
             track->clipsProcessSlice();  // No need to pass buffers here because Clip objects will retrieve them from its parent track object
         }
     }
+    renderPreviewNotes(sliceNumSamples);  // The clip editor's notes (previewNote)
     
     // 8) -------------------------------------------------------------------------------------------------
     
@@ -1844,6 +1895,15 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                     if (!clip->isPlaying()){
                         track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
                         clip->togglePlayStop();
+                    }
+                } else if (action == ACTION_ADDRESS_CLIP_PLAY_FROM){
+                    // Now, from that position of the clip (the transport starts if it is stopped)
+                    jassert(parameters.size() == 3);
+                    track->stopAllPlayingClipsExceptFor(clipUUID, true, true, false);
+                    const bool transportPlaying = musicalContext->playheadIsPlaying();
+                    clip->playFrom(parameters[2].getDoubleValue(), transportPlaying ? musicalContext->getPlayheadPositionInBeats() : 0.0);
+                    if (!transportPlaying && !musicalContext->playheadIsDoingCountIn()){
+                        shouldToggleIsPlaying = true;
                     }
                 } else if (action == ACTION_ADDRESS_CLIP_STOP){
                     if (clip->isPlaying()){

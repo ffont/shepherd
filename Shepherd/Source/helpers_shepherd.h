@@ -98,12 +98,8 @@ namespace ShepherdHelpers
             t.setProperty (ShepherdIDs::name, trackName, nullptr);
             t.setProperty (ShepherdIDs::outputHardwareDeviceName, ShepherdDefaults::emptyString, nullptr);
 
-            // Add hardware device to track
-            if (tn < availableHardwareDeviceNames.size()){
-                t.setProperty (ShepherdIDs::outputHardwareDeviceName, availableHardwareDeviceNames[tn], nullptr);
-            } else {
-                t.setProperty (ShepherdIDs::outputHardwareDeviceName, availableHardwareDeviceNames[availableHardwareDeviceNames.size() - 1], nullptr);
-            }
+            // No source: no device, and the track's audio (TRACK_AUDIO, see TrackAudioEngine.h) with the source "none"
+            juce::ignoreUnused (availableHardwareDeviceNames);
             
             // Now add clips to track (for now clips are still empty and disabled)
             for (int cn = 0; cn < numScenes; ++cn)
@@ -126,6 +122,11 @@ namespace ShepherdHelpers
 
                 t.addChild (c, -1, nullptr);
             }
+            juce::ValueTree audio (juce::Identifier ("TRACK_AUDIO"));
+            audio.setProperty ("source", "none", nullptr);
+            audio.setProperty ("gain", 0.0f, nullptr);
+            audio.setProperty ("audioInput", "", nullptr);
+            t.addChild (audio, -1, nullptr);
             
             session.addChild (t, -1, nullptr);
         }

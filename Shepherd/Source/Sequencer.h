@@ -211,6 +211,9 @@ public:
     /** MIDI from the native UI's on-screen keyboard (message thread). It comes in as the MIDI of the "On-screen
         keyboard" input device: the tracks monitoring their input play it, and clips recording record it. */
     void addOnScreenKeyboardMessage (const juce::MidiMessage& message);
+    /** Plays a note on a track for a while (beats, at the current tempo), as its clips do (not recorded): the clip
+        editor's preview of the notes added or moved (message thread). */
+    void previewNote (int trackIndex, int note, float velocity, double durationInBeats);
 
     /** The notes the track monitored by the UI (the selected one) is playing now (its clips and its input), as the
         notes monitoring MIDI output. Any thread. */
@@ -349,7 +352,18 @@ private:
     // Tracks
     std::unique_ptr<TrackList> tracks;
     juce::String activeUiNotesMonitoringTrack = "";
-    std::array<std::atomic<juce::uint32>, 4> monitoredNotes {};  // 128 bits: the notes on (see isMonitoredNoteOn)
+    std::array<std::atomic<juce::uint32>, 4> monitoredNotes {};
+    /** The notes previewNote plays (written by the message thread and the audio thread, holding the engine lock). */
+    struct PreviewNote
+    {
+        int note = -1, channel = 1;           // Playing or to play (-1: none)
+        float velocity = 0.0f;
+        bool started = false;
+        juce::int64 samplesLeft = 0;
+        int noteToStop = -1, channelToStop = 1;  // The one it replaced, still on
+    };
+    std::array<PreviewNote, MAX_NUM_TRACKS> previewNotes {};  // By track
+    void renderPreviewNotes (int sliceNumSamples);  // 128 bits: the notes on (see isMonitoredNoteOn)
     juce::String lastMonitoredTrack;
     Track* getTrackWithUUID(juce::String trackUUID);
     

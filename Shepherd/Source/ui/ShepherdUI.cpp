@@ -1009,7 +1009,9 @@ void ShepherdUI::update()
             output = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
             // A hosted instrument or the test synth: its name instead of the device's
             const auto source = tracks[(size_t) t].getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
-            if (source == "synth")
+            if (source == "none")
+                output = {};
+            else if (source == "synth")
                 output = "Test synth";
             else if (source == "audio")
                 output = "Audio";
@@ -2912,7 +2914,12 @@ void ShepherdUI::debugStressStep (juce::Random& random)
     const int track = random.nextInt (8), scene = random.nextInt (4);
     switch (random.nextInt (16))
     {
-        case 0: clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene); break;
+        case 0:
+            if (random.nextBool())
+                clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, track, scene);
+            else
+                clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, track, scene, { juce::String (random.nextInt (32) * 0.25) });  // Play from here
+            break;
         case 1: sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (80 + random.nextInt (80)) }); break;
         case 2: clipAction (ACTION_ADDRESS_CLIP_SET_LENGTH, track, scene, { juce::String (1 + random.nextInt (16)) }); break;
         case 3:
@@ -2947,7 +2954,11 @@ void ShepherdUI::debugStressStep (juce::Random& random)
         case 6: clipAction (ACTION_ADDRESS_CLIP_QUANTIZE, track, scene, { random.nextBool() ? "0.25" : "0" }); break;
         case 7: sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { juce::String (scene) }); break;
         case 8: if (random.nextInt (20) == 0) sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); break;
-        case 9: if (audioEngine != nullptr) audioEngine->setGain (track, -24.0f + (float) random.nextInt (24)); break;
+        case 9:
+            if (audioEngine != nullptr)
+                audioEngine->setGain (track, -24.0f + (float) random.nextInt (24));
+            sequencer.previewNote (track, 48 + random.nextInt (24), 0.8f, random.nextInt (8) * 0.25);  // The clip editor's preview
+            break;
         case 10:
             if (audioEngine != nullptr && random.nextInt (4) == 0)
                 audioEngine->addEffect (track, BuiltInEffects::getTypes()[random.nextInt (BuiltInEffects::getTypes().size())]);

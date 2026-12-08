@@ -66,17 +66,10 @@ public:
         closeButton.onTap = [this] { if (onClose) onClose(); };
         addAndMakeVisible (closeButton);
 
-        licenses.setMultiLine (true, true);
-        licenses.setReadOnly (true);
-        licenses.setCaretVisible (false);
-        licenses.setScrollbarsShown (true);
-        licenses.setFont (juce::Font (juce::FontOptions (16.0f)));
-        licenses.setIndents (0, 0);
-        licenses.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
-        licenses.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        licenses.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
-        licenses.setColour (juce::TextEditor::textColourId, ShepherdColours::dimText);
-        licenses.setText (licensesText(), false);
+        licensesView.setText (licensesText(), juce::Font (juce::FontOptions (16.0f)), ShepherdColours::dimText);
+        licenses.setViewedComponent (&licensesView, false);
+        licenses.setScrollBarsShown (true, false);
+        licenses.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
         addAndMakeVisible (licenses);
     }
 
@@ -163,6 +156,8 @@ public:
         b.removeFromTop (12);
         licensesLabelArea = b.removeFromTop (22);
         licenses.setBounds (b);
+        licensesView.setSize (b.getWidth() - licenses.getScrollBarThickness() - 4, 0);
+        licensesView.setSize (licensesView.getWidth(), licensesView.getTextHeight());
     }
 
 private:
@@ -188,7 +183,28 @@ private:
     juce::HyperlinkButton ritaAndAuroraLink { "ritaandaurora.github.io", juce::URL ("https://ritaandaurora.github.io/") };
     juce::HyperlinkButton sourceLink { "github.com/ffont/shepherd", juce::URL ("https://github.com/ffont/shepherd") };
     LedButton closeButton { "Close" };
-    juce::TextEditor licenses, remoteAddress;
+    /** Read-only, non-selectable text that wraps to its width (the licenses, in a viewport). */
+    struct WrappedText : public juce::Component
+    {
+        void setText (const juce::String& text, const juce::Font& font, juce::Colour colour)
+        {
+            attributed.clear();
+            attributed.append (text, font, colour);
+            attributed.setWordWrap (juce::AttributedString::byWord);
+        }
+        int getTextHeight() const
+        {
+            juce::TextLayout layout;
+            layout.createLayout (attributed, (float) juce::jmax (1, getWidth()));
+            return (int) std::ceil (layout.getHeight()) + 4;
+        }
+        void paint (juce::Graphics& g) override { attributed.draw (g, getLocalBounds().toFloat()); }
+        juce::AttributedString attributed;
+    };
+
+    juce::TextEditor remoteAddress;
+    WrappedText licensesView;
+    juce::Viewport licenses;
     juce::Rectangle<int> logoArea, titleArea, developedArea, sourceArea, remoteArea, licensesLabelArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)

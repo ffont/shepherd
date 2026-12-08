@@ -72,12 +72,14 @@ public:
     double getClipBpm();
     void prepareSlice();
     void processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* bufferToFill, juce::Array<juce::MidiMessage>& lastMidiNoteOnMessages);
-    void renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill);
+    void renderRemainingNoteOffsIntoMidiBuffer(juce::MidiBuffer* bufferToFill, int samplePosition = -1);  // -1: at the end
     bool shouldSendRemainingNotesOff = false;
+    double startPositionInClip = 0.0;  // Where the clip starts when its play cue comes (playFrom; then back to 0)
     
     void playNow();
     void playNow(double sliceOffset);
     void playAt(double positionInGlobalPlayhead);
+    void playFrom(double positionInClip, double positionInGlobalPlayhead);  // Plays from that position of the clip, at that global position
     void stopNow();
     void stopAt(double positionInGlobalPlayhead);
     void togglePlayStop();

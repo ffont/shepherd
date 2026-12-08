@@ -40,6 +40,7 @@
 #define ACTION_ADDRESS_CLIP_PLAY "/clip/play"
 #define ACTION_ADDRESS_CLIP_STOP "/clip/stop"
 #define ACTION_ADDRESS_CLIP_PLAY_STOP "/clip/playStop"
+#define ACTION_ADDRESS_CLIP_PLAY_FROM "/clip/playFrom"  // A position in the clip (beats): plays from there now (restarts it if playing)
 #define ACTION_ADDRESS_CLIP_RECORD_ON_OFF "/clip/recordOnOff"
 #define ACTION_ADDRESS_CLIP_CLEAR "/clip/clear"
 #define ACTION_ADDRESS_CLIP_DOUBLE "/clip/double"

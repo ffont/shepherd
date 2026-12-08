@@ -45,7 +45,11 @@
     (time and pitch), drag its left or right edge to change its start or end;
     tap the selected note to unselect it. The step sequencer view works the
     same (notes a step long, on its rows); a long press (or right click) on a
-    row's name shows its menu: Clear row and the rows' options.
+    row's name shows its menu: Clear row and the rows' options. The notes
+    added, and the notes moved to another pitch, play (at most a bar). A long
+    press (or right click) in the notes, or in the audio of an audio clip,
+    shows Play from here: the clip plays from there (now; it restarts if it was
+    playing, and the transport starts if it was stopped).
     Drag the empty area or the keyboard (or scroll) to move the view, pinch to
     zoom.
 
@@ -195,6 +199,7 @@ private:
     {
     public:
         explicit PianoRoll (ClipEditor& ownerToUse) : owner (ownerToUse) {}
+        static constexpr float wheelPixels = 200.0f;  // How far the content scrolls per unit of a wheel's delta
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override;
         void mouseDrag (const juce::MouseEvent& e) override;
@@ -258,6 +263,8 @@ private:
         int dragLowestNote = 0;
         juce::String lastAddedNote;
         int rowPress = 0;  // A long press on a row's name (step sequencer): its menu
+        float wheelRows = 0.0f;  // Scrolling (wheel, two fingers): the part of a row not moved yet
+        int rollPress = 0;       // A long press in the notes: Play from here
         juce::String tappedSelectedNote;  // The touch started on the note that was selected  // A double tap on an empty cell must not delete the note its first tap added
     };
 
@@ -298,6 +305,8 @@ private:
         enum class Drag { none, scroll, slide, end };
         Drag drag = Drag::none;
         double dragStart = 0.0, dragViewFrom = 0.0, dragViewTo = 0.0;
+        int press = 0;  // A long press: Play from here
+        double beatAt (float x) const;
     };
     AudioView audioView { *this };
     std::vector<std::pair<juce::Range<double>, float>> recordedPeaks;  // While recording (see getRecordedPeaks)
@@ -335,6 +344,8 @@ private:
     void editNote (const juce::String& uuid, juce::DynamicObject::Ptr properties);
     void removeNote (const juce::String& uuid);
     juce::String addNote (int midiNote, double timestamp, double duration, float velocity);
+    /** Plays a note added or moved to another pitch on the clip's track (at most a bar long). */
+    void previewNote (int midiNote, double duration, float velocity);
     std::optional<NoteEvent> getNote (const juce::String& uuid) const;
     void selectNote (const juce::String& uuid);
     void setLength (double newLength);
@@ -370,6 +381,8 @@ private:
     void setStepsMode (bool steps);
     /** The step sequencer's options (rows, lowest note, drum names); for a row (its name long pressed), also Clear row. */
     void showStepRowsMenu (int rowNote = -1, juce::Point<int> screenPosition = {});
+    /** A long press (or right click) in the notes or the audio: Play from here (that beat of the clip). */
+    void showPlayFromMenu (double beat, juce::Point<int> screenPosition);
     void clearRow (int midiNote);
     void clampLowestNote();
     juce::String rowName (int note) const;

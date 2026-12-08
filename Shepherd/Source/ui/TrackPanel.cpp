@@ -417,7 +417,7 @@ void TrackPanel::rebuildCards()
     const auto trackUuid = trackState.getProperty (ShepherdIDs::uuid).toString();
     const auto audio = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
     const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
-    const bool usePlugin = source == "plugin", useTestSynth = source == "synth", useAudio = source == "audio";
+    const bool usePlugin = source == "plugin", useTestSynth = source == "synth", useAudio = source == "audio", useNone = source == "none";
     juce::Component::SafePointer<TrackPanel> safe (this);
 
     // Source ------------------------------------------------------------------------------------------------------
@@ -436,16 +436,22 @@ void TrackPanel::rebuildCards()
             button->setLabelColour (on ? ShepherdColours::black : ShepherdColours::white);
             return button;
         };
+        auto* noneButton = card->add (makeButton ("None", [this] { engine.setSource (track, "none"); }));
         auto* deviceButton = card->add (makeButton ("Device", [this] { engine.setSource (track, "device"); }));
         auto* pluginButton = card->add (makeButton ("Plugin", [this] { engine.setSource (track, "plugin"); }));
         auto* synthButton = card->add (makeButton ("Test synth", [this] { engine.setSource (track, "synth"); }));
         auto* audioButton = card->add (makeButton ("Audio", [this] { engine.setSource (track, "audio"); }));
-        deviceButton->setLed (! usePlugin && ! useTestSynth && ! useAudio ? colour.darker (0.2f) : ShepherdColours::control);
+        noneButton->setLed (useNone ? colour.darker (0.2f) : ShepherdColours::control);
+        deviceButton->setLed (! usePlugin && ! useTestSynth && ! useAudio && ! useNone ? colour.darker (0.2f) : ShepherdColours::control);
         pluginButton->setLed (usePlugin ? colour.darker (0.2f) : ShepherdColours::control);
         synthButton->setLed (useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);
         audioButton->setLed (useAudio ? colour.darker (0.2f) : ShepherdColours::control);
         std::vector<juce::Component*> rows;
-        if (useAudio)
+        if (useNone)
+        {
+            rows.push_back (card->add (makeLabel ("No source: the track plays nothing. Choose a device, a plugin, the test synth or audio clips", 12.0f)));
+        }
+        else if (useAudio)
         {
             // Audio clips: each plays an audio file (loaded in the clip editor) or records the audio input
             rows.push_back (card->add (makeLabel ("Each clip plays an audio file (load it in the clip editor), or records the input", 12.0f)));
@@ -760,7 +766,7 @@ void TrackPanel::rebuildCards()
                 card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
             }
         }
-        card->layout = [deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [noneButton, deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (deviceControls)
             {
@@ -798,7 +804,8 @@ void TrackPanel::rebuildCards()
                 }
             }
             auto toggles = body.removeFromTop (38);
-            const int toggleWidth = toggles.getWidth() / 4;
+            const int toggleWidth = toggles.getWidth() / 5;
+            noneButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             deviceButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             pluginButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             synthButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
