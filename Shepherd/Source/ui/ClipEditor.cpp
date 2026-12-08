@@ -128,25 +128,16 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     doubleButton.onTap = [this] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE); if (notify) notify ("Doubled clip"); };
     clearButton.onTap = [this]
     {
-        // The selected note, if any; otherwise all the clip
-        if (selectedNote.isNotEmpty())
-        {
-            removeNote (selectedNote);
-            selectNote ({});
-            if (notify) notify ("Deleted note");
+        // The selected notes, if any; otherwise all the clip
+        if (deleteSelectedNotes())
             return;
-        }
         clipAction (ACTION_ADDRESS_CLIP_CLEAR);
         selectNote ({});
         if (notify) notify ("Cleared clip");
     };
     undoButton.onTap = [this] { if (notify) notify ((bool) sequencer.performAction (ACTION_ADDRESS_SESSION_UNDO, {}).result["done"] ? "Undo" : "Nothing to undo"); };
     freezeButton.onTap = [this] { if (onFreeze) onFreeze (track, scene); };
-    deleteNoteButton.onTap = [this]
-    {
-        if (selectedNote.isNotEmpty())
-            removeNote (selectedNote);
-    };
+    deleteNoteButton.onTap = [this] { deleteSelectedNotes(); };
     generateButton.onTap = [this] { setGeneratorShown (mode != Mode::generator); };
     // The step's length (the step sequencer's; the piano roll snaps to 16th notes)
     gridButton.onTap = [this]
@@ -262,12 +253,15 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     };
     pitchControl.onReset = [this] { pendingPitch = -100.0f; setClipProperty (AudioClipIDs::audioPitch, 0.0); };
 
-    // The selected note's velocity, chance and micro time
+    // The selected notes' velocity, chance and micro time (all get the value of the one shown)
     auto editSelected = [this] (const char* property, juce::var value)
     {
-        juce::DynamicObject::Ptr properties = new juce::DynamicObject();
-        properties->setProperty (property, value);
-        editNote (selectedNote, properties);
+        for (const auto& uuid : selectedNotes)
+        {
+            juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+            properties->setProperty (property, value);
+            editNote (uuid, properties);
+        }
     };
     velocityControl.getText = [this] { const auto note = getNote (selectedNote); return note ? juce::String (juce::roundToInt (note->velocity * 127.0f)) : juce::String(); };
     velocityControl.getPosition = [this] { const auto note = getNote (selectedNote); return note ? note->velocity : 0.0f; };
@@ -652,6 +646,7 @@ void ClipEditor::setClip (int trackIndex, int sceneIndex)
     if (changed || ! lastState.isValid())
     {
         selectedNote.clear();
+        selectedNotes.clear();
         if (mode == Mode::note)
             mode = Mode::clip;
         viewStart = 0.0;
@@ -820,8 +815,37 @@ void ClipEditor::removeNote (const juce::String& uuid)
     data->setProperty ("action", "removeEvent");
     data->setProperty ("eventUUID", uuid);
     clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
-    if (uuid == selectedNote)
-        selectNote ({});
+    if (isSelected (uuid))
+    {
+        auto rest = selectedNotes;
+        rest.removeString (uuid);
+        setSelection (rest, selectedNote);
+    }
+}
+
+void ClipEditor::removeNotes (const juce::StringArray& uuids)
+{
+    auto* data = new juce::DynamicObject();
+    data->setProperty ("action", "removeEvents");
+    juce::Array<juce::var> list;
+    for (const auto& uuid : uuids)
+        list.add (uuid);
+    data->setProperty ("eventUUIDs", list);
+    clipAction (ACTION_ADDRESS_CLIP_EDIT_SEQUENCE, { juce::JSON::toString (juce::var (data), true) });
+    auto rest = selectedNotes;
+    for (const auto& uuid : uuids)
+        rest.removeString (uuid);
+    setSelection (rest, selectedNote);
+}
+
+bool ClipEditor::deleteSelectedNotes()
+{
+    if (selectedNotes.isEmpty())
+        return false;
+    const int count = selectedNotes.size();
+    removeNotes (selectedNotes);
+    if (notify) notify (count == 1 ? juce::String ("Deleted note") : "Deleted " + juce::String (count) + " notes");
+    return true;
 }
 
 void ClipEditor::previewNote (int midiNote, double duration, float velocity)
@@ -871,11 +895,124 @@ std::optional<NoteEvent> ClipEditor::getNote (const juce::String& uuid) const
 
 void ClipEditor::selectNote (const juce::String& uuid)
 {
-    selectedNote = uuid;
+    setSelection (uuid.isEmpty() ? juce::StringArray() : juce::StringArray (uuid), uuid);
+}
+
+void ClipEditor::setSelection (const juce::StringArray& uuids, const juce::String& primary)
+{
+    selectedNotes = uuids;
+    selectedNotes.removeDuplicates (false);
+    selectedNotes.removeEmptyStrings();
+    selectedNote = selectedNotes.contains (primary) ? primary : selectedNotes[selectedNotes.size() - 1];
     if (mode != Mode::generator)
-        mode = uuid.isNotEmpty() ? Mode::note : Mode::clip;
+        mode = selectedNote.isNotEmpty() ? Mode::note : Mode::clip;
     layoutOverlays();
+    update();
     roll.repaint();
+}
+
+void ClipEditor::toggleSelected (const juce::String& uuid)
+{
+    auto uuids = selectedNotes;
+    if (uuids.contains (uuid))
+    {
+        uuids.removeString (uuid);
+        setSelection (uuids, selectedNote);
+    }
+    else
+    {
+        uuids.add (uuid);
+        setSelection (uuids, uuid);
+    }
+}
+
+void ClipEditor::selectAllNotes()
+{
+    juce::StringArray uuids;
+    for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+        if (! stepsMode() || (note.midiNote >= stepBaseNote() && note.midiNote < stepBaseNote() + stepRows()))
+            uuids.add (note.uuid);
+    setSelection (uuids, selectedNote);
+    if (notify && ! uuids.isEmpty()) notify ("Selected " + juce::String (uuids.size()) + (uuids.size() == 1 ? " note" : " notes"));
+}
+
+std::vector<NoteEvent> ClipEditor::getSelectedNotes() const
+{
+    std::vector<NoteEvent> notes;
+    for (const auto& note : ClipInfo::getNoteEvents (clipState()))
+        if (isSelected (note.uuid))
+            notes.push_back (note);
+    return notes;
+}
+
+void ClipEditor::moveSelectedNotes (double beats, int semitones)
+{
+    const auto notes = getSelectedNotes();
+    if (notes.empty())
+        return;
+    // As far as the notes can go: none before the clip's start, none out of the notes (or the rows)
+    double earliest = notes.front().timestamp;
+    int lowest = notes.front().midiNote, highest = lowest;
+    for (const auto& note : notes)
+    {
+        earliest = juce::jmin (earliest, note.timestamp);
+        lowest = juce::jmin (lowest, note.midiNote);
+        highest = juce::jmax (highest, note.midiNote);
+    }
+    const int bottom = stepsMode() ? stepBaseNote() : 0, top = stepsMode() ? stepBaseNote() + stepRows() - 1 : 127;
+    beats = juce::jmax (beats, -earliest);
+    semitones = juce::jlimit (juce::jmin (0, bottom - lowest), juce::jmax (0, top - highest), semitones);
+    if (std::abs (beats) < 1.0e-9 && semitones == 0)
+        return;
+    double end = 0.0;
+    for (const auto& note : notes)
+    {
+        juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+        properties->setProperty ("timestamp", std::round ((note.timestamp + beats) * 1.0e6) / 1.0e6);
+        properties->setProperty ("midiNote", note.midiNote + semitones);
+        editNote (note.uuid, properties);
+        end = juce::jmax (end, note.end() + beats);
+        if (semitones != 0 && note.uuid == selectedNote)
+            previewNote (note.midiNote + semitones, note.duration, note.velocity);
+    }
+    // Beyond the end of the clip: the clip gets longer (whole bars)
+    if (end > length())
+        setLength (std::ceil (end / meter()) * meter());
+}
+
+bool ClipEditor::handleKey (const juce::KeyPress& key)
+{
+    if (audioMode())
+        return false;
+    const auto mods = key.getModifiers();
+    if (mods.isCommandDown() && key.getKeyCode() == 'A')
+    {
+        selectAllNotes();
+        return true;
+    }
+    if (selectedNotes.isEmpty())
+        return false;
+    if (key.isKeyCode (juce::KeyPress::escapeKey))
+    {
+        selectNote ({});
+        return true;
+    }
+    if (key.isKeyCode (juce::KeyPress::backspaceKey) || key.isKeyCode (juce::KeyPress::deleteKey))
+        return deleteSelectedNotes();
+    const double step = snapStep() > 0.0 ? snapStep() : 0.25;
+    if (key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey))
+    {
+        const int direction = key.isKeyCode (juce::KeyPress::upKey) ? 1 : -1;
+        moveSelectedNotes (0.0, direction * (mods.isShiftDown() && ! stepsMode() ? 12 : 1));
+        return true;
+    }
+    if (key.isKeyCode (juce::KeyPress::leftKey) || key.isKeyCode (juce::KeyPress::rightKey))
+    {
+        const int direction = key.isKeyCode (juce::KeyPress::rightKey) ? 1 : -1;
+        moveSelectedNotes (direction * (mods.isShiftDown() ? (double) meter() : step), 0);
+        return true;
+    }
+    return false;
 }
 
 void ClipEditor::setLength (double newLength)
@@ -1143,8 +1280,19 @@ void ClipEditor::update()
         return;
     lastState = clip;
     const auto info = ClipInfo::fromState (clip);
-    if (selectedNote.isNotEmpty() && ! getNote (selectedNote).has_value())
-        selectNote ({});
+    if (! selectedNotes.isEmpty())
+    {
+        // Notes removed (undo, another client...) are no longer selected
+        juce::StringArray existing;
+        for (const auto& note : ClipInfo::getNoteEvents (clip))
+            if (isSelected (note.uuid))
+                existing.add (note.uuid);
+        if (existing.size() != selectedNotes.size())
+        {
+            setSelection (existing, selectedNote);
+            return;  // setSelection updates
+        }
+    }
 
     const auto colour = ShepherdColours::trackColour (track);
     playButton.setLabel (info.playing || info.cuedToStop ? "Stop" : "Play");
@@ -1193,7 +1341,7 @@ void ClipEditor::update()
     freezeButton.setLabel (info.freezing ? "Freezing" : info.frozen ? "Unfreeze" : "Freeze");
     freezeButton.setLed (info.frozen ? ShepherdColours::frozen : ShepherdColours::control, info.freezing);
     freezeButton.setEnabledLook (info.frozen || ! info.isEmpty());
-    clearButton.setLabel (selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected note, or all the clip
+    clearButton.setLabel (selectedNotes.size() > 1 ? "Delete notes" : selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected notes, or all the clip
     generateButton.setLed (mode == Mode::generator ? colour.darker (0.3f) : ShepherdColours::control);
     bpmMultiplierButton.setLabel ("BPM\n" + multiplierLabel (info.bpmMultiplier));
     bpmMultiplierButton.setLed (std::abs (info.bpmMultiplier - 1.0) > 0.0005 ? colour.darker (0.3f) : ShepherdColours::control);
@@ -1295,38 +1443,42 @@ void ClipEditor::knobIncrement (int knob, int increment)
     }
     if (mode == Mode::note)
     {
-        const auto note = getNote (selectedNote);
-        if (! note.has_value())
-            return;
-        juce::DynamicObject::Ptr properties = new juce::DynamicObject();
-        const double step = snapStep() > 0.0 ? snapStep() : 0.25;
-        switch (knob)
+        if (knob == 6)
         {
-            case 0:
-                properties->setProperty ("midiNote", juce::jlimit (0, 127, note->midiNote + increment));
-                if ((int) properties->getProperty ("midiNote") != note->midiNote)
-                    previewNote (properties->getProperty ("midiNote"), note->duration, note->velocity);
-                break;
-            case 1:
-            {
-                double start = std::round ((note->timestamp + increment * step) * 1000.0) / 1000.0;
-                start = juce::jlimit (0.0, length(), start);
-                if (start >= length())
-                    start = 0.0;
-                properties->setProperty ("timestamp", start);
-                break;
-            }
-            case 2: properties->setProperty ("duration", juce::jmax (0.05, std::round ((note->duration + increment * step * 0.5) * 1000.0) / 1000.0)); break;
-            case 3: properties->setProperty ("utime", note->uTime + increment * 0.005); break;
-            case 4: properties->setProperty ("chance", juce::jlimit (0.0f, 1.0f, note->chance + 0.05f * (float) increment)); break;
-            case 5: properties->setProperty ("midiVelocity", juce::jlimit (1.0f / 127.0f, 1.0f, note->velocity + 2.0f * (float) increment / 127.0f)); break;
-            case 6:
-                expressionDimension = (ClipExpression::Dimension) juce::jlimit (0, 2, (int) expressionDimension + (increment > 0 ? 1 : -1));
-                update();
-                return;
-            default: return;
+            expressionDimension = (ClipExpression::Dimension) juce::jlimit (0, 2, (int) expressionDimension + (increment > 0 ? 1 : -1));
+            update();
+            return;
         }
-        editNote (selectedNote, properties);
+        // All the selected notes, each from its own value
+        const double step = snapStep() > 0.0 ? snapStep() : 0.25;
+        for (const auto& selected : getSelectedNotes())
+        {
+            const auto* note = &selected;
+            juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+            switch (knob)
+            {
+                case 0:
+                    properties->setProperty ("midiNote", juce::jlimit (0, 127, note->midiNote + increment));
+                    if ((int) properties->getProperty ("midiNote") != note->midiNote && note->uuid == selectedNote)
+                        previewNote (properties->getProperty ("midiNote"), note->duration, note->velocity);
+                    break;
+                case 1:
+                {
+                    double start = std::round ((note->timestamp + increment * step) * 1000.0) / 1000.0;
+                    start = juce::jlimit (0.0, length(), start);
+                    if (start >= length())
+                        start = 0.0;
+                    properties->setProperty ("timestamp", start);
+                    break;
+                }
+                case 2: properties->setProperty ("duration", juce::jmax (0.05, std::round ((note->duration + increment * step * 0.5) * 1000.0) / 1000.0)); break;
+                case 3: properties->setProperty ("utime", note->uTime + increment * 0.005); break;
+                case 4: properties->setProperty ("chance", juce::jlimit (0.0f, 1.0f, note->chance + 0.05f * (float) increment)); break;
+                case 5: properties->setProperty ("midiVelocity", juce::jlimit (1.0f / 127.0f, 1.0f, note->velocity + 2.0f * (float) increment / 127.0f)); break;
+                default: return;
+            }
+            editNote (note->uuid, properties);
+        }
         return;
     }
     const auto info = clipInfo();
@@ -1491,7 +1643,7 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
     }
     // The selected note first, then the others (the last drawn is on top)
     for (const auto& note : notes)
-        if (note.uuid == owner.selectedNote && noteBounds (note).expanded (2.0f, 0.0f).contains (position))
+        if (owner.isSelected (note.uuid) && noteBounds (note).expanded (2.0f, 0.0f).contains (position))
             return &note;
     for (auto it = notes.rbegin(); it != notes.rend(); ++it)
         if (noteBounds (*it).expanded (2.0f, 0.0f).contains (position))
@@ -1504,7 +1656,7 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
 
 bool ClipEditor::PianoRoll::editsExpression() const
 {
-    return owner.mode == Mode::note && ! owner.stepsMode() && owner.getNote (owner.selectedNote).has_value();
+    return owner.mode == Mode::note && ! owner.stepsMode() && owner.selectedNotes.size() == 1 && owner.getNote (owner.selectedNote).has_value();
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::expressionBand (const NoteEvent& note) const
@@ -1921,7 +2073,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             if (steps && (note.midiNote < stepsBase || note.midiNote >= stepsBase + stepsRows))
                 continue;
             const auto bounds = noteBounds (note);
-            const bool selected = note.uuid == owner.selectedNote;
+            const bool selected = owner.isSelected (note.uuid);
             const bool outside = note.timestamp >= info.length;
             auto noteColour = outside ? ShepherdColours::grayDark : colour;
             noteColour = noteColour.withAlpha (0.45f + 0.55f * note.velocity);
@@ -1946,7 +2098,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             drawExpression (g, note, false);
         }
         // The expression of the selected note, on top
-        if (const auto note = owner.getNote (owner.selectedNote))
+        if (const auto note = owner.getNote (owner.selectedNote); note.has_value() && owner.selectedNotes.size() == 1)
             drawExpression (g, *note, true);
     }
 
@@ -1961,6 +2113,15 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             g.setColour (ShepherdColours::white);
             g.fillRect (x - 1.0f, area.getY(), 2.0f, (float) getHeight());
         }
+    }
+
+    // Shift + drag: the rectangle that selects the notes
+    if (drag == Drag::select && ! selectionRect.isEmpty())
+    {
+        g.setColour (ShepherdColours::white.withAlpha (0.08f));
+        g.fillRect (selectionRect);
+        g.setColour (ShepherdColours::white.withAlpha (0.6f));
+        g.drawRect (selectionRect, 1.0f);
     }
 
     // The value of the point being moved
@@ -2074,27 +2235,61 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
             return;
         }
     }
+    selectionBeforePress = owner.selectedNotes;
+    juce::String pressedNote;
     if (const auto* note = noteAt (e.position))
     {
+        // Cmd or Shift + click: the note is added to the selection, or taken out of it
+        if (e.mods.isCommandDown() || e.mods.isShiftDown())
+        {
+            drag = Drag::none;
+            owner.toggleSelected (note->uuid);
+            return;
+        }
         dragNote = *note;
-        tappedSelectedNote = note->uuid == owner.selectedNote ? note->uuid : juce::String();
+        pressedNote = note->uuid;
+        tappedSelectedNote = owner.isSelected (note->uuid) ? note->uuid : juce::String();
         const auto bounds = noteBounds (*note);
         const float edge = juce::jmin (edgeWidth, bounds.getWidth() / 3.0f);
         drag = owner.stepsMode() ? Drag::move
              : e.position.x >= bounds.getRight() - edge ? Drag::resizeEnd
              : e.position.x <= bounds.getX() + edge ? Drag::resizeStart : Drag::move;
-        owner.selectNote (note->uuid);
+        // A note of the selection: the selection stays (and moves with it); another note: only it
+        if (owner.isSelected (note->uuid))
+            owner.setSelection (owner.selectedNotes, note->uuid);
+        else
+            owner.selectNote (note->uuid);
+        dragNotes = owner.getSelectedNotes();
     }
-    // A long press (on a note or not): Play from here
+    else if (e.mods.isShiftDown() || e.mods.isCommandDown())
+    {
+        // Shift + drag on the empty area: a rectangle selects the notes (Cmd: added to the selection)
+        drag = Drag::select;
+        selectionStart = e.position;
+        selectionRect = {};
+        selectionBeforeRect = e.mods.isCommandDown() ? owner.selectedNotes : juce::StringArray();
+        return;
+    }
+    // A long press on a note: the note is added to the selection (or taken out of it). Elsewhere: Play from here
     static int pressCount = 0;
     const int press = rollPress = ++pressCount;
     const auto position = e.position;
-    juce::Timer::callAfterDelay ((int) (LedButton::longPressSeconds * 1000.0), [safe = juce::Component::SafePointer<PianoRoll> (this), press, position]
+    juce::Timer::callAfterDelay ((int) (LedButton::longPressSeconds * 1000.0), [safe = juce::Component::SafePointer<PianoRoll> (this), press, position, pressedNote]
     {
         if (safe != nullptr && safe->rollPress == press && ! safe->dragged)
         {
             safe->rollPress = 0;
             safe->drag = Drag::none;
+            if (pressedNote.isNotEmpty())
+            {
+                auto uuids = safe->selectionBeforePress;
+                if (uuids.contains (pressedNote))
+                    uuids.removeString (pressedNote);
+                else
+                    uuids.add (pressedNote);
+                safe->owner.setSelection (uuids, pressedNote);
+                return;
+            }
             safe->owner.showPlayFromMenu (safe->beatForX (position.x), safe->localPointToGlobal (position).roundToInt());
         }
     });
@@ -2119,6 +2314,19 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
             movePoint (e.position);
             repaint();
             return;
+        case Drag::select:
+        {
+            selectionRect = juce::Rectangle<float> (selectionStart, e.position).getIntersection (rollArea());
+            auto uuids = selectionBeforeRect;
+            for (const auto& note : ClipInfo::getNoteEvents (owner.clipState()))
+                if (noteBounds (note).intersects (selectionRect)
+                    && (! owner.stepsMode() || (note.midiNote >= owner.stepBaseNote() && note.midiNote < owner.stepBaseNote() + owner.stepRows())))
+                    uuids.addIfNotAlreadyThere (note.uuid);
+            if (uuids != owner.selectedNotes)
+                owner.setSelection (uuids, owner.selectedNote);
+            repaint();
+            return;
+        }
         case Drag::scroll:
             // The content follows the finger
             owner.viewStart = juce::jmax (0.0, dragViewStart - deltaBeats);
@@ -2139,6 +2347,11 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
         }
         case Drag::move:
         {
+            if (dragNotes.size() > 1)
+            {
+                moveNotes (deltaBeats, deltaRows);
+                return;
+            }
             const double start = juce::jmax (0.0, owner.snap (dragNote.timestamp + deltaBeats));
             int note = juce::jlimit (0, 127, dragNote.midiNote + deltaRows);
             if (owner.stepsMode())
@@ -2188,6 +2401,12 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     rollPress = 0;
     const auto finishedDrag = drag;
     drag = Drag::none;
+    if (finishedDrag == Drag::select)
+    {
+        selectionRect = {};
+        repaint();
+        return;
+    }
     if (finishedDrag == Drag::clipLength)
     {
         if (lengthDragWasFit)
@@ -2228,11 +2447,19 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     addOnTap = Add::none;
     if (dragged)
     {
-        // Moving a note beyond the end of the clip makes the clip longer
+        // Moving notes beyond the end of the clip makes the clip longer
         if (finishedDrag != Drag::scroll)
+        {
+            double end = 0.0;
+            for (const auto& note : finishedDrag == Drag::move ? owner.getSelectedNotes() : std::vector<NoteEvent>())
+                if (note.timestamp < owner.viewStart + owner.viewLength())
+                    end = juce::jmax (end, note.end());
             if (const auto note = owner.getNote (dragNote.uuid))
-                if (note->end() > owner.length() && note->timestamp < owner.viewStart + owner.viewLength())
-                    owner.setLength (std::ceil (note->end() / owner.meter()) * owner.meter());
+                if (note->timestamp < owner.viewStart + owner.viewLength())
+                    end = juce::jmax (end, note->end());
+            if (end > owner.length())
+                owner.setLength (std::ceil (end / owner.meter()) * owner.meter());
+        }
         return;
     }
     if (owner.stepsMode())
@@ -2241,7 +2468,7 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
         if (finishedDrag == Drag::move)
         {
             if (e.getNumberOfClicks() == 1 && dragNote.uuid == tappedSelectedNote)
-                owner.selectNote ({});
+                owner.selectNote (owner.selectedNotes.size() > 1 ? dragNote.uuid : juce::String());
             repaint();
             return;
         }
@@ -2262,8 +2489,8 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     }
     if (finishedDrag != Drag::scroll && finishedDrag != Drag::none && e.getNumberOfClicks() == 1 && dragNote.uuid == tappedSelectedNote)
     {
-        // Tap on the selected note: unselect it
-        owner.selectNote ({});
+        // Tap on the selected note: unselect it (one of several selected: only it stays selected)
+        owner.selectNote (owner.selectedNotes.size() > 1 ? dragNote.uuid : juce::String());
         return;
     }
     if (finishedDrag == Drag::scroll && e.position.x >= keyboardWidth())
@@ -2316,14 +2543,70 @@ void ClipEditor::PianoRoll::mouseWheelMove (const juce::MouseEvent&, const juce:
 {
     // As a Viewport (the deltas already follow the system's scrolling direction): the content moves wheelPixels per
     // unit of delta; the rows by whole rows, with what is left for the next event (small trackpad deltas add up)
+    const auto delta = wheelDeltas.next (wheel);
     const double beatsPerPixel = owner.viewLength() / (double) juce::jmax (1.0f, rollArea().getWidth());
-    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) wheel.deltaX * wheelPixels * beatsPerPixel);
-    wheelRows += wheel.deltaY * wheelPixels / rowHeight();
+    owner.viewStart = juce::jmax (0.0, owner.viewStart - (double) delta.x * wheelPixels * beatsPerPixel);
+    wheelRows += delta.y * wheelPixels / rowHeight();
     const int rows = (int) wheelRows;  // Towards zero
     wheelRows -= (float) rows;
     owner.lowestNote += rows;
     owner.clampLowestNote();
     repaint();
+}
+
+void ClipEditor::PianoRoll::moveNotes (double deltaBeats, int deltaRows)
+{
+    // The selected notes, from where they were when the drag started (the note dragged snaps to the grid), as far as
+    // they can go: none before the clip's start, none out of the notes (or the step sequencer's rows)
+    double shift = owner.snap (dragNote.timestamp + deltaBeats) - dragNote.timestamp;
+    double earliest = dragNotes.front().timestamp;
+    int lowest = dragNotes.front().midiNote, highest = lowest;
+    for (const auto& note : dragNotes)
+    {
+        earliest = juce::jmin (earliest, note.timestamp);
+        lowest = juce::jmin (lowest, note.midiNote);
+        highest = juce::jmax (highest, note.midiNote);
+    }
+    const bool steps = owner.stepsMode();
+    const int bottom = steps ? owner.stepBaseNote() : 0, top = steps ? owner.stepBaseNote() + owner.stepRows() - 1 : 127;
+    shift = juce::jmax (shift, -earliest);
+    deltaRows = juce::jlimit (juce::jmin (0, bottom - lowest), juce::jmax (0, top - highest), deltaRows);
+    for (const auto& note : dragNotes)
+    {
+        const auto current = owner.getNote (note.uuid);
+        if (! current.has_value())
+            continue;
+        const double start = std::round ((note.timestamp + shift) * 1.0e6) / 1.0e6;
+        const int midiNote = note.midiNote + deltaRows;
+        if (std::abs (current->timestamp - start) < 1.0e-9 && current->midiNote == midiNote)
+            continue;
+        juce::DynamicObject::Ptr properties = new juce::DynamicObject();
+        properties->setProperty ("timestamp", start);
+        properties->setProperty ("midiNote", midiNote);
+        if (steps)
+            properties->setProperty ("duration", owner.stepSize());  // A step long
+        owner.editNote (note.uuid, properties);
+        if (current->midiNote != midiNote && note.uuid == dragNote.uuid)
+            owner.previewNote (midiNote, steps ? owner.stepSize() : note.duration, note.velocity);
+    }
+    repaint();
+}
+
+juce::Point<float> ClipEditor::PianoRoll::WheelDeltas::next (const juce::MouseWheelDetails& wheel)
+{
+   #if JUCE_IOS
+    // A new gesture (after a pause, starting near zero again) or the same one going on
+    const juce::Point<float> newTotal { wheel.deltaX, wheel.deltaY };
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastTime > 150.0 && newTotal.getDistanceFrom (total) > newTotal.getDistanceFromOrigin())
+        total = {};
+    lastTime = now;
+    const auto delta = newTotal - total;
+    total = newTotal;
+    return delta;
+   #else
+    return { wheel.deltaX, wheel.deltaY };
+   #endif
 }
 
 void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
@@ -2659,7 +2942,8 @@ void ClipEditor::AudioView::zoom (double factor)
 void ClipEditor::AudioView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
     const auto geo = geometry();
-    const double shift = -(double) (wheel.deltaX != 0.0f ? wheel.deltaX : wheel.deltaY) * PianoRoll::wheelPixels
+    const auto delta = wheelDeltas.next (wheel);
+    const double shift = -(double) (delta.x != 0.0f ? delta.x : delta.y) * PianoRoll::wheelPixels
                        * (geo.to - geo.from) / (double) juce::jmax (1.0f, geo.area.getWidth());
     viewFrom = geo.from + shift;
     viewTo = geo.to + shift;
@@ -2707,5 +2991,13 @@ void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition)
         if (safe != nullptr)
             safe->clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, { juce::String (position) });
     });
+    if (! audioMode())
+    {
+        // Selecting notes without a keyboard
+        menu.addItem ("Select all notes", ! ClipInfo::getNoteEvents (clipState()).empty(), false,
+                      [safe = juce::Component::SafePointer<ClipEditor> (this)] { if (safe != nullptr) safe->selectAllNotes(); });
+        if (! selectedNotes.isEmpty())
+            menu.addItem ("Unselect notes", [safe = juce::Component::SafePointer<ClipEditor> (this)] { if (safe != nullptr) safe->selectNote ({}); });
+    }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
 }

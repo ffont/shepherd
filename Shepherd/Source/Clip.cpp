@@ -124,6 +124,19 @@ void Clip::timerCallback(){
         
     // Add pending recorded notes to the sequence
     addRecordedNotesToSequence();
+
+    // A clip without a length that stopped recording: its length goes up to where it stopped (whole beats). The clip
+    // may have stopped too, with the transport or its own stop: then processSlice can't set it (its playhead is back
+    // at the start, or no longer runs)
+    if (recordingStoppedAt >= 0.0 && ! isRecording()){
+        if (! hasZeroLength()){
+            recordingStoppedAt = -1.0;
+        } else if (hasSequenceEvents() || hasAudio.load()){
+            // (A stop cued at a bar is seen at the end of the audio block that reached it, a bit after it)
+            setClipLength(juce::jmax(1.0, std::ceil(recordingStoppedAt - 0.05)));
+            recordingStoppedAt = -1.0;
+        }
+    }
     
     // Update clip length if requested from the processSlice method (in the RT thread)
     if (shouldUpdateClipLenthInTimerTo > -1.0){
@@ -234,6 +247,7 @@ void Clip::clearStopCue()
 void Clip::startRecordingNow()
 {
     recording = true;  // Before clearing the cue: never neither (see timerCallback)
+    recordingStoppedAt = -1.0;
     clearStartRecordingCue();
     hasJustStoppedRecordingFlag = false;
     willStopRecordingAt = -1.0;
@@ -241,6 +255,9 @@ void Clip::startRecordingNow()
 
 void Clip::stopRecordingNow()
 {
+    // Where it stopped (before the playhead goes back to the start, if the clip stops too): the end of the notes
+    // still held, and the length of a clip that had none (see timerCallback)
+    recordingStoppedAt = playhead->getCurrentSlice().getEnd();
     clearStopRecordingCue();
     recording = false;
     hasJustStoppedRecordingFlag = true;
@@ -970,7 +987,8 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
     if (hasJustStoppedRecording()){
         // Set new clip length in main thread if notes exist and clip had no length until now
         double newLength = 0.0;
-        if (clipSequenceForRTThread->lengthInBeats == 0.0){
+        if (clipSequenceForRTThread->lengthInBeats == 0.0 && playhead->getCurrentSlice().getEnd() > 0.0){
+            // (A clip that stopped too gets its length in timerCallback)
             newLength = std::ceil(playhead->getCurrentSlice().getEnd());
             shouldUpdateClipLenthInTimerTo = newLength;
         }
@@ -1020,20 +1038,7 @@ void Clip::addRecordedNotesToSequence()
                 auto& pending = recordedNoteOnMessagesPendingToAdd[(size_t)i];
                 if (pending.noteOn.getNoteNumber() == msg.getNoteNumber()){
                     // Found corresponding note on message, create SEQUENCE_EVENT event and remove the note on message from "recordedNoteOnMessagesPendingToAdd"
-                    int midiNote = msg.getNoteNumber();
-                    float midiVelocity = pending.noteOn.getFloatVelocity();
-                    double timestamp = pending.noteOn.getTimeStamp();
-                    double duration = timeInNote(msg.getTimeStamp(), timestamp);
-                    auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration);
-                    for (int d=0; d<ClipExpression::numDimensions; d++){
-                        auto dim = (ClipExpression::Dimension)d;
-                        auto& curve = pending.curves[(size_t)d];
-                        curve.erase(std::remove_if(curve.begin(), curve.end(), [duration](const ClipExpression::Point& p){ return p.time >= duration; }), curve.end());
-                        if (ClipExpression::isMeaningful(dim, curve)){
-                            event.setProperty(ClipExpression::identifier(dim), ClipExpression::toString(ClipExpression::simplify(curve, ClipExpression::tolerance(dim))), nullptr);
-                        }
-                    }
-                    state.addChild(event, -1, nullptr);
+                    addRecordedNote(pending, msg.getTimeStamp());
                     recordedNoteOnMessagesPendingToAdd.erase(recordedNoteOnMessagesPendingToAdd.begin() + i);
                     break;
                 }
@@ -1065,7 +1070,12 @@ void Clip::addRecordedNotesToSequence()
     }
     
     if (!isRecording()){
-        // If clip is no longer recording and there are still elements in recordedNoteOnMessagesPendingToAdd, clear them
+        // Notes still held when the recording stopped end there
+        if (recordingStoppedAt >= 0.0){
+            for (auto& pending: recordedNoteOnMessagesPendingToAdd){
+                addRecordedNote(pending, recordingStoppedAt);
+            }
+        }
         recordedNoteOnMessagesPendingToAdd.clear();
         recordingLanes.clear();
         for (auto& note: preNoteExpression){
@@ -1074,6 +1084,26 @@ void Clip::addRecordedNotesToSequence()
             }
         }
     }
+}
+
+void Clip::addRecordedNote(RecordingNote& pending, double noteOffTime)
+{
+    // A SEQUENCE_EVENT for a recorded note, with its expression
+    const double timestamp = pending.noteOn.getTimeStamp();
+    const double duration = timeInNote(noteOffTime, timestamp);
+    if (duration <= 0.0){
+        return;
+    }
+    auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, pending.noteOn.getNoteNumber(), pending.noteOn.getFloatVelocity(), duration);
+    for (int d=0; d<ClipExpression::numDimensions; d++){
+        auto dim = (ClipExpression::Dimension)d;
+        auto& curve = pending.curves[(size_t)d];
+        curve.erase(std::remove_if(curve.begin(), curve.end(), [duration](const ClipExpression::Point& p){ return p.time >= duration; }), curve.end());
+        if (ClipExpression::isMeaningful(dim, curve)){
+            event.setProperty(ClipExpression::identifier(dim), ClipExpression::toString(ClipExpression::simplify(curve, ClipExpression::tolerance(dim))), nullptr);
+        }
+    }
+    state.addChild(event, -1, nullptr);
 }
 
 void Clip::addRecordedControllerValue(const juce::String& controller, double time, float value)

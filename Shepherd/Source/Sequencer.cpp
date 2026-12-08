@@ -550,8 +550,10 @@ ActionResult Sequencer::performAction (const juce::String& action, const juce::S
     // Edits are grouped into one step of the history until they pause, but only repeats of the same action on the
     // same target (a knob turned, a note dragged): another action starts a new step
     const auto actionKey = action + ";" + parameters[0];
-    if (actionKey != lastActionKey && sessionEditPending && ! restoringSession)
+    if (actionKey != lastActionKey && sessionEditPending && ! restoringSession){
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());  // It asks the clips if they record
         commitSessionEdit(false);
+    }
     lastActionKey = actionKey;
     // The audio engine's actions first (without the engine lock: they take it when they need it)
     if (audioActionHandler != nullptr){

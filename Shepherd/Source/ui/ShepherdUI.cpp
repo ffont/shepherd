@@ -1900,10 +1900,10 @@ void ShepherdUI::appKnobTapped (int)
 
 bool ShepherdUI::keyPressed (const juce::KeyPress& key)
 {
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->handleKey (key))
+        return true;  // Its selected notes, Cmd+A
     if (key != juce::KeyPress::backspaceKey && key != juce::KeyPress::deleteKey)
         return false;
-    if (auto* editor = getClipEditor(); editor != nullptr && editor->deleteSelectedNote())
-        return true;
     // As a tap on the Delete button (latches it: tap a clip to clear it)
     clearButton.press();
     clearButton.release();
@@ -3194,10 +3194,18 @@ void ShepherdUI::setUpDebugHooks()
             if (safe == nullptr)
                 return;
             safe->openClipEditor (editClip[0].getIntValue() - 1, editClip[1].getIntValue() - 1);
-            // SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1: with its first note selected
+            // SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1: with its first note selected (all: all its notes, then moved up a semitone
+            // and a step later, as with the arrow keys)
             if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_NOTE", {}) == "1")
                 if (auto* editor = safe->getClipEditor())
                     editor->selectFirstNote();
+            if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_NOTE", {}) == "all")
+                if (auto* editor = safe->getClipEditor())
+                {
+                    editor->selectAllNotes();
+                    editor->handleKey (juce::KeyPress (juce::KeyPress::upKey));
+                    editor->handleKey (juce::KeyPress (juce::KeyPress::rightKey));
+                }
             // SHEPHERD_DEBUG_EDIT_CLIP_STEPS=1: in the step sequencer view
             if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_STEPS", {}) == "1")
                 if (auto* editor = safe->getClipEditor())

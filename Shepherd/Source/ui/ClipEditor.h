@@ -53,6 +53,16 @@
     Drag the empty area or the keyboard (or scroll) to move the view, pinch to
     zoom.
 
+    Several notes can be selected: Cmd or Shift + click (or a long press) on a
+    note adds it to the selection or takes it out, Shift + drag on the empty
+    area selects the notes in a rectangle (Cmd + drag: added to the
+    selection), Cmd+A (or "Select all notes" in the long press menu) selects
+    all. Dragging one of them moves them all; the arrow keys move them (a
+    semitone or a grid step; Shift: an octave or a bar), Backspace deletes
+    them, Escape unselects them. The velocity, chance and micro time controls
+    set the value of all of them, and the Push 2's knobs change each of them.
+    A tap on one of them leaves only it selected.
+
     Expression: the notes show their recorded expression (see Expression.h):
     glide as a line following the pitch, pressure and slide as lines inside
     the note. The selected note can be edited: the Expression button picks
@@ -108,16 +118,12 @@ public:
     }
     /** Debug: the step sequencer view. */
     void debugStepsMode() { setStepsMode (true); }
-    /** Deletes the selected note (false if none is selected). */
-    bool deleteSelectedNote()
-    {
-        if (selectedNote.isEmpty())
-            return false;
-        removeNote (selectedNote);
-        selectNote ({});
-        if (notify) notify ("Deleted note");
-        return true;
-    }
+    /** Deletes the selected notes (false if none is selected). */
+    bool deleteSelectedNotes();
+    /** The editor's keys: Cmd+A selects all the notes, Escape unselects them, the arrows move the selected notes (a
+        semitone or a grid step; Shift: an octave or a bar), Backspace deletes them. False if the key isn't one. */
+    bool handleKey (const juce::KeyPress& key);
+    void selectAllNotes();
     /** Selects the clip's first note (none if it has no notes). */
     void selectFirstNote() { const auto notes = ClipInfo::getNoteEvents (clipState()); selectNote (notes.empty() ? juce::String() : notes.front().uuid); update(); }
     int getScene() const { return scene; }
@@ -200,6 +206,14 @@ private:
     public:
         explicit PianoRoll (ClipEditor& ownerToUse) : owner (ownerToUse) {}
         static constexpr float wheelPixels = 200.0f;  // How far the content scrolls per unit of a wheel's delta
+        /** The change of a wheel event since the last one. On iOS, JUCE gives a trackpad's scroll as the distance
+            since its gesture started (the pan gesture's translation), so it would scroll faster and faster. */
+        struct WheelDeltas
+        {
+            juce::Point<float> next (const juce::MouseWheelDetails& wheel);
+            juce::Point<float> total;
+            double lastTime = 0.0;
+        };
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override;
         void mouseDrag (const juce::MouseEvent& e) override;
@@ -236,6 +250,7 @@ private:
         template <typename PositionOf>
         int handleAt (const ClipExpression::Curve& curve, juce::Point<float> position, PositionOf positionOf) const;
         void movePoint (juce::Point<float> position);
+        void moveNotes (double deltaBeats, int deltaRows);  // The selected notes, dragged together
         juce::String valueText (float value) const;
 
         float xForBeat (double beat) const;
@@ -247,7 +262,7 @@ private:
         const NoteEvent* noteAt (juce::Point<float> position) const;
 
         ClipEditor& owner;
-        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength };
+        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength, select };
         juce::Rectangle<float> lengthHandle() const;  // At the top of the clip's end line
         bool lengthDragWasFit = false;
         Drag drag = Drag::none;
@@ -258,6 +273,12 @@ private:
         juce::String dragText;              // The value of the point being moved
         juce::Point<float> dragTextPosition;
         NoteEvent dragNote;   // The note when the drag started
+        std::vector<NoteEvent> dragNotes;      // The selected notes when the drag started (moved together)
+        juce::StringArray selectionBeforePress;  // A long press on a note adds it to these (or takes it out)
+        juce::Point<float> selectionStart;     // Shift + drag: the rectangle's corner, and what was selected before
+        juce::Rectangle<float> selectionRect;
+        juce::StringArray selectionBeforeRect;
+        WheelDeltas wheelDeltas;
         bool dragged = false;
         double dragViewStart = 0.0;
         int dragLowestNote = 0;
@@ -306,6 +327,7 @@ private:
         Drag drag = Drag::none;
         double dragStart = 0.0, dragViewFrom = 0.0, dragViewTo = 0.0;
         int press = 0;  // A long press: Play from here
+        PianoRoll::WheelDeltas wheelDeltas;
         double beatAt (float x) const;
     };
     AudioView audioView { *this };
@@ -347,7 +369,16 @@ private:
     /** Plays a note added or moved to another pitch on the clip's track (at most a bar long). */
     void previewNote (int midiNote, double duration, float velocity);
     std::optional<NoteEvent> getNote (const juce::String& uuid) const;
+    /** The selection: selectedNotes, and selectedNote, the one the knobs, the value controls and the expression show
+        (the last one tapped; empty if none is selected). */
     void selectNote (const juce::String& uuid);
+    void setSelection (const juce::StringArray& uuids, const juce::String& primary = {});
+    void toggleSelected (const juce::String& uuid);
+    bool isSelected (const juce::String& uuid) const { return selectedNotes.contains (uuid); }
+    std::vector<NoteEvent> getSelectedNotes() const;
+    /** Moves the selected notes together (kept in the clip's notes, or the step sequencer's rows). */
+    void moveSelectedNotes (double beats, int semitones);
+    void removeNotes (const juce::StringArray& uuids);
     void setLength (double newLength);
     void generateSequence();
 
@@ -394,6 +425,7 @@ private:
     int track = 0, scene = 0;
     Mode mode = Mode::clip;
     juce::String selectedNote;
+    juce::StringArray selectedNotes;
     juce::ValueTree lastState;
 
     // View: the time range shown (viewScale: beats shown, 0: fit the clip) and the lowest note shown

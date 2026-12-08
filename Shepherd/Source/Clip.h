@@ -213,6 +213,8 @@ private:
     double hasJustStoppedRecordingFlag = false;
     double preRecordingBeatsThreshold = 0.20;  // When starting to record, if notes are played up to this amount before the recording start position, quantize them to the recording start position
     void addRecordedNotesToSequence();
+    void addRecordedNote(RecordingNote& pending, double noteOffTime);
+    double recordingStoppedAt = -1.0;  // Clip beats; -1 while recording or once used (engine lock)
     bool hasJustStoppedRecording();
     
     std::vector<juce::ValueTree> midiSequenceAndClipLengthUndoStack;
