@@ -501,24 +501,81 @@ void Sequencer::sendMessageToController(const juce::OSCMessage& message) {
     sendWSMessage(message);
 }
 
-void Sequencer::wsMessageReceived (const juce::String& serializedMessage)
+void Sequencer::wsMessageReceived (const juce::String& serializedMessage, ShepherdWebSocketsServer::Connection connection)
 {
-    juce::String action = serializedMessage.substring(0, serializedMessage.indexOf(":"));
-    juce::String serializedParameters = serializedMessage.substring(serializedMessage.indexOf(":") + 1);
+    // An optional request id first ("#<id> "): the result goes back to the controller that sent it
+    juce::String message = serializedMessage;
+    juce::String requestId;
+    if (message.startsWithChar('#') && message.containsChar(' ')){
+        requestId = message.substring(1, message.indexOfChar(' '));
+        message = message.fromFirstOccurrenceOf(" ", false, false);
+    }
+    juce::String action = message.substring(0, message.indexOf(":"));
+    juce::String serializedParameters = message.indexOf(":") >= 0 ? message.substring(message.indexOf(":") + 1) : juce::String();
     juce::StringArray actionParameters;
     actionParameters.addTokens (serializedParameters, (juce::String)SERIALIZATION_SEPARATOR, "");
     // Messages arrive on the WebSocket server thread, but the state must only be modified on the message thread
     std::weak_ptr<bool> alive = aliveFlag;
-    juce::MessageManager::callAsync ([this, alive, action, actionParameters] {
-        if (alive.lock() != nullptr)
-            processMessageFromController (action, actionParameters);
+    juce::MessageManager::callAsync ([this, alive, action, actionParameters, requestId, connection] {
+        if (alive.lock() == nullptr)
+            return;
+        ActionCompletion onFinished;
+        if (requestId.isNotEmpty()){
+            onFinished = [this, alive, requestId, connection] (const ActionResult& result) {
+                if (alive.lock() != nullptr)
+                    sendActionResult(connection, requestId, result);
+            };
+        }
+        const auto result = performAction (action, actionParameters, onFinished);
+        if (requestId.isNotEmpty())
+            sendActionResult(connection, requestId, result);  // After the state updates the action caused
     });
 }
 
-void Sequencer::performAction (const juce::String& action, const juce::StringArray& parameters)
+void Sequencer::sendActionResult (ShepherdWebSocketsServer::Connection connection, const juce::String& requestId, const ActionResult& result)
+{
+    // /actionResult:<id>;<ok|error|started>;<error text (without ;)>;<result JSON>
+    const auto json = result.result.isVoid() || result.result.isUndefined() ? juce::String("{}") : juce::JSON::toString(result.result, true);
+    const juce::String message = juce::String(ACTION_ADDRESS_ACTION_RESULT) + ":" + requestId + SERIALIZATION_SEPARATOR + result.statusText()
+                               + SERIALIZATION_SEPARATOR + result.error.replaceCharacter(';', ',') + SERIALIZATION_SEPARATOR + json;
+    wsServer.sendTo(connection, message.toStdString());
+}
+
+ActionResult Sequencer::performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    processMessageFromController (action, parameters);
+    // The audio engine's actions first (without the engine lock: they take it when they need it)
+    if (audioActionHandler != nullptr){
+        if (auto result = audioActionHandler(action, parameters, onFinished)){
+            return *result;
+        }
+    }
+    return processMessageFromController (action, parameters);
+}
+
+int Sequencer::getTrackIndexWithUUID (const juce::String& trackUUID)
+{
+    if (tracks == nullptr || trackUUID.isEmpty())
+        return -1;
+    for (int i=0; i<tracks->objects.size(); i++){
+        if (tracks->objects[i]->getUUID() == trackUUID){
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Sequencer::getClipIndexWithUUID (int trackIndex, const juce::String& clipUUID)
+{
+    if (tracks == nullptr || !juce::isPositiveAndBelow(trackIndex, tracks->objects.size()) || clipUUID.isEmpty())
+        return -1;
+    auto* track = tracks->objects[trackIndex];
+    for (int i=0; i<track->getNumberOfClips(); i++){
+        if (track->getClipAt(i)->getUUID() == clipUUID){
+            return i;
+        }
+    }
+    return -1;
 }
 
 juce::MidiBuffer* Sequencer::getTrackLastSliceMidiBuffer (int trackIndex)
@@ -1878,273 +1935,106 @@ void Sequencer::setSceneName(int sceneN, const juce::String& newName)
 
 //==============================================================================
 
-void Sequencer::processMessageFromController (const juce::String action, juce::StringArray parameters)
+ActionResult Sequencer::processMessageFromController (const juce::String action, juce::StringArray parameters)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
 
     if (action.startsWith(ACTION_ADDRESS_CLIP)) {
-        jassert(parameters.size() >= 2);
-        juce::String trackUUID = parameters[0];
-        juce::String clipUUID = parameters[1];
-        auto* track = getTrackWithUUID(trackUUID);
-        if (track != nullptr){
-            auto* clip = track->getClipWithUUID(clipUUID);
-            if (clip != nullptr){
-                if (action == ACTION_ADDRESS_CLIP_PLAY){
-                    if (!clip->isPlaying()){
-                        track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
-                        clip->togglePlayStop();
-                    }
-                } else if (action == ACTION_ADDRESS_CLIP_PLAY_FROM){
-                    // Now, from that position of the clip (the transport starts if it is stopped)
-                    jassert(parameters.size() == 3);
-                    track->stopAllPlayingClipsExceptFor(clipUUID, true, true, false);
-                    const bool transportPlaying = musicalContext->playheadIsPlaying();
-                    clip->playFrom(parameters[2].getDoubleValue(), transportPlaying ? musicalContext->getPlayheadPositionInBeats() : 0.0);
-                    if (!transportPlaying && !musicalContext->playheadIsDoingCountIn()){
-                        shouldToggleIsPlaying = true;
-                    }
-                } else if (action == ACTION_ADDRESS_CLIP_STOP){
-                    if (clip->isPlaying()){
-                        clip->togglePlayStop();
-                    }
-                } else if (action == ACTION_ADDRESS_CLIP_PLAY_STOP){
-                    if (!clip->isPlaying()){
-                        track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
-                    }
-                    clip->togglePlayStop();
-                } else if (action == ACTION_ADDRESS_CLIP_RECORD_ON_OFF){
-                    if (!clip->isPlaying()){
-                        track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
-                    }
-                    clip->toggleRecord();
-                } else if (action == ACTION_ADDRESS_CLIP_CLEAR){
-                    clip->clearClip();
-                } else if (action == ACTION_ADDRESS_CLIP_DOUBLE){
-                    clip->doubleSequence();
-                } else if (action == ACTION_ADDRESS_CLIP_UNDO){
-                    clip->undo();
-                } else if (action == ACTION_ADDRESS_CLIP_QUANTIZE){
-                    jassert(parameters.size() == 3);
-                    double quantizationStep = (double)parameters[2].getFloatValue();
-                    clip->quantizeSequence(quantizationStep);
-                } else if (action == ACTION_ADDRESS_CLIP_SET_LENGTH){
-                    jassert(parameters.size() == 3);
-                    double newLength = (double)parameters[2].getFloatValue();
-                    clip->setClipLength(newLength);
-                } else if (action == ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER){
-                    jassert(parameters.size() == 3);
-                    double newBpmMultiplier = (double)parameters[2].getFloatValue();
-                    clip->setBpmMultiplier(newBpmMultiplier);
-                } else if (action == ACTION_ADDRESS_CLIP_SET_SEQUENCE) {
-                    // New sequence data is passed in JSON format, eg:
-                    /*{
-                       "clipLength": 6,
-                       "sequenceEvents": [
-                         {"type": 1, "midiNote": 79, "midiVelocity": 1.0, "timestamp": 0.29, "duration": 0.65},  // type 1 = note event
-                         {"type": 1, "midiNote": 73, "midiVelocity": 1.0, "timestamp": 2.99, "duration": 1.42},
-                         {"type": 0, "eventMidiBytes": "73,21,56", "timestamp": 2.99},  // type 0 = generic midi message
-                         {"type": 1, "midiNote": 60, ..., "pressure": "0:0.2 0.5:0.9", "glide": "0:0 0.4:2"},  // optional expression curves (see Expression.h)
-                         {"type": 2, "controller": "cc74", "points": "0:0.5 2:1"},  // type 2 = automation lane of a controller
-                         ...
-                       ]
-                    }*/
-                    juce::var sequenceData = juce::JSON::parse(parameters[2]);
-                    // Remove all existing notes from sequence and set length to new clip length
-                    clip->clearClipSequence();
-                    clip->setClipLength((double)sequenceData["clipLength"]);
-                    // Add new sequence events to the sequence
-                    juce::Array<juce::var>* sequenceEvents = sequenceData["sequenceEvents"].getArray();
-                    for (juce::var eventData: *sequenceEvents){
-                        if ((int)eventData["type"] == SequenceEventType::note){
-                            double timestamp = (double)eventData["timestamp"];
-                            int midiNote = (int)eventData["midiNote"];
-                            float midiVelocity = (float)eventData["midiVelocity"];
-                            double duration = (double)eventData["duration"];
-                            auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration);
-                            setExpressionProperties(event, eventData);
-                            clip->state.addChild(event, -1, nullptr);
-                        } else if ((int)eventData["type"] == SequenceEventType::midi){
-                            double timestamp = (double)eventData["timestamp"];
-                            juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
-                            clip->state.addChild(ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes), -1, nullptr);
-                        } else if ((int)eventData["type"] == SequenceEventType::automation){
-                            clip->state.addChild(createAutomationEvent(eventData), -1, nullptr);
-                        }
-                    }
-                } else if (action == ACTION_ADDRESS_CLIP_EDIT_SEQUENCE) {
-                    // New sequence data is passed in JSON format, eg:
-                    /*{
-                       "action": "removeEvent" | "editEvent" | "addEvent" | "removeEvents",  // One of these options
-                       "eventUUIDs": ["356cbbdjgf...", ...],  // Used by "removeEvents" only (several at once)
-                       "eventUUID":  "356cbbdjgf...", // Used by "removeEvent" and "editEvent" only
-                       "eventData": {
-                            "type": 1,
-                            "midiNote": 79,
-                            "midiVelocity": 1.0,
-                            ... // All the event properties that should be updated or "added" (in case of a new event)
-                        }
-                    }*/
-                    juce::var editSequenceData = juce::JSON::parse(parameters[2]);
-                    juce::String editAction = editSequenceData["action"].toString();
-                    if (editAction == "removeEvent"){
-                        clip->removeSequenceEventWithUUID(editSequenceData["eventUUID"]);
-                    } else if (editAction == "removeEvents"){
-                        if (auto* uuids = editSequenceData["eventUUIDs"].getArray()){
-                            for (const auto& uuid : *uuids){
-                                clip->removeSequenceEventWithUUID(uuid.toString());
-                            }
-                        }
-                    } else if (editAction == "editEvent"){
-                        juce::ValueTree sequenceEvent = clip->getSequenceEventWithUUID(editSequenceData["eventUUID"]);
-                        if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note){
-                            juce::var eventData = editSequenceData["eventData"];
-                            if (eventData.hasProperty("midiNote")) {
-                                sequenceEvent.setProperty(ShepherdIDs::midiNote, (int)eventData["midiNote"], nullptr);
-                            }
-                            if (eventData.hasProperty("midiVelocity")) {
-                                sequenceEvent.setProperty(ShepherdIDs::midiVelocity, (float)eventData["midiVelocity"], nullptr);
-                            }
-                            if (eventData.hasProperty("chance")) {
-                                sequenceEvent.setProperty(ShepherdIDs::chance, (float)eventData["chance"], nullptr);
-                            }
-                            if (eventData.hasProperty("timestamp")) {
-                                sequenceEvent.setProperty(ShepherdIDs::timestamp, (double)eventData["timestamp"], nullptr);
-                            }
-                            if (eventData.hasProperty("utime")) {
-                                sequenceEvent.setProperty(ShepherdIDs::uTime, (double)eventData["utime"], nullptr);
-                            }
-                            if (eventData.hasProperty("duration")) {
-                                sequenceEvent.setProperty(ShepherdIDs::duration, (double)eventData["duration"], nullptr);
-                            }
-                            setExpressionProperties(sequenceEvent, eventData);
-                        } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::automation){
-                            setExpressionProperties(sequenceEvent, editSequenceData["eventData"]);
-                        } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::midi){
-                            juce::var eventData = editSequenceData["eventData"];
-                            if (eventData.hasProperty("timestamp")) {
-                                sequenceEvent.setProperty(ShepherdIDs::timestamp, (double)eventData["timestamp"], nullptr);
-                            }
-                            if (eventData.hasProperty("utime")) {
-                                sequenceEvent.setProperty(ShepherdIDs::uTime, (double)eventData["utime"], nullptr);
-                            }
-                            if (eventData.hasProperty("eventMidiBytes")) {
-                                sequenceEvent.setProperty(ShepherdIDs::eventMidiBytes, (float)eventData["eventMidiBytes"], nullptr);
-                            }
-                        }
-                    } else if (editAction == "addEvent") {
-                        // Create new sequence event
-                        juce::var eventData = editSequenceData["eventData"];
-                        if ((int)eventData["type"] == SequenceEventType::note){
-                            double timestamp = (double)eventData["timestamp"];
-                            int midiNote = (int)eventData["midiNote"];
-                            float midiVelocity = (float)eventData["midiVelocity"];
-                            double duration = (double)eventData["duration"];
-                            double utime = (double)eventData["utime"];
-                            float chance = (float)eventData["chance"];
-                            auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration, utime, chance);
-                            setExpressionProperties(event, eventData);
-                            clip->state.addChild(event, -1, nullptr);
-                        } else if ((int)eventData["type"] == SequenceEventType::midi){
-                            double timestamp = (double)eventData["timestamp"];
-                            juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
-                            double utime = (double)eventData["utime"];
-                            clip->state.addChild(ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes, utime), -1, nullptr);
-                        } else if ((int)eventData["type"] == SequenceEventType::automation){
-                            clip->state.addChild(createAutomationEvent(eventData), -1, nullptr);
-                        }
-                    }
-                }
-            }
-        }
+        return processClipAction(action, parameters);
         
     } else if (action.startsWith(ACTION_ADDRESS_TRACK)) {
-        jassert(parameters.size() >= 1);
+        if (parameters.size() < 1){
+            return ActionResult::fail("Missing the track");
+        }
         juce::String trackUUID = parameters[0];
         auto* track = getTrackWithUUID(trackUUID);
-        if (track != nullptr){
-            if (action == ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING){
-                jassert(parameters.size() == 2);
-                bool trueFalse = parameters[1].getIntValue() == 1;
-                track->setInputMonitoring(trueFalse);
-            } else if (action == ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK){
-                activeUiNotesMonitoringTrack = trackUUID;
-            } else if (action == ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE){
-                jassert(parameters.size() == 2);
-                juce::String deviceName = parameters[1];
-                track->setOutputHardwareDeviceByName(deviceName); // if device can't be found, it won't set it 
-            }
+        if (track == nullptr){
+            return ActionResult::fail("No track with uuid " + trackUUID);
         }
+        if (action == ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING){
+            if (parameters.size() < 2) return ActionResult::fail("Missing the value");
+            bool trueFalse = parameters[1].getIntValue() == 1;
+            track->setInputMonitoring(trueFalse);
+        } else if (action == ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK){
+            activeUiNotesMonitoringTrack = trackUUID;
+        } else if (action == ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE){
+            if (parameters.size() < 2) return ActionResult::fail("Missing the device");
+            juce::String deviceName = parameters[1];
+            if (deviceName.isNotEmpty() && getHardwareDeviceByName(deviceName, HardwareDeviceType::output) == nullptr){
+                return ActionResult::fail("No output hardware device named " + deviceName);
+            }
+            track->setOutputHardwareDeviceByName(deviceName);
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
+        }
+        return ActionResult::ok();
                
     } else if (action.startsWith(ACTION_ADDRESS_DEVICE)) {
-        jassert(parameters.size() >= 1);
+        if (parameters.size() < 1){
+            return ActionResult::fail("Missing the device");
+        }
         juce::String deviceName = parameters[0];
+        auto noDevice = [&deviceName] { return ActionResult::fail("No hardware device named " + deviceName); };
         if (action == ACTION_ADDRESS_DEVICE_SEND_ALL_NOTES_OFF_TO_DEVICE){
             auto device = getHardwareDeviceByName(deviceName, HardwareDeviceType::output);
-            if (device == nullptr) return;
+            if (device == nullptr) return noDevice();
             device->sendAllNotesOff();
         } else if (action == ACTION_ADDRESS_DEVICE_LOAD_DEVICE_PRESET){
-            jassert(parameters.size() == 3);
+            if (parameters.size() < 3) return ActionResult::fail("Missing the bank and the preset");
             auto device = getHardwareDeviceByName(deviceName, HardwareDeviceType::output);
-            if (device == nullptr) return;
+            if (device == nullptr) return noDevice();
             int bank = parameters[1].getIntValue();
             int preset = parameters[2].getIntValue();
             device->loadPreset(bank, preset);
         } else if (action == ACTION_ADDRESS_DEVICE_SEND_MIDI){
-            jassert(parameters.size() == 4);
+            if (parameters.size() < 4) return ActionResult::fail("Missing the MIDI bytes");
             auto device = getHardwareDeviceByName(deviceName, HardwareDeviceType::output);
-            if (device == nullptr) return;
+            if (device == nullptr) return noDevice();
             juce::MidiMessage msg = juce::MidiMessage(parameters[1].getIntValue(), parameters[2].getIntValue(), parameters[3].getIntValue());
             device->sendMidi(msg);
         } else if (action == ACTION_ADDRESS_DEVICE_SET_NOTES_MAPPING){
-            jassert(parameters.size() == 2);
+            if (parameters.size() < 2) return ActionResult::fail("Missing the mapping");
             auto device = getHardwareDeviceByName(deviceName, HardwareDeviceType::input);
-            if (device == nullptr) return;
+            if (device == nullptr) return noDevice();
             juce::String serializedMapping = parameters[1];  // 128 ints serialized into string, separated by comas
             device->setNotesMapping(serializedMapping);
         } else if (action == ACTION_ADDRESS_DEVICE_SET_CC_MAPPING){
-            jassert(parameters.size() == 2);
+            if (parameters.size() < 2) return ActionResult::fail("Missing the mapping");
             auto device = getHardwareDeviceByName(deviceName, HardwareDeviceType::input);
-            if (device == nullptr) return;
+            if (device == nullptr) return noDevice();
             juce::String serializedMapping = parameters[1];  // 128 ints serialized into string, separated by comas
             device->setControlChangeMapping(serializedMapping);
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
         }
+        return ActionResult::ok();
     
     } else if (action.startsWith(ACTION_ADDRESS_SCENE)) {
-        jassert(parameters.size() == 1);
+        if (parameters.size() < 1){
+            return ActionResult::fail("Missing the scene");
+        }
         int sceneNum = parameters[0].getIntValue();
+        const int numScenes = tracks != nullptr && tracks->objects.size() > 0 ? tracks->objects[0]->getNumberOfClips() : 0;
+        if (!juce::isPositiveAndBelow(sceneNum, numScenes)){
+            return ActionResult::fail("No scene " + parameters[0]);
+        }
         if (action == ACTION_ADDRESS_SCENE_PLAY){
             playScene(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_DUPLICATE){
             duplicateScene(sceneNum);
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
         }
+        return ActionResult::ok();
          
     } else if (action.startsWith(ACTION_ADDRESS_TRANSPORT)) {
-        if (action == ACTION_ADDRESS_TRANSPORT_PLAY_STOP){
-            jassert(parameters.size() == 0);
+        if (action == ACTION_ADDRESS_TRANSPORT_PLAY_STOP || action == ACTION_ADDRESS_TRANSPORT_PLAY){
             if (musicalContext->playheadIsPlaying()){
-                // If it is playing, stop it
-                shouldToggleIsPlaying = true;
-            } else{
-                // If it is not playing, check if there are record-armed clips and, if so, do count-in before playing
-                bool recordCuedClipsFound = false;
-                for (auto track: tracks->objects){
-                    if (track->hasClipsCuedToRecord()){
-                        recordCuedClipsFound = true;
-                        break;
-                    }
-                }
-                if (recordCuedClipsFound){
-                    musicalContext->setPlayheadIsDoingCountIn(true);
-                } else {
+                // If it is playing, stop it (play: do nothing)
+                if (action == ACTION_ADDRESS_TRANSPORT_PLAY_STOP){
                     shouldToggleIsPlaying = true;
                 }
-            }
-        } else if (action == ACTION_ADDRESS_TRANSPORT_PLAY){
-            jassert(parameters.size() == 0);
-            if (musicalContext->playheadIsPlaying()){
-                // If it is playing, do nothing
             } else{
                 // If it is not playing, check if there are record-armed clips and, if so, do count-in before playing
                 bool recordCuedClipsFound = false;
@@ -2161,65 +2051,63 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
                 }
             }
         } else if (action == ACTION_ADDRESS_TRANSPORT_STOP){
-            jassert(parameters.size() == 0);
             if (musicalContext->playheadIsPlaying()){
                 // If it is playing, stop it
                 shouldToggleIsPlaying = true;
-            } else{
-                // If it is not playing, do nothing
             }
         } else if (action == ACTION_ADDRESS_TRANSPORT_SET_BPM){
-            jassert(parameters.size() == 1);
+            if (parameters.size() < 1) return ActionResult::fail("Missing the tempo");
             float newBpm = parameters[0].getFloatValue();
-            if (newBpm > 0.0 && newBpm < 400.0){
-                // Applied here (between two slices, as the engine lock is held) so that the state is not modified
-                // on the audio thread
-                musicalContext->setBpm((double)newBpm);
-                shouldStartSendingPushMidiClockBurst = true;
+            if (!(newBpm > 0.0 && newBpm < 400.0)){
+                return ActionResult::fail("The tempo must be between 0 and 400");
             }
+            // Applied here (between two slices, as the engine lock is held) so that the state is not modified
+            // on the audio thread
+            musicalContext->setBpm((double)newBpm);
+            shouldStartSendingPushMidiClockBurst = true;
         } else if (action == ACTION_ADDRESS_TRANSPORT_SET_METER){
-            jassert(parameters.size() == 1);
+            if (parameters.size() < 1) return ActionResult::fail("Missing the meter");
             int newMeter = parameters[0].getIntValue();
-            if (newMeter > 0 && !musicalContext->playheadIsDoingCountIn()){
-                // Don't allow chaning meter while doing count in, this could lead to severe disaster
-                musicalContext->setMeter(newMeter);
+            if (newMeter <= 0){
+                return ActionResult::fail("The meter must be positive");
             }
+            if (musicalContext->playheadIsDoingCountIn()){
+                // Don't allow chaning meter while doing count in, this could lead to severe disaster
+                return ActionResult::fail("The meter can't change during the count in");
+            }
+            musicalContext->setMeter(newMeter);
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
         }
+        return ActionResult::ok();
         
     } else if (action.startsWith(ACTION_ADDRESS_METRONOME)) {
         if (action == ACTION_ADDRESS_METRONOME_ON){
-            jassert(parameters.size() == 0);
             musicalContext->setMetronome(true);
         } else if (action == ACTION_ADDRESS_METRONOME_OFF){
-            jassert(parameters.size() == 0);
             musicalContext->setMetronome(false);
         } else if (action == ACTION_ADDRESS_METRONOME_ON_OFF){
-            jassert(parameters.size() == 0);
             musicalContext->toggleMetronome();
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
         }
+        return ActionResult::ok();
         
+    } else if (action.startsWith(ACTION_ADDRESS_SESSION)) {
+        return processSessionAction(action, parameters);
+
     } else if (action.startsWith(ACTION_ADDRESS_SETTINGS)) {
         if (action == ACTION_ADDRESS_SETTINGS_LOAD_SESSION) {
-            jassert(parameters.size() == 1);
-            juce::String filePath = parameters[0];
-            loadSessionFromFile(filePath);
-            
+            return processSessionAction(ACTION_ADDRESS_SESSION_LOAD, parameters);
         } else if (action == ACTION_ADDRESS_SETTINGS_SAVE_SESSION){
-            jassert(parameters.size() == 1);
-            juce::String filePath = parameters[0];
-            saveCurrentSessionToFile(filePath);
-        
+            return processSessionAction(ACTION_ADDRESS_SESSION_SAVE, parameters);
         } else if (action == ACTION_ADDRESS_SETTINGS_NEW_SESSION){
-            jassert(parameters.size() == 2);
-            int numTracks = parameters[0].getIntValue();
-            int numScenes = parameters[1].getIntValue();
-            loadNewEmptySession(numTracks, numScenes);
-            
+            return processSessionAction(ACTION_ADDRESS_SESSION_NEW, parameters);
         } else if (action == ACTION_ADDRESS_SETTINGS_FIXED_VELOCITY){
-            jassert(parameters.size() == 1);
+            if (parameters.size() < 1) return ActionResult::fail("Missing the velocity");
             fixedVelocity = parameters[0].getIntValue();
         } else if (action == ACTION_ADDRESS_SETTINGS_FIXED_LENGTH){
-            jassert(parameters.size() == 1);
+            if (parameters.size() < 1) return ActionResult::fail("Missing the length");
             fixedLengthRecordingBars = parameters[0].getIntValue();
             
             // If there are empty clips cued to record and playhead is stopped, also update their length
@@ -2234,15 +2122,16 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
             }
             
         } else if (action == ACTION_ADDRESS_TRANSPORT_RECORD_AUTOMATION){
-            jassert(parameters.size() == 0);
             recordAutomationEnabled = !recordAutomationEnabled;
         
         } else if (action == ACTION_ADDRESS_SETTINGS_TOGGLE_DEBUG_SYNTH){
             renderWithInternalSynth = !renderWithInternalSynth;
+        } else {
+            return ActionResult::fail("Unknown action: " + action);
         }
+        return ActionResult::ok();
         
     } else if (action == ACTION_ADDRESS_GET_STATE) {
-        jassert(parameters.size() == 1);
         juce::String stateType = parameters[0];
         if (stateType == "full"){
             juce::OSCMessage returnMessage = juce::OSCMessage(ACTION_ADDRESS_FULL_STATE);
@@ -2250,8 +2139,8 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
             returnMessage.addString(state.toXmlString(juce::XmlElement::TextFormat().singleLine()));
             sendMessageToController(returnMessage);
         }
+        return ActionResult::ok();
     } else if (action == ACTION_ADDRESS_SHEPHERD_CONTROLLER_READY) {
-        jassert(parameters.size() == 0);
         // Set midi in connection to false so the method to initialize midi in is retrieggered at next timer call
         // This is to prevent issues caused by the order in which frontend and backend are started (if using virtual midi
         // devices in the contorller app that should be connected here, these will need reconnection after controller
@@ -2263,7 +2152,241 @@ void Sequencer::processMessageFromController (const juce::String action, juce::S
         juce::Time::waitForMillisecondCounter(juce::Time::getMillisecondCounter() + 2000);
         sendActionMessage(ACTION_UPDATE_DEVUI_RELOAD_BROWSER);
         #endif
+        return ActionResult::ok();
     }
+    return ActionResult::fail("Unknown action: " + action);
+}
+
+ActionResult Sequencer::processSessionAction (const juce::String& action, const juce::StringArray& parameters)
+{
+    auto sessionResult = [this] { return ActionResult::ok(ActionResult::object("session", state.getChildWithName(ShepherdIDs::SESSION)[ShepherdIDs::uuid])); };
+    if (action == ACTION_ADDRESS_SESSION_LOAD) {
+        if (parameters.size() < 1) return ActionResult::fail("Missing the session's name");
+        juce::String filePath = parameters[0];
+        auto sessionFile = juce::File::isAbsolutePath(filePath) ? juce::File(filePath) : getDataLocation().getChildFile(filePath).withFileExtension("xml");
+        if (!sessionFile.existsAsFile()) return ActionResult::fail("No session named " + filePath);
+        loadSessionFromFile(filePath);
+        return sessionResult();
+    } else if (action == ACTION_ADDRESS_SESSION_SAVE){
+        if (parameters.size() < 1) return ActionResult::fail("Missing the session's name");
+        juce::String filePath = parameters[0];
+        saveCurrentSessionToFile(filePath);
+        return ActionResult::ok();
+    } else if (action == ACTION_ADDRESS_SESSION_NEW){
+        if (parameters.size() < 2) return ActionResult::fail("Missing the number of tracks and scenes");
+        int numTracks = parameters[0].getIntValue();
+        int numScenes = parameters[1].getIntValue();
+        if (numTracks < 1 || numScenes < 1){
+            return ActionResult::fail("A session needs a track and a scene at least");
+        }
+        loadNewEmptySession(numTracks, numScenes);
+        return sessionResult();
+    }
+    return ActionResult::fail("Unknown action: " + action);
+}
+
+ActionResult Sequencer::processClipAction (const juce::String& action, const juce::StringArray& parameters)
+{
+    if (parameters.size() < 2){
+        return ActionResult::fail("Missing the track and the clip");
+    }
+    juce::String trackUUID = parameters[0];
+    juce::String clipUUID = parameters[1];
+    auto* track = getTrackWithUUID(trackUUID);
+    if (track == nullptr){
+        return ActionResult::fail("No track with uuid " + trackUUID);
+    }
+    auto* clip = track->getClipWithUUID(clipUUID);
+    if (clip == nullptr){
+        return ActionResult::fail("No clip with uuid " + clipUUID);
+    }
+    auto needs = [&parameters] (int count) { return parameters.size() >= count; };
+    juce::var result;
+    if (action == ACTION_ADDRESS_CLIP_PLAY){
+        if (!clip->isPlaying()){
+            track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
+            clip->togglePlayStop();
+        }
+    } else if (action == ACTION_ADDRESS_CLIP_PLAY_FROM){
+        // Now, from that position of the clip (the transport starts if it is stopped)
+        if (!needs(3)) return ActionResult::fail("Missing the position");
+        track->stopAllPlayingClipsExceptFor(clipUUID, true, true, false);
+        const bool transportPlaying = musicalContext->playheadIsPlaying();
+        clip->playFrom(parameters[2].getDoubleValue(), transportPlaying ? musicalContext->getPlayheadPositionInBeats() : 0.0);
+        if (!transportPlaying && !musicalContext->playheadIsDoingCountIn()){
+            shouldToggleIsPlaying = true;
+        }
+    } else if (action == ACTION_ADDRESS_CLIP_STOP){
+        if (clip->isPlaying()){
+            clip->togglePlayStop();
+        }
+    } else if (action == ACTION_ADDRESS_CLIP_PLAY_STOP){
+        if (!clip->isPlaying()){
+            track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
+        }
+        clip->togglePlayStop();
+    } else if (action == ACTION_ADDRESS_CLIP_RECORD_ON_OFF){
+        if (!clip->isPlaying()){
+            track->stopAllPlayingClipsExceptFor(clipUUID, false, true, false);
+        }
+        clip->toggleRecord();
+    } else if (action == ACTION_ADDRESS_CLIP_CLEAR){
+        clip->clearClip();
+    } else if (action == ACTION_ADDRESS_CLIP_DOUBLE){
+        clip->doubleSequence();
+    } else if (action == ACTION_ADDRESS_CLIP_UNDO){
+        clip->undo();
+    } else if (action == ACTION_ADDRESS_CLIP_QUANTIZE){
+        if (!needs(3)) return ActionResult::fail("Missing the quantization step");
+        double quantizationStep = (double)parameters[2].getFloatValue();
+        clip->quantizeSequence(quantizationStep);
+    } else if (action == ACTION_ADDRESS_CLIP_SET_LENGTH){
+        if (!needs(3)) return ActionResult::fail("Missing the length");
+        double newLength = (double)parameters[2].getFloatValue();
+        clip->setClipLength(newLength);
+    } else if (action == ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER){
+        if (!needs(3)) return ActionResult::fail("Missing the bpm multiplier");
+        double newBpmMultiplier = (double)parameters[2].getFloatValue();
+        clip->setBpmMultiplier(newBpmMultiplier);
+    } else if (action == ACTION_ADDRESS_CLIP_SET_SEQUENCE) {
+        if (!needs(3)) return ActionResult::fail("Missing the sequence");
+        // New sequence data is passed in JSON format, eg:
+        /*{
+           "clipLength": 6,
+           "sequenceEvents": [
+             {"type": 1, "midiNote": 79, "midiVelocity": 1.0, "timestamp": 0.29, "duration": 0.65},  // type 1 = note event
+             {"type": 1, "midiNote": 73, "midiVelocity": 1.0, "timestamp": 2.99, "duration": 1.42},
+             {"type": 0, "eventMidiBytes": "73,21,56", "timestamp": 2.99},  // type 0 = generic midi message
+             {"type": 1, "midiNote": 60, ..., "pressure": "0:0.2 0.5:0.9", "glide": "0:0 0.4:2"},  // optional expression curves (see Expression.h)
+             {"type": 2, "controller": "cc74", "points": "0:0.5 2:1"},  // type 2 = automation lane of a controller
+             ...
+           ]
+        }*/
+        juce::var sequenceData = juce::JSON::parse(parameters[2]);
+        if (sequenceData["sequenceEvents"].getArray() == nullptr){
+            return ActionResult::fail("The sequence has no sequenceEvents");
+        }
+        // Remove all existing notes from sequence and set length to new clip length
+        clip->clearClipSequence();
+        clip->setClipLength((double)sequenceData["clipLength"]);
+        // Add new sequence events to the sequence
+        juce::Array<juce::var>* sequenceEvents = sequenceData["sequenceEvents"].getArray();
+        for (juce::var eventData: *sequenceEvents){
+            if ((int)eventData["type"] == SequenceEventType::note){
+                double timestamp = (double)eventData["timestamp"];
+                int midiNote = (int)eventData["midiNote"];
+                float midiVelocity = (float)eventData["midiVelocity"];
+                double duration = (double)eventData["duration"];
+                auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration);
+                setExpressionProperties(event, eventData);
+                clip->state.addChild(event, -1, nullptr);
+            } else if ((int)eventData["type"] == SequenceEventType::midi){
+                double timestamp = (double)eventData["timestamp"];
+                juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
+                clip->state.addChild(ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes), -1, nullptr);
+            } else if ((int)eventData["type"] == SequenceEventType::automation){
+                clip->state.addChild(createAutomationEvent(eventData), -1, nullptr);
+            }
+        }
+    } else if (action == ACTION_ADDRESS_CLIP_EDIT_SEQUENCE) {
+        if (!needs(3)) return ActionResult::fail("Missing the edit");
+        // New sequence data is passed in JSON format, eg:
+        /*{
+           "action": "removeEvent" | "editEvent" | "addEvent" | "removeEvents",  // One of these options
+           "eventUUIDs": ["356cbbdjgf...", ...],  // Used by "removeEvents" only (several at once)
+           "eventUUID":  "356cbbdjgf...", // Used by "removeEvent" and "editEvent" only
+           "eventData": {
+                "type": 1,
+                "midiNote": 79,
+                "midiVelocity": 1.0,
+                ... // All the event properties that should be updated or "added" (in case of a new event)
+            }
+        }*/
+        juce::var editSequenceData = juce::JSON::parse(parameters[2]);
+        juce::String editAction = editSequenceData["action"].toString();
+        if (editAction == "removeEvent"){
+            clip->removeSequenceEventWithUUID(editSequenceData["eventUUID"]);
+        } else if (editAction == "removeEvents"){
+            if (auto* uuids = editSequenceData["eventUUIDs"].getArray()){
+                for (const auto& uuid : *uuids){
+                    clip->removeSequenceEventWithUUID(uuid.toString());
+                }
+            }
+        } else if (editAction == "editEvent"){
+            juce::ValueTree sequenceEvent = clip->getSequenceEventWithUUID(editSequenceData["eventUUID"]);
+            if (!sequenceEvent.isValid()){
+                return ActionResult::fail("No event with uuid " + editSequenceData["eventUUID"].toString());
+            }
+            if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note){
+                juce::var eventData = editSequenceData["eventData"];
+                if (eventData.hasProperty("midiNote")) {
+                    sequenceEvent.setProperty(ShepherdIDs::midiNote, (int)eventData["midiNote"], nullptr);
+                }
+                if (eventData.hasProperty("midiVelocity")) {
+                    sequenceEvent.setProperty(ShepherdIDs::midiVelocity, (float)eventData["midiVelocity"], nullptr);
+                }
+                if (eventData.hasProperty("chance")) {
+                    sequenceEvent.setProperty(ShepherdIDs::chance, (float)eventData["chance"], nullptr);
+                }
+                if (eventData.hasProperty("timestamp")) {
+                    sequenceEvent.setProperty(ShepherdIDs::timestamp, (double)eventData["timestamp"], nullptr);
+                }
+                if (eventData.hasProperty("utime")) {
+                    sequenceEvent.setProperty(ShepherdIDs::uTime, (double)eventData["utime"], nullptr);
+                }
+                if (eventData.hasProperty("duration")) {
+                    sequenceEvent.setProperty(ShepherdIDs::duration, (double)eventData["duration"], nullptr);
+                }
+                setExpressionProperties(sequenceEvent, eventData);
+            } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::automation){
+                setExpressionProperties(sequenceEvent, editSequenceData["eventData"]);
+            } else if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::midi){
+                juce::var eventData = editSequenceData["eventData"];
+                if (eventData.hasProperty("timestamp")) {
+                    sequenceEvent.setProperty(ShepherdIDs::timestamp, (double)eventData["timestamp"], nullptr);
+                }
+                if (eventData.hasProperty("utime")) {
+                    sequenceEvent.setProperty(ShepherdIDs::uTime, (double)eventData["utime"], nullptr);
+                }
+                if (eventData.hasProperty("eventMidiBytes")) {
+                    sequenceEvent.setProperty(ShepherdIDs::eventMidiBytes, eventData["eventMidiBytes"].toString(), nullptr);
+                }
+            }
+        } else if (editAction == "addEvent") {
+            // Create new sequence event
+            juce::var eventData = editSequenceData["eventData"];
+            if ((int)eventData["type"] == SequenceEventType::note){
+                double timestamp = (double)eventData["timestamp"];
+                int midiNote = (int)eventData["midiNote"];
+                float midiVelocity = (float)eventData["midiVelocity"];
+                double duration = (double)eventData["duration"];
+                double utime = (double)eventData["utime"];
+                float chance = eventData.hasProperty("chance") ? (float)eventData["chance"] : 1.0f;
+                auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, midiNote, midiVelocity, duration, utime, chance);
+                setExpressionProperties(event, eventData);
+                clip->state.addChild(event, -1, nullptr);
+                result = ActionResult::object("event", event[ShepherdIDs::uuid]);
+            } else if ((int)eventData["type"] == SequenceEventType::midi){
+                double timestamp = (double)eventData["timestamp"];
+                juce::String eventMidiBytes = eventData["eventMidiBytes"].toString();
+                double utime = (double)eventData["utime"];
+                auto event = ShepherdHelpers::createSequenceEventFromMidiBytesString(timestamp, eventMidiBytes, utime);
+                clip->state.addChild(event, -1, nullptr);
+                result = ActionResult::object("event", event[ShepherdIDs::uuid]);
+            } else if ((int)eventData["type"] == SequenceEventType::automation){
+                auto event = createAutomationEvent(eventData);
+                clip->state.addChild(event, -1, nullptr);
+                result = ActionResult::object("event", event[ShepherdIDs::uuid]);
+            } else {
+                return ActionResult::fail("Unknown event type");
+            }
+        } else {
+            return ActionResult::fail("Unknown editSequence action: " + editAction);
+        }
+    } else {
+        return ActionResult::fail("Unknown action: " + action);
+    }
+    return ActionResult::ok(result);
 }
 
 //==============================================================================
@@ -2326,8 +2449,18 @@ void Sequencer::valueTreeChildRemoved (juce::ValueTree& parentTree, juce::ValueT
 
 void Sequencer::valueTreeChildOrderChanged (juce::ValueTree& parentTree, int oldIndex, int newIndex)
 {
-    // We should never call this function from the realtime thread because editing VT might not be RT safe...
-    // jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
+    // A child moved (e.g. an effect of a track): movedChild with the parent and the old and new index of the child
+    noteSessionTreeChanged(parentTree);
+
+    juce::OSCMessage message = juce::OSCMessage(ACTION_ADDRESS_STATE_UPDATE);
+    message.addString("movedChild");
+    message.addInt32(stateUpdateID);
+    message.addString(uuidForStateUpdate(parentTree, parentTree.getParent()));
+    message.addString(parentTree.getType().toString());
+    message.addInt32(oldIndex);
+    message.addInt32(newIndex);
+    sendMessageToController(message);
+    stateUpdateID += 1;
 }
 
 void Sequencer::valueTreeParentChanged (juce::ValueTree& treeWhoseParentHasChanged)

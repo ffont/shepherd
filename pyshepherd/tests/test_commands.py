@@ -78,7 +78,7 @@ def test_edit_sequence_actions_are_ones_the_backend_knows(app):
 
 @pytest.mark.parametrize('command,expected', [
     (lambda app: app.session.set_bpm(100.0), '/transport/setBpm:100.0'),
-    (lambda app: app.session.new(4, 8), '/settings/new:4;8'),
+    (lambda app: app.session.new(4, 8), '/session/new:4;8'),
     (lambda app: app.session.scene_play(2), '/scene/play:2'),
     (lambda app: app.session.tracks[0].set_input_monitoring(False),
      '/track/setInputMonitoring:track0000000000000000000000001;0'),

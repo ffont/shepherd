@@ -162,34 +162,40 @@ pyshepherd needs `websocket-client` (`pip install websocket-client`). This scrip
 folder, writes an arpeggio in the first clip and plays it:
 
 ```python
-from pyshepherd.pyshepherd import ShepherdBackendControllerApp
+from pyshepherd.pyshepherd import ShepherdBackendControllerApp, ShepherdActionError
 
 
 class App(ShepherdBackendControllerApp):
 
-    def on_state_first_synced(self):
+    def main(self):
         session = self.session
         print('Connected to "{}" ({} tracks)'.format(session.name, len(session.tracks)))
         # Write an arpeggio in the first clip of the first track and play it
         clip = session.tracks[0].clips[0]
         clip.clear()
         for i, note in enumerate([60, 64, 67, 72]):
-            clip.add_sequence_note_event(note, 0.8, i * 0.5, 0.4)  # Note, velocity, start and duration (beats)
+            event = clip.add_sequence_note_event(note, 0.8, i * 0.5, 0.4)  # Note, velocity, start, duration (beats)
+            print('Added', event.uuid)
         clip.set_length(2.0)
         clip.play()
         session.play()
         session.set_bpm(100)
+        try:
+            session.load('A session that does not exist')
+        except ShepherdActionError as e:
+            print(e)
 
-    def on_state_update_received(self, update):
-        if update is not None and update.get('propertyName') == 'bpm':
-            print('Tempo:', update['affectedElement'].bpm)
 
-
-App(ws_host='localhost', ws_port=8126)  # The address in Shepherd's About panel
+App(ws_host='localhost', ws_port=8126).run()  # The address in Shepherd's About panel
 ```
 
-The script keeps running (and reconnects if Shepherd restarts) until you stop it. See the docstrings in
-[pyshepherd.py](pyshepherd/pyshepherd.py) for what else it can do, and [AGENTS.md](AGENTS.md) for its tests.
+`run()` waits until the state is synced, calls `main()` and disconnects when it returns. Each method waits for
+Shepherd's reply: when it returns, the local state already shows the change (methods that create something return
+it), and a failed action raises `ShepherdActionError` (`TimeoutError` without a reply in time). `wait=False` sends
+without waiting, e.g. for a parameter moved many times a second. After `Session.new` or `Session.load` (which return
+the new session) the objects of the old session raise `StaleObjectError`. To follow the state, override
+`on_state_update_received(update)`; its calls don't wait. See the docstrings in [pyshepherd.py](pyshepherd/pyshepherd.py)
+for what else it can do, and [AGENTS.md](AGENTS.md) for its tests.
 
 
 ## Legacy

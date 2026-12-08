@@ -50,11 +50,40 @@
 #define ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER "/clip/setBpmMultiplier"
 #define ACTION_ADDRESS_CLIP_SET_SEQUENCE "/clip/setSequence"
 #define ACTION_ADDRESS_CLIP_EDIT_SEQUENCE "/clip/editSequence"
+#define ACTION_ADDRESS_CLIP_FREEZE "/clip/freeze"                // Long: replies started, then ok when frozen
+#define ACTION_ADDRESS_CLIP_UNFREEZE "/clip/unfreeze"
+#define ACTION_ADDRESS_CLIP_CANCEL_FREEZE "/clip/cancelFreeze"
+#define ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE "/clip/loadAudioFile"   // A path on this machine, attribution JSON (optional)
+#define ACTION_ADDRESS_CLIP_SET_PROPERTY "/clip/setProperty"        // Name (see Sequencer's clipPropertiesAllowed), value
+#define ACTION_ADDRESS_CLIP_COPY "/clip/copy"
+#define ACTION_ADDRESS_CLIP_PASTE "/clip/paste"
+#define ACTION_ADDRESS_CLIP_COPY_TO "/clip/copyTo"                  // Target track uuid, target clip uuid
 
 #define ACTION_ADDRESS_TRACK "/track"
 #define ACTION_ADDRESS_TRACK_SET_INPUT_MONITORING "/track/setInputMonitoring"
 #define ACTION_ADDRESS_TRACK_SET_ACTIVE_UI_NOTES_MONITORING_TRACK "/track/setActiveUiNotesMonitoringTrack"
 #define ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE "/track/setOutputHardwareDevice"
+#define ACTION_ADDRESS_TRACK_SET_NAME "/track/setName"
+#define ACTION_ADDRESS_TRACK_SET_KEYBOARD_LAYOUT "/track/setKeyboardLayout"
+#define ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY "/track/setFixedVelocity"
+// The track's audio (handled by the audio engine, see TrackAudioEngine::performAction)
+#define ACTION_ADDRESS_TRACK_SET_SOURCE "/track/setSource"                    // none, device, plugin, synth or audio
+#define ACTION_ADDRESS_TRACK_SET_INSTRUMENT "/track/setInstrument"            // Plugin identifier; long
+#define ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE "/track/setInstrumentMpe"
+#define ACTION_ADDRESS_TRACK_SET_GAIN "/track/setGain"                        // dB
+#define ACTION_ADDRESS_TRACK_SET_PAN "/track/setPan"                          // -1..1
+#define ACTION_ADDRESS_TRACK_SET_MUTE "/track/setMute"
+#define ACTION_ADDRESS_TRACK_SET_SOLO "/track/setSolo"
+#define ACTION_ADDRESS_TRACK_SET_PARAMETER "/track/setParameter"              // Controller (param:, fx:, synth:), 0..1
+#define ACTION_ADDRESS_TRACK_ADD_EFFECT "/track/addEffect"                    // Type, plugin identifier (plugin); result: effect
+#define ACTION_ADDRESS_TRACK_REMOVE_EFFECT "/track/removeEffect"
+#define ACTION_ADDRESS_TRACK_MOVE_EFFECT "/track/moveEffect"                  // Effect uuid, delta
+#define ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED "/track/setEffectBypassed"
+#define ACTION_ADDRESS_TRACK_SET_MASTER_KNOB "/track/setMasterKnob"           // Knob 0..7, controller ("" for none)
+#define ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME "/track/setMasterKnobName"
+#define ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS "/track/resetMasterKnobs"     // Controllers ("|"-separated; none: defaults)
+#define ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT "/track/setAudioInput"           // "", "none", "1", "1-2"...
+#define ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE "/track/setAudioRecordMode" // replace or overdub
 
 #define ACTION_ADDRESS_DEVICE "/device"
 #define ACTION_ADDRESS_DEVICE_SEND_ALL_NOTES_OFF_TO_DEVICE "/device/sendAllNotesOff"
@@ -62,10 +91,29 @@
 #define ACTION_ADDRESS_DEVICE_SEND_MIDI "/device/sendMidi"
 #define ACTION_ADDRESS_DEVICE_SET_NOTES_MAPPING "/device/setNotesMapping"
 #define ACTION_ADDRESS_DEVICE_SET_CC_MAPPING "/device/setCCMapping"
+#define ACTION_ADDRESS_DEVICE_SET_HARDWARE_DEVICES "/device/setHardwareDevices"   // Devices JSON, renamed short names JSON
+#define ACTION_ADDRESS_DEVICE_SET_MPE "/device/setMpe"
+#define ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE "/device/setDefinitionChoice" // Device, definition ("" for none)
+#define ACTION_ADDRESS_DEVICE_SAVE_DEFINITION "/device/saveDefinition"           // Definition JSON, name
+
+#define ACTION_ADDRESS_AUDIO "/audio"
+#define ACTION_ADDRESS_AUDIO_SET_DEVICE "/audio/setDevice"  // Setup JSON (see TrackAudioEngine::setAudioDevice); long
 
 #define ACTION_ADDRESS_SCENE "/scene"
 #define ACTION_ADDRESS_SCENE_DUPLICATE "/scene/duplicate"
 #define ACTION_ADDRESS_SCENE_PLAY "/scene/play"
+#define ACTION_ADDRESS_SCENE_SET_NAME "/scene/setName"
+#define ACTION_ADDRESS_SCENE_COPY "/scene/copy"
+#define ACTION_ADDRESS_SCENE_PASTE "/scene/paste"
+
+#define ACTION_ADDRESS_SESSION "/session"
+#define ACTION_ADDRESS_SESSION_NEW "/session/new"            // Tracks, scenes; result: session
+#define ACTION_ADDRESS_SESSION_LOAD "/session/load"          // Name; result: session
+#define ACTION_ADDRESS_SESSION_SAVE "/session/save"          // Name
+#define ACTION_ADDRESS_SESSION_UNDO "/session/undo"          // Result: done (false if there was nothing to undo)
+#define ACTION_ADDRESS_SESSION_REDO "/session/redo"
+#define ACTION_ADDRESS_SESSION_SET_NAME "/session/setName"
+#define ACTION_ADDRESS_SESSION_SET_MASTER_GAIN "/session/setMasterGain"  // dB
 
 #define ACTION_ADDRESS_METRONOME "/metronome"
 #define ACTION_ADDRESS_METRONOME_ON "/metronome/on"
@@ -73,7 +121,7 @@
 #define ACTION_ADDRESS_METRONOME_ON_OFF "/metronome/onOff"
 
 #define ACTION_ADDRESS_SETTINGS "/settings"
-#define ACTION_ADDRESS_SETTINGS_LOAD_SESSION "/settings/load"
+#define ACTION_ADDRESS_SETTINGS_LOAD_SESSION "/settings/load"   // Aliases of /session/load, save and new
 #define ACTION_ADDRESS_SETTINGS_SAVE_SESSION "/settings/save"
 #define ACTION_ADDRESS_SETTINGS_NEW_SESSION "/settings/new"
 #define ACTION_ADDRESS_SETTINGS_FIXED_VELOCITY "/settings/fixedVelocity"
@@ -84,6 +132,7 @@
 #define ACTION_ADDRESS_GET_STATE "/get_state"
 #define ACTION_ADDRESS_FULL_STATE "/full_state"
 #define ACTION_ADDRESS_STATE_UPDATE "/state_update"
+#define ACTION_ADDRESS_ACTION_RESULT "/actionResult"  // To the client that numbered an action: id;status;error;result JSON
 
 #define ACTION_ADDRESS_SHEPHERD_CONTROLLER_READY "/shepherdControllerReady"
 #define ACTION_ADDRESS_ALIVE_MESSAGE "/alive"

@@ -18,6 +18,7 @@
 #include "Playhead.h"
 #include "Clip.h"
 #include "Track.h"
+#include "ActionResult.h"
 #if USE_WS_SERVER
 #include "WebSocketCrypto.h"  // Before server_ws.hpp (instead of OpenSSL)
 #include "server_ws.hpp"
@@ -31,11 +32,14 @@ class Sequencer; // Forward declaration
     this machine only (127.0.0.1) or, if other devices are allowed (setAllowOtherDevices), on all its network interfaces
     (0.0.0.0), on the first free port from WEBSOCKETS_SERVER_PORT (8126), so that each running instance has its own
     (see getPort). Messages received are passed to the sequencer (wsMessageReceived), which handles them on the message
-    thread. */
+    thread, with the connection they came from (to reply to it only, see sendTo). */
 class ShepherdWebSocketsServer: public juce::Thread
 {
 public:
     static constexpr int firstPort = WEBSOCKETS_SERVER_PORT, numPorts = 20;
+
+    /** A connected controller (empty when it disconnects). */
+    using Connection = std::weak_ptr<void>;
 
     ShepherdWebSocketsServer(): juce::Thread ("ShepherdWebsocketsServer") {}
     ~ShepherdWebSocketsServer() override { stop(); }
@@ -88,6 +92,20 @@ public:
             connection->send (message);
         #else
         juce::ignoreUnused (makeMessage);
+        #endif
+    }
+
+    /** Sends a message to one controller, if it is still connected (any thread). */
+    void sendTo (const Connection& connection, const std::string& message)
+    {
+        #if USE_WS_SERVER
+        const std::lock_guard<std::mutex> lock (serverMutex);
+        if (server == nullptr)
+            return;
+        if (auto target = std::static_pointer_cast<WsServer::Connection> (connection.lock()))
+            target->send (message);
+        #else
+        juce::ignoreUnused (connection, message);
         #endif
     }
 
@@ -152,8 +170,11 @@ public:
     // Some public functions used for testing
     void debugState();
     
-    // Public method for receiving WS messages
-    void wsMessageReceived  (const juce::String& serializedMessage);
+    /** A message from a controller (WebSocket server thread): "<address>:<parameters separated by ;>", or with a request
+        id first, "#<id> <address>:...". It is performed on the message thread; with an id, the controller that sent it
+        gets the result as "/actionResult:<id>;<ok|error|started>;<error text>;<result JSON>" after the state updates
+        the action caused (and a second one when a started action finishes). */
+    void wsMessageReceived (const juce::String& serializedMessage, ShepherdWebSocketsServer::Connection connection = {});
     /** The port of the WebSocket server for external controllers (ws://localhost:<port>/shepherd_coms/), -1 if it
         isn't listening. */
     int getWebSocketsPort() const { return wsServer.getPort(); }
@@ -167,8 +188,19 @@ public:
     /** The whole state (STATE root with the SESSION, its TRACKs, CLIPs and SEQUENCE_EVENTs, and HARDWARE_DEVICES). */
     juce::ValueTree getState() const { return state; }
     /** Performs an action, with the same names and parameters as the actions received from controllers
-        (see defines_shepherd.h, e.g. ACTION_ADDRESS_CLIP_PLAY_STOP with the track and clip UUIDs). */
-    void performAction (const juce::String& action, const juce::StringArray& parameters);
+        (see defines_shepherd.h, e.g. ACTION_ADDRESS_CLIP_PLAY_STOP with the track and clip UUIDs). The UI changes the
+        session only this way, so that controllers can do all it does. Long actions return started and call
+        onFinished when they finish. */
+    ActionResult performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished = {});
+
+    /** Handles the actions of the audio engine (the track's audio, freezing, audio files, the audio device...): it
+        returns nothing for an action that isn't its own. The engine sets it when it is created and clears it when it
+        is deleted; the sequencer works without one. Called on the message thread, without the engine lock. */
+    using ActionHandler = std::function<std::optional<ActionResult> (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)>;
+    void setAudioActionHandler (ActionHandler handler) { audioActionHandler = std::move (handler); }
+    /** The index of a track by its uuid, and of a clip of it (-1 if there is none). */
+    int getTrackIndexWithUUID (const juce::String& trackUUID);
+    int getClipIndexWithUUID (int trackIndex, const juce::String& clipUUID);
     
     /** For the audio engine of the native app (audio thread, holding the engine lock): the MIDI that the track with
         this index rendered in the last slice (nullptr if there is no such track). */
@@ -283,7 +315,11 @@ private:
     void sendMessageToController(const juce::OSCMessage& message);
     void sendWSMessage(const juce::OSCMessage& message);
     // wsMessageReceived is defined in the public API
-    void processMessageFromController (const juce::String action, juce::StringArray parameters);
+    ActionResult processMessageFromController (const juce::String action, juce::StringArray parameters);
+    ActionResult processClipAction (const juce::String& action, const juce::StringArray& parameters);
+    ActionResult processSessionAction (const juce::String& action, const juce::StringArray& parameters);
+    void sendActionResult (ShepherdWebSocketsServer::Connection connection, const juce::String& requestId, const ActionResult& result);
+    ActionHandler audioActionHandler;
     int stateUpdateID = 0;
     
     // Midi devices and other midi stuff
@@ -430,9 +466,9 @@ void ShepherdWebSocketsServer::run()
             continue;
         ws.config.reuse_address = true;
         auto& endpoint = ws.endpoint["^/shepherd_coms/?$"];
-        endpoint.on_message = [this] (std::shared_ptr<WsServer::Connection>, std::shared_ptr<WsServer::InMessage> in_message) {
+        endpoint.on_message = [this] (std::shared_ptr<WsServer::Connection> connection, std::shared_ptr<WsServer::InMessage> in_message) {
             if (sequencerPtr != nullptr)
-                sequencerPtr->wsMessageReceived (juce::String (in_message->string()));
+                sequencerPtr->wsMessageReceived (juce::String (in_message->string()), Connection (connection));
         };
         {
             const std::lock_guard<std::mutex> lock (serverMutex);

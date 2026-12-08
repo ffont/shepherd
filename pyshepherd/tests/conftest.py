@@ -21,6 +21,9 @@ class FakeConnection(object):
     def send(self, message):
         self.sent.append(message)
 
+    def close(self):
+        pass
+
     def last(self):
         return self.sent[-1] if self.sent else None
 

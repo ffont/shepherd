@@ -12,6 +12,8 @@ changing it.
   engine through a lock (`ShepherdHelpers::getEngineLock`): the audio thread holds it while it renders a block, the
   message thread while it changes engine objects (actions, timers, plugin swaps), or reads what the audio thread
   writes. After threading changes, run the ThreadSanitizer build with the stress hook (below).
+- The UI changes the session only through `Sequencer::performAction`; a new feature that changes the session adds an
+  action (address in `defines_shepherd.h`) and a pyshepherd method.
 - Keep the UI working on both macOS and iPad (touch: long press stands for right click, no hover, multitouch). Mac-only
   code (Audio Units, mach calls, the Push 2 simulator's web view) is guarded, so that Windows and Linux still build.
 - The repository is public: no secrets in it (credentials come from the git-ignored header, CMake options or GitHub
@@ -109,7 +111,12 @@ its own; the About panel shows the address), at `ws://<host>:<port>/shepherd_com
 handshake uses `Source/common/WebSocketCrypto.h` instead of OpenSSL (it must be included before `server_ws.hpp`).
 Every state change is broadcast to the connected controllers as `/state_update` messages
 (`propertyChanged`, `addedChild`, `removedChild`; a node without a uuid, `TRACK_AUDIO`, is named by its parent's) and
-the full state is sent on `/get_state`. Keep pyshepherd in step when the state or the actions change.
+the full state is sent on `/get_state`; a reordered child is `movedChild` (parent, old and new index). A client that
+wants the result of an action sends it as `#<id> /address:params`: it gets `/actionResult:<id>;<ok|error|started>;
+<error text>;<result JSON>` (e.g. `{"event": "<uuid>"}`), on its connection only and after the state updates the
+action caused. Long actions (freezing, loading plugins or audio files, the audio device) answer `started` and then
+again with the same id when they finish. `performAction` returns an `ActionResult` (`Source/ActionResult.h`). Keep pyshepherd
+in step when the state or the actions change.
 
 ## Debug hooks (environment variables, macOS)
 

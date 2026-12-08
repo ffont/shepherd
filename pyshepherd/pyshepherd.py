@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 import xml.etree.ElementTree as ElementTree
 
 from typing import Optional, List, TYPE_CHECKING
 
-from .state_synchronizer import StateSynchronizer
+from .state_synchronizer import StateSynchronizer, ShepherdActionError, ShepherdConnectionError, default_long_timeout
 
 if TYPE_CHECKING:
     import mido
@@ -155,9 +157,19 @@ def parse_xml(xml_string) -> ElementTree.Element:
     return ElementTree.fromstring(xml_string.strip())
 
 
+class StaleObjectError(Exception):
+    """An object of a session that is no longer loaded (after Session.new or Session.load): use the new session's."""
+
+
 class BaseShepherdClass(object):
+    """The objects of Shepherd's state. Their methods that send an action wait for Shepherd's reply (see
+    StateSynchronizer.send_msg_to_app): when they return, the local state shows the change, methods that create
+    something return it, and a failed action raises ShepherdActionError. wait=False sends without waiting (returns
+    None), e.g. for parameters moved many times a second. Methods called from a callback (on_state_update_received...)
+    don't wait: do the work in ShepherdBackendControllerApp.main."""
 
     _parent = None
+    _stale = False
     uuid: str
 
     def __init__(self, element, shepherd_backend_interface, parent=None):
@@ -179,8 +191,16 @@ class BaseShepherdClass(object):
         setattr(self, name, backend_value_to_python_value(attr_raw_name, value))
         return name
     
-    def _send_msg_to_app(self, address, values):
-        self.shepherd_backend_interface.send_msg_to_app(address, values)
+    def _send_msg_to_app(self, address, values, wait=True, timeout=None):
+        if self._stale:
+            raise StaleObjectError('{} belongs to a session that is no longer loaded'.format(type(self).__name__))
+        return self.shepherd_backend_interface.send_msg_to_app(address, values, wait=wait, timeout=timeout)
+
+    def _element_from_result(self, result, key):
+        """The object a result names (e.g. the new event of {'event': '<uuid>'}), None without one."""
+        if not result or not result.get(key):
+            return None
+        return self.shepherd_backend_interface.elements_uuids_map.get(result[key])
 
     def render_object_attributes(self, num_spaces_offset=0):
         text = ''
@@ -270,7 +290,7 @@ class State(BaseShepherdClass):
         return text
 
     def send_controller_ready_message_to_backend(self):
-        self._send_msg_to_app('/shepherdControllerReady', [])
+        self._send_msg_to_app('/shepherdControllerReady', [], wait=False)
 
     def get_input_hardware_device_by_name(self, hardware_device_name):
         for hardware_device in self.hardware_devices:
@@ -289,8 +309,8 @@ class State(BaseShepherdClass):
     def get_available_output_hardware_device_names(self) -> List[str]:
         return [device.short_name for device in self.hardware_devices if device.is_type_output()]
 
-    def toggle_shepherd_backend_debug_synth(self):
-        self._send_msg_to_app('/settings/debugSynthOnOff', [])
+    def toggle_shepherd_backend_debug_synth(self, wait=True):
+        return self._send_msg_to_app('/settings/debugSynthOnOff', [], wait=wait)
 
 
 class Session(BaseShepherdClass):
@@ -347,47 +367,53 @@ class Session(BaseShepherdClass):
                 print('ERROR selecting track: {}'.format(e))
         return None
 
-    def save(self, save_session_name):
-        self._send_msg_to_app('/settings/save', [save_session_name])
+    def save(self, save_session_name, wait=True):
+        """Saves the session in Shepherd's data location with that name (or at that absolute path)."""
+        return self._send_msg_to_app('/session/save', [save_session_name], wait=wait)
 
-    def load(self, load_session_name):
-        self._send_msg_to_app('/settings/load', [load_session_name])
+    def load(self, load_session_name, wait=True) -> Optional[Session]:
+        """Loads a saved session and returns it (None with wait=False). This session's objects become stale (their
+        methods raise StaleObjectError)."""
+        result = self._send_msg_to_app('/session/load', [load_session_name], wait=wait)
+        return self.shepherd_backend_interface.wait_for_session(result)
 
-    def new(self, num_tracks, num_scenes):
-        self._send_msg_to_app('/settings/new', [num_tracks, num_scenes])
+    def new(self, num_tracks, num_scenes, wait=True) -> Optional[Session]:
+        """Starts a new session and returns it (None with wait=False). This session's objects become stale."""
+        result = self._send_msg_to_app('/session/new', [num_tracks, num_scenes], wait=wait)
+        return self.shepherd_backend_interface.wait_for_session(result)
 
-    def scene_play(self, scene_number):
-        self._send_msg_to_app('/scene/play', [scene_number])
+    def scene_play(self, scene_number, wait=True):
+        return self._send_msg_to_app('/scene/play', [scene_number], wait=wait)
 
-    def scene_duplicate(self, scene_number):
-        self._send_msg_to_app('/scene/duplicate', [scene_number])
+    def scene_duplicate(self, scene_number, wait=True):
+        return self._send_msg_to_app('/scene/duplicate', [scene_number], wait=wait)
 
-    def play_stop(self):
-        self._send_msg_to_app('/transport/playStop', [])
+    def play_stop(self, wait=True):
+        return self._send_msg_to_app('/transport/playStop', [], wait=wait)
 
-    def play(self):
-        self._send_msg_to_app('/transport/play', [])
+    def play(self, wait=True):
+        return self._send_msg_to_app('/transport/play', [], wait=wait)
 
-    def stop(self):
-        self._send_msg_to_app('/transport/stop', [])
+    def stop(self, wait=True):
+        return self._send_msg_to_app('/transport/stop', [], wait=wait)
 
-    def metronome_on_off(self):
-        self._send_msg_to_app('/metronome/onOff', [])
+    def metronome_on_off(self, wait=True):
+        return self._send_msg_to_app('/metronome/onOff', [], wait=wait)
 
-    def set_bpm(self, new_bpm):
-        self._send_msg_to_app('/transport/setBpm', [new_bpm])
+    def set_bpm(self, new_bpm, wait=True):
+        return self._send_msg_to_app('/transport/setBpm', [new_bpm], wait=wait)
     
-    def set_meter(self, new_meter):
-        self._send_msg_to_app('/transport/setMeter', [new_meter])
+    def set_meter(self, new_meter, wait=True):
+        return self._send_msg_to_app('/transport/setMeter', [new_meter], wait=wait)
 
-    def set_fix_length_recording_bars(self, new_fixed_length_recording_bars):
-        self._send_msg_to_app('/settings/fixedLength', [new_fixed_length_recording_bars])
+    def set_fix_length_recording_bars(self, new_fixed_length_recording_bars, wait=True):
+        return self._send_msg_to_app('/settings/fixedLength', [new_fixed_length_recording_bars], wait=wait)
 
-    def set_fixed_velocity(self, velocity):
-        self._send_msg_to_app('/settings/fixedVelocity', [velocity])
+    def set_fixed_velocity(self, velocity, wait=True):
+        return self._send_msg_to_app('/settings/fixedVelocity', [velocity], wait=wait)
 
-    def set_record_automation_on_off(self):
-        self._send_msg_to_app('/settings/toggleRecordAutomation', [])
+    def set_record_automation_on_off(self, wait=True):
+        return self._send_msg_to_app('/settings/toggleRecordAutomation', [], wait=wait)
         
 
 class Track(BaseShepherdClass):
@@ -421,14 +447,14 @@ class Track(BaseShepherdClass):
     def get_output_hardware_device(self) -> Optional[HardwareDevice]:
         return self.session.state.get_output_hardware_device_by_name(self.output_hardware_device_name)
 
-    def set_input_monitoring(self, enabled):
-        self._send_msg_to_app('/track/setInputMonitoring', [self.uuid, 1 if enabled else 0])
+    def set_input_monitoring(self, enabled, wait=True):
+        return self._send_msg_to_app('/track/setInputMonitoring', [self.uuid, 1 if enabled else 0], wait=wait)
 
-    def set_active_ui_notes_monitoring(self):
-        self._send_msg_to_app('/track/setActiveUiNotesMonitoringTrack', [self.uuid])
+    def set_active_ui_notes_monitoring(self, wait=True):
+        return self._send_msg_to_app('/track/setActiveUiNotesMonitoringTrack', [self.uuid], wait=wait)
 
-    def set_output_hardware_device(self, device_name):
-        self._send_msg_to_app('/track/setOutputHardwareDevice', [self.uuid, device_name])
+    def set_output_hardware_device(self, device_name, wait=True):
+        return self._send_msg_to_app('/track/setOutputHardwareDevice', [self.uuid, device_name], wait=wait)
 
 
 class Clip(BaseShepherdClass):
@@ -521,42 +547,42 @@ class Clip(BaseShepherdClass):
     def is_audio_clip(self):
         return bool(getattr(self, 'audio_file', ''))
 
-    def play_stop(self):
-        self._send_msg_to_app('/clip/playStop', [self.track.uuid, self.uuid])
+    def play_stop(self, wait=True):
+        return self._send_msg_to_app('/clip/playStop', [self.track.uuid, self.uuid], wait=wait)
 
-    def play(self):
-        self._send_msg_to_app('/clip/play', [self.track.uuid, self.uuid])
+    def play(self, wait=True):
+        return self._send_msg_to_app('/clip/play', [self.track.uuid, self.uuid], wait=wait)
 
-    def play_from(self, position):
+    def play_from(self, position, wait=True):
         """Plays the clip now from that position (in beats; restarts it if it is playing, starts the transport if it
         is stopped)."""
-        self._send_msg_to_app('/clip/playFrom', [self.track.uuid, self.uuid, position])
+        return self._send_msg_to_app('/clip/playFrom', [self.track.uuid, self.uuid, position], wait=wait)
 
-    def stop(self):
-        self._send_msg_to_app('/clip/stop', [self.track.uuid, self.uuid])
+    def stop(self, wait=True):
+        return self._send_msg_to_app('/clip/stop', [self.track.uuid, self.uuid], wait=wait)
     
-    def record_on_off(self):
-        self._send_msg_to_app('/clip/recordOnOff', [self.track.uuid, self.uuid])
+    def record_on_off(self, wait=True):
+        return self._send_msg_to_app('/clip/recordOnOff', [self.track.uuid, self.uuid], wait=wait)
 
-    def clear(self):
-        self._send_msg_to_app('/clip/clear', [self.track.uuid, self.uuid])
+    def clear(self, wait=True):
+        return self._send_msg_to_app('/clip/clear', [self.track.uuid, self.uuid], wait=wait)
 
-    def double(self):
-        self._send_msg_to_app('/clip/double', [self.track.uuid, self.uuid])
+    def double(self, wait=True):
+        return self._send_msg_to_app('/clip/double', [self.track.uuid, self.uuid], wait=wait)
 
-    def quantize(self, quantization_step):
-        self._send_msg_to_app('/clip/quantize', [self.track.uuid, self.uuid, quantization_step])
+    def quantize(self, quantization_step, wait=True):
+        return self._send_msg_to_app('/clip/quantize', [self.track.uuid, self.uuid, quantization_step], wait=wait)
 
-    def undo(self):
-        self._send_msg_to_app('/clip/undo', [self.track.uuid, self.uuid])
+    def undo(self, wait=True):
+        return self._send_msg_to_app('/clip/undo', [self.track.uuid, self.uuid], wait=wait)
 
-    def set_length(self, new_length):
-        self._send_msg_to_app('/clip/setLength', [self.track.uuid, self.uuid, new_length])
+    def set_length(self, new_length, wait=True):
+        return self._send_msg_to_app('/clip/setLength', [self.track.uuid, self.uuid, new_length], wait=wait)
 
-    def set_bpm_multiplier(self, new_bpm_multiplier):
-        self._send_msg_to_app('/clip/setBpmMultiplier', [self.track.uuid, self.uuid, new_bpm_multiplier])
+    def set_bpm_multiplier(self, new_bpm_multiplier, wait=True):
+        return self._send_msg_to_app('/clip/setBpmMultiplier', [self.track.uuid, self.uuid, new_bpm_multiplier], wait=wait)
 
-    def set_sequence(self, new_sequence):
+    def set_sequence(self, new_sequence, wait=True):
         """new_sequence must be passed as a dictionary with this form:
         {
             "clipLength": 6,
@@ -568,9 +594,9 @@ class Clip(BaseShepherdClass):
             ]
         }
         """
-        self._send_msg_to_app("/clip/setSequence", [self.track.uuid, self.uuid, json.dumps(new_sequence)])
+        return self._send_msg_to_app("/clip/setSequence", [self.track.uuid, self.uuid, json.dumps(new_sequence)], wait=wait)
 
-    def edit_sequence(self, edit_sequence_data):
+    def edit_sequence(self, edit_sequence_data, wait=True):
         """edit_sequence_data should be a dictionary with this form:
         {
             "action": "removeEvent" | "removeEvents" | "editEvent" | "addEvent",  // One of these options
@@ -584,24 +610,25 @@ class Clip(BaseShepherdClass):
         }
         Note that there are more specialized methods that will call "edit_sequence" and will have easier interface
         """
-        self._send_msg_to_app("/clip/editSequence", [self.track.uuid, self.uuid, json.dumps(edit_sequence_data)])
+        return self._send_msg_to_app("/clip/editSequence", [self.track.uuid, self.uuid, json.dumps(edit_sequence_data)], wait=wait)
 
-    def remove_sequence_event(self, event_uuid):
-        self.edit_sequence({
+    def remove_sequence_event(self, event_uuid, wait=True):
+        return self.edit_sequence({
             'action': 'removeEvent',
             'eventUUID': event_uuid, 
-        })
+        }, wait=wait)
 
-    def remove_sequence_events(self, event_uuids):
+    def remove_sequence_events(self, event_uuids, wait=True):
         """Removes several events at once (a single edit, undone at once)."""
-        self.edit_sequence({
+        return self.edit_sequence({
             'action': 'removeEvents',
             'eventUUIDs': list(event_uuids),
-        })
+        }, wait=wait)
 
     def add_sequence_note_event(self, midi_note: int, midi_velocity: float, timestamp: float, duration: float,
-                                utime: float = 0.0, chance: float = 1.0):
-        self.edit_sequence({
+                                utime: float = 0.0, chance: float = 1.0, wait=True) -> Optional[SequenceEvent]:
+        """Adds a note and returns it (None with wait=False)."""
+        result = self.edit_sequence({
             'action': 'addEvent',
             'eventData': {
                 'type': 1,  # type 1 = note event
@@ -612,20 +639,22 @@ class Clip(BaseShepherdClass):
                 'chance': chance,
                 'utime': utime
             }, 
-        })
+        }, wait=wait)
+        return self._element_from_result(result, 'event')
 
-    def add_sequence_midi_event(self, eventMidiBytes, timestamp):
-        self.edit_sequence({
+    def add_sequence_midi_event(self, eventMidiBytes, timestamp, wait=True) -> Optional[SequenceEvent]:
+        result = self.edit_sequence({
             'action': 'addEvent',
             'eventData': {
                 'type': 0,  # type 0 = midi event
                 'eventMidiBytes': eventMidiBytes,
                 'timestamp': timestamp, 
             }, 
-        })
+        }, wait=wait)
+        return self._element_from_result(result, 'event')
 
     def edit_sequence_event(self, event_uuid, midi_note=None, midi_velocity=None, timestamp=None, duration=None,
-                            midi_bytes=None, utime=None, chance=None):
+                            midi_bytes=None, utime=None, chance=None, wait=True):
         event_data = {}
         if midi_note is not None:
             event_data['midiNote'] = midi_note
@@ -641,11 +670,11 @@ class Clip(BaseShepherdClass):
             event_data['utime'] = utime
         if chance is not None:
             event_data['chance'] = chance
-        self.edit_sequence({
+        return self.edit_sequence({
             'action': 'editEvent',
             'eventUUID': event_uuid,
             'eventData': event_data, 
-        })
+        }, wait=wait)
 
 
 class SequenceEvent(BaseShepherdClass):
@@ -674,31 +703,31 @@ class SequenceEvent(BaseShepherdClass):
     def is_type_automation(self):
         return self.type == 2
 
-    def set_timestamp(self, timestamp):
-        self.clip.edit_sequence_event(self.uuid, timestamp=timestamp)
+    def set_timestamp(self, timestamp, wait=True):
+        return self.clip.edit_sequence_event(self.uuid, timestamp=timestamp, wait=wait)
 
-    def set_utime(self, utime):
-        self.clip.edit_sequence_event(self.uuid, utime=utime)
+    def set_utime(self, utime, wait=True):
+        return self.clip.edit_sequence_event(self.uuid, utime=utime, wait=wait)
 
-    def set_midi_note(self, midi_note):
+    def set_midi_note(self, midi_note, wait=True):
         if self.is_type_note():
-            self.clip.edit_sequence_event(self.uuid, midi_note=midi_note)
+            return self.clip.edit_sequence_event(self.uuid, midi_note=midi_note, wait=wait)
 
-    def set_midi_velocity(self, midi_velocity):
+    def set_midi_velocity(self, midi_velocity, wait=True):
         if self.is_type_note():
-            self.clip.edit_sequence_event(self.uuid, midi_velocity=midi_velocity)
+            return self.clip.edit_sequence_event(self.uuid, midi_velocity=midi_velocity, wait=wait)
 
-    def set_duration(self, duration):
+    def set_duration(self, duration, wait=True):
         if self.is_type_note():
-            self.clip.edit_sequence_event(self.uuid, duration=duration)
+            return self.clip.edit_sequence_event(self.uuid, duration=duration, wait=wait)
 
-    def set_chance(self, chance):
+    def set_chance(self, chance, wait=True):
         if self.is_type_note():
-            self.clip.edit_sequence_event(self.uuid, chance=chance)
+            return self.clip.edit_sequence_event(self.uuid, chance=chance, wait=wait)
 
-    def set_midibytes(self, midi_bytes):
+    def set_midibytes(self, midi_bytes, wait=True):
         if self.is_type_midi():
-            self.clip.edit_sequence_event(self.uuid, midi_bytes=midi_bytes)
+            return self.clip.edit_sequence_event(self.uuid, midi_bytes=midi_bytes, wait=wait)
 
 
 class TrackAudio(BaseShepherdClass):
@@ -791,14 +820,14 @@ class HardwareDevice(BaseShepherdClass):
     def is_type_input(self):
         return self.type == 0
 
-    def send_midi(self, msg: 'mido.Message'):
-        self._send_msg_to_app('/device/sendMidi', [self.name] + msg.bytes())
+    def send_midi(self, msg: 'mido.Message', wait=True):
+        return self._send_msg_to_app('/device/sendMidi', [self.name] + msg.bytes(), wait=wait)
 
-    def all_notes_off(self):
-        self._send_msg_to_app('/device/sendAllNotesOff', [self.name])
+    def all_notes_off(self, wait=True):
+        return self._send_msg_to_app('/device/sendAllNotesOff', [self.name], wait=wait)
 
-    def load_preset(self, bank, preset):
-        self._send_msg_to_app('/device/loadDevicePreset', [self.name, bank, preset])
+    def load_preset(self, bank, preset, wait=True):
+        return self._send_msg_to_app('/device/loadDevicePreset', [self.name, bank, preset], wait=wait)
 
     def get_current_midi_cc_parameter_value(self, midi_cc_num) -> int:
         if self.midi_cc_parameter_values_list != self._midi_cc_parameter_values_list_used_for_splitting:
@@ -806,11 +835,11 @@ class HardwareDevice(BaseShepherdClass):
             self._midi_cc_parameter_values_list_splitted = self.midi_cc_parameter_values_list.split(',')
         return int(self._midi_cc_parameter_values_list_splitted[midi_cc_num])
 
-    def set_notes_mapping(self, mapping):
-        self._send_msg_to_app('/device/setNotesMapping', [self.name, ",".join([str(item) for item in mapping])])
+    def set_notes_mapping(self, mapping, wait=True):
+        return self._send_msg_to_app('/device/setNotesMapping', [self.name, ",".join([str(item) for item in mapping])], wait=wait)
 
-    def set_control_change_mapping(self, mapping):
-        self._send_msg_to_app('/device/setCCMapping', [self.name, ",".join([str(item) for item in mapping])])
+    def set_control_change_mapping(self, mapping, wait=True):
+        return self._send_msg_to_app('/device/setCCMapping', [self.name, ",".join([str(item) for item in mapping])], wait=wait)
 
 
 class ShepherdBackendInterface(StateSynchronizer):
@@ -823,6 +852,7 @@ class ShepherdBackendInterface(StateSynchronizer):
     def __init__(self, *args, **kwargs):
         self.state = None
         self.elements_uuids_map = {}
+        self.full_state_condition = threading.Condition()
         self.app = kwargs.get('app', None)
         if 'app' in kwargs: del kwargs['app']
         debugger_port = kwargs.get('debugger_port', None)
@@ -843,6 +873,23 @@ class ShepherdBackendInterface(StateSynchronizer):
 
     def get_element_with_uuid(self, uuid):
         return self.elements_uuids_map[uuid]
+
+    def wait_for_session(self, result, timeout=None):
+        """After /session/new or /session/load: waits until the full state of the new session arrives (Shepherd sends
+        /app_started and pyshepherd asks for it) and returns the new Session. None if result is None (not waited)."""
+        if not result or not result.get('session'):
+            return None
+        session_uuid = result['session']
+        deadline = time.time() + (timeout or default_long_timeout)
+        with self.full_state_condition:
+            while self.state is None or self.state.session is None or self.state.session.uuid != session_uuid:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise TimeoutError('The state of the new session did not arrive')
+                if not self.ws_connection_ok and self.waits_for_results:
+                    raise ShepherdConnectionError('The connection to Shepherd was lost')
+                self.full_state_condition.wait(min(remaining, 0.5))
+            return self.state.session
 
     def app_has_started(self):
         super().app_has_started()
@@ -979,9 +1026,39 @@ class ShepherdBackendInterface(StateSynchronizer):
                     'removedElementUUID': child_uuid,
                 }
 
+        elif update_type == "movedChild":
+            # update_data: [parent uuid, parent node type, old index, new index]
+            parent_uuid, parent_type = update_data[0], update_data[1]
+            try:
+                parent_tree_element = self._get_element_for_update(parent_uuid, parent_type)
+                old_index, new_index = int(update_data[2]), int(update_data[3])
+            except (KeyError, ValueError, IndexError) as e:
+                self._missing_element(update_type, update_data, parent_type, e)
+            else:
+                children = self._children_list(parent_tree_element)
+                if children is not None and 0 <= old_index < len(children) and 0 <= new_index < len(children):
+                    children.insert(new_index, children.pop(old_index))
+                    app_notification_data = {
+                        'updateType': update_type,
+                        'parentElement': parent_tree_element,
+                        'movedElement': children[new_index],
+                        'oldIndex': old_index,
+                        'newIndex': new_index,
+                    }
+                elif children is not None:
+                    self.should_request_full_state = True  # Out of sync
+
         # Notify app that state was updated
         if self.app is not None and app_notification_data is not None:
             self.app.on_state_update_received(app_notification_data)
+
+    @staticmethod
+    def _children_list(element):
+        """The list of an object's children that the backend's child order is (tracks, clips, events, effects...)."""
+        for attribute in ('tracks', 'clips', 'sequence_events', 'effects', 'hardware_devices'):
+            if isinstance(getattr(element, attribute, None), list):
+                return getattr(element, attribute)
+        return None
 
     def _remove_from_uuid_map_recursively(self, element):
         for child in getattr(element, 'clips', []) + getattr(element, 'sequence_events', []) \
@@ -995,7 +1072,17 @@ class ShepherdBackendInterface(StateSynchronizer):
     def on_full_state_received(self, full_state):
         old_session_uuid = self.state.session.uuid if self.state is not None and self.state.session is not None \
             else None
-        self.build_objects_from_full_state(full_state)
+        old_elements = list(self.elements_uuids_map.values())
+        old_session = self.state.session if self.state is not None else None
+        with self.full_state_condition:
+            self.build_objects_from_full_state(full_state)
+            if old_session is not None and (self.state.session is None or old_session_uuid != self.state.session.uuid):
+                # The objects of the old session (and the old state's) can no longer send actions
+                for element in old_elements + [old_session]:
+                    element._stale = True
+                    if getattr(element, 'audio', None) is not None:
+                        element.audio._stale = True
+            self.full_state_condition.notify_all()
 
         if self.app is not None:
             # Notify app that new state has been fully loaded
@@ -1110,6 +1197,38 @@ class ShepherdBackendControllerApp(object):
     def disconnect(self):
         """Closes the connection to Shepherd (the app stops trying to reconnect)."""
         self.shepherd_interface.disconnect()
+
+    def wait_for_state(self, timeout=10):
+        """Waits until the state has been synced with Shepherd (raises TimeoutError if it isn't within timeout)."""
+        interface = self.shepherd_interface
+        deadline = time.time() + timeout
+        with interface.full_state_condition:
+            while interface.state is None or interface.state.session is None:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise TimeoutError('Could not get the state from Shepherd (is it running?)')
+                interface.full_state_condition.wait(min(remaining, 0.5))
+
+    def main(self):
+        """What the app does once the state is synced (see run). Its actions wait for their results."""
+        pass
+
+    def run(self, timeout=10, disconnect=True):
+        """Waits for the state (TimeoutError if Shepherd doesn't answer within timeout), calls main() in this thread,
+        and then disconnects (unless disconnect is False). The usual way to write a script:
+
+            class App(ShepherdBackendControllerApp):
+                def main(self):
+                    self.session.tracks[0].clips[0].play()
+
+            App().run()
+        """
+        try:
+            self.wait_for_state(timeout=timeout)
+            return self.main()
+        finally:
+            if disconnect:
+                self.disconnect()
 
     def on_backend_connected(self):
         pass
