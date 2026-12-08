@@ -52,7 +52,7 @@ def all_commands(app):
         lambda: device.send_midi(FakeMidoMessage()), device.all_notes_off, lambda: device.load_preset(1, 2),
         lambda: device.set_notes_mapping([0, 1, 2]), lambda: device.set_control_change_mapping([3, 4]),
         app.state.toggle_shepherd_backend_debug_synth, app.state.send_controller_ready_message_to_backend,
-    ] + [lambda call=call: call(app) for call, _ in TRACK_AUDIO_COMMANDS + CLIP_SCENE_SESSION_COMMANDS]
+    ] + [lambda call=call: call(app) for call, _ in TRACK_AUDIO_COMMANDS + CLIP_SCENE_SESSION_COMMANDS + DEVICE_COMMANDS]
     for call in calls:
         call()
     assert len(sent(app)) == len(calls), 'every command sends one message'
@@ -168,6 +168,31 @@ CLIP_SCENE_SESSION_COMMANDS = [
     (lambda app: app.session.tracks[0].set_keyboard_layout('4x4'), '/track/setKeyboardLayout:{};4x4'.format(T1)),
     (lambda app: app.session.tracks[0].set_fixed_velocity(True), '/track/setFixedVelocity:{};1'.format(T1)),
 ]
+
+
+# The device and audio device actions
+DEVICE_COMMANDS = [
+    (lambda app: app.state.hardware_devices[1].set_mpe(True), '/device/setMpe:Synth 1;1'),
+    (lambda app: app.state.set_device_definition('Synth 1', 'Minilogue'), '/device/setDefinitionChoice:Synth 1;Minilogue'),
+    (lambda app: app.state.set_hardware_devices([{'type': 'output', 'name': 'A', 'shortName': 'A'}], {'S1': 'A'}),
+     '/device/setHardwareDevices:' + json.dumps({'devices': [{'type': 'output', 'name': 'A', 'shortName': 'A'}],
+                                                 'renamed': {'S1': 'A'}})),
+    (lambda app: app.state.save_device_definition({'midi_cc': []}, name='Mini'),
+     '/device/saveDefinition:Mini;' + json.dumps({'midi_cc': []})),
+    (lambda app: app.state.set_audio_device(sample_rate=48000, output_channels=[0, 1]),
+     '/audio/setDevice:' + json.dumps({'sampleRate': 48000, 'outputChannels': [0, 1]})),
+]
+
+
+@pytest.mark.parametrize('command,expected', DEVICE_COMMANDS)
+def test_device_messages(app, command, expected):
+    command(app)
+    assert sent(app) == [expected]
+
+
+def test_unknown_audio_settings_raise(app):
+    with pytest.raises(TypeError):
+        app.state.set_audio_device(sample_rat=48000)
 
 
 @pytest.mark.parametrize('command,expected', CLIP_SCENE_SESSION_COMMANDS)

@@ -93,7 +93,7 @@ target_sources(Shepherd PRIVATE
     Source/ui/KeyboardPanel.cpp
     Source/ui/MixerPanel.cpp
     Source/ui/SetupPanel.cpp
-    Source/ui/DeviceDefinitions.cpp
+    Source/DeviceDefinitions.cpp
     Source/push/Push2Device.cpp
     Source/push/Push2DisplayRenderer.cpp
     Source/push/Push2SimulatorWindow.cpp)

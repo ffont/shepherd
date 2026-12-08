@@ -26,7 +26,8 @@
       are created again when they change. The dot is green when the device's
       MIDI port is connected.
     - Audio: the audio device, its inputs and outputs, sample rate and buffer
-      size.
+      size: read from the state's AUDIO_DEVICE node and changed with the
+      /audio/setDevice action (as API clients do).
 
     It is expanded (from below the track buttons). The setup page's knobs
     (tempo, meter, fixed length, fixed velocity, metronome) keep working while
@@ -42,7 +43,8 @@
 
 
 class SetupPanel : public BottomSheet,
-                   private juce::ListBoxModel
+                   private juce::ListBoxModel,
+                   private juce::ValueTree::Listener
 {
 public:
     struct Callbacks
@@ -54,7 +56,8 @@ public:
         std::function<void (const juce::String&)> setCurrentSession;    // After renaming the current session's file
         std::function<juce::var()> getHardwareDevices;                  // The array of hardwareDevices.json
         std::function<bool (const juce::var&, const std::map<juce::String, juce::String>& renamedShortNames)> setHardwareDevices;
-        std::function<juce::AudioDeviceManager*()> getAudioDeviceManager;  // nullptr: no audio
+        std::function<juce::ValueTree()> getAudioDeviceNode;            // The AUDIO_DEVICE node (invalid: no audio)
+        std::function<juce::String (const juce::var& setup)> setAudioDevice;  // /audio/setDevice; returns the error
         std::function<class FreesoundClient*()> getFreesound;              // nullptr: no Freesound
         // Device definitions (the controls of output devices, see DeviceDefinitions.h): their names, the one chosen for
         // a device ("": automatic, by its short name; "-": the generic CCs), choosing one, and the one it uses
@@ -117,8 +120,14 @@ private:
     LedButton closeButton { "Close" }, newButton { "New" }, saveButton { "Save" }, saveAsButton { "Save as..." },
               addOutputButton { "+ Output" }, addInputButton { "+ Input" }, bluetoothButton { "Bluetooth" };
     juce::MidiDeviceListConnection midiDeviceListConnection;  // The devices' dots follow the ports connected
-    std::unique_ptr<juce::AudioDeviceSelectorComponent> audioSelector;
-    juce::Viewport audioViewport;
+    // Audio: the device's settings (see refreshAudio)
+    juce::ValueTree audioDeviceNode;
+    juce::ComboBox audioType, audioOutput, audioInput, audioRate, audioBuffer, audioOutputs, audioInputs;
+    juce::OwnedArray<juce::Label> audioLabels;
+    std::vector<juce::var> audioOutputChoices, audioInputChoices;  // The channels of each item of audioOutputs/audioInputs
+    void refreshAudio();
+    void setAudio (const juce::String& property, const juce::var& value);
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { refreshAudio(); }
     juce::Rectangle<int> sessionsTitle, devicesTitle, audioTitle;
 
     // Freesound (below the audio): logging in (to download the original files) and preferring them

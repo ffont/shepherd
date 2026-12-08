@@ -85,7 +85,7 @@ def snapshot(state):
         return {name: value for name, value in vars(element).items()
                 if not name.startswith('_') and name not in volatile and name != 'shepherd_interface'
                 and name != 'shepherd_backend_interface' and not isinstance(value, list)
-                and name not in ('audio', 'session')}
+                and name not in ('audio', 'session', 'info_nodes')}
 
     def track_data(track):
         return {'properties': properties(track),
@@ -97,6 +97,7 @@ def snapshot(state):
                           for clip in track.clips]}
 
     return {'state': properties(state),
+            'info_nodes': {name: node._raw for name, node in state.info_nodes.items()},
             'devices': [properties(device) for device in state.hardware_devices],
             'session': properties(state.session),
             'tracks': [track_data(track) for track in state.session.tracks]}
@@ -289,3 +290,19 @@ def test_track_mixer_and_effects(connected):
         track.set_gain(old_gain)
         track.set_pan(old_pan)
         track.set_source(old_source)
+
+
+def test_read_only_nodes_and_device_errors(connected):
+    """Reads what can be chosen; the device actions are only checked with errors (they change the machine's setup)."""
+    from pyshepherd import pyshepherd as ps
+    state = connected.state
+    audio = state.get_audio_devices()
+    assert audio['current'].get('type') in [t['name'] for t in audio['types']]
+    assert set(state.get_midi_ports()) == {'inputs', 'outputs'}
+    assert isinstance(state.get_device_definition_names(), list)
+    for plugin in state.get_plugins()[:3]:
+        assert state.find_plugin(plugin['name']) is not None
+    with pytest.raises(ps.ShepherdActionError, match='Unknown audio device type'):
+        state.set_audio_device(type='No such type')
+    with pytest.raises(ps.ShepherdActionError, match='No hardware device'):
+        state.set_device_definition('No such device', '-')

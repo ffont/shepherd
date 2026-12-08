@@ -577,9 +577,9 @@ void TrackPanel::rebuildCards()
                 const bool mpe = sequencer.isOutputDeviceMpe (current);
                 rowButtons.push_back ({ devices, makeMpeButton (mpe, [this, current, mpe]
                 {
-                    const bool saved = sequencer.setOutputDeviceMpe (current, ! mpe);
+                    const auto result = sequencer.performAction (ACTION_ADDRESS_DEVICE_SET_MPE, { current, mpe ? "0" : "1" });
                     if (notify)
-                        notify (current + ": " + (mpe ? "standard MIDI" : "MPE") + (saved ? juce::String() : juce::String (" (not saved in hardwareDevices.json)")));
+                        notify (current + ": " + (mpe ? "standard MIDI" : "MPE") + (result.isOk() ? juce::String() : " (" + result.error + ")"));
                     rebuildCards();
                 }) });
             }

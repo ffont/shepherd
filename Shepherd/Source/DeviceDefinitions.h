@@ -101,6 +101,11 @@ public:
     juce::String saveDefinition (const juce::String& originalName, const juce::String& requestedName,
                                  const std::vector<DeviceDefinition::Control>& controls);
 
+    /** Saves a definition from JSON (see ACTION_ADDRESS_DEVICE_SAVE_DEFINITION): the file's format (written as given,
+        keeping the other keys of a definition with that name), or the definition editor's controls. Returns the name
+        it was saved with ("" if it failed). */
+    juce::String saveDefinitionJson (const juce::String& name, const juce::var& json);
+
     /** Renames a control of the device's definition (in its file; not the generic one). Returns whether it did. */
     bool renameControl (const juce::String& deviceName, const juce::String& section, int cc, const juce::String& oldName, const juce::String& newName);
 
@@ -124,6 +129,7 @@ private:
     juce::String canonicalName (const juce::String& deviceName) const;  // The device's name (not its short name)
     void loadAssignments();
     void saveAssignments();
+    void updateStateNode();
     juce::File getAssignmentsFile() const;
 
     Sequencer& sequencer;

@@ -200,3 +200,28 @@ def test_request_full_state_message(app):
     interface.full_state_requested = False
     interface.request_full_state()
     assert app.connection.last() == '/get_state:full'
+
+
+def test_read_only_nodes(app):
+    state = app.state
+    assert state.get_plugins() == [] and state.get_audio_devices()['types'] == []
+    xml = '<PLUGINS instruments="[{&quot;name&quot;: &quot;Surge XT&quot;, &quot;identifier&quot;: &quot;AU:Surge&quot;}]" ' \
+          'effects="[]"/>'
+    app.feed(added_child(8, state.uuid, 'STATE', 3, xml))
+    assert state.get_plugins() == [{'name': 'Surge XT', 'identifier': 'AU:Surge', 'is_instrument': True}]
+    assert state.find_plugin('surge')['identifier'] == 'AU:Surge'
+    assert state.find_plugin('surge', instruments=False) is None
+    app.feed(property_changed(9, state.uuid, 'PLUGINS', 'effects', '[{"name": "Chorus", "identifier": "AU:Ch"}]'))
+    assert state.find_plugin('Chorus') == {'name': 'Chorus', 'identifier': 'AU:Ch', 'is_instrument': False}
+    app.feed(added_child(10, state.uuid, 'STATE', 4, '<MIDI_PORTS inputs="[]" outputs="[]"/>'))
+    app.feed(property_changed(11, state.uuid, 'MIDI_PORTS', 'outputs', '[{"name": "IAC", "identifier": "x", "used": true}]'))
+    assert state.get_midi_ports() == {'outputs': [{'name': 'IAC', 'identifier': 'x', 'used': True}], 'inputs': []}
+    assert not app.shepherd_interface.should_request_full_state
+
+
+def test_read_only_nodes_in_the_full_state(state_xml):
+    from conftest import RecordingApp
+    app = RecordingApp()
+    xml = state_xml.replace('</STATE>', '<DEVICE_DEFINITIONS names="[&quot;Mini&quot;]" assignments="{}"/></STATE>')
+    app.feed('/full_state:1;' + xml)
+    assert app.state.get_device_definition_names() == ['Mini']

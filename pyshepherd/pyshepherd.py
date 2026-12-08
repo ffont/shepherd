@@ -233,9 +233,34 @@ class BaseShepherdClass(object):
         return text
 
 
+INFO_NODE_TYPES = ('AUDIO_DEVICE', 'MIDI_PORTS', 'DEVICE_DEFINITIONS', 'PLUGINS')
+
+
+class InfoNode(BaseShepherdClass):
+    """A read-only node of the state, outside the session (AUDIO_DEVICE, MIDI_PORTS, DEVICE_DEFINITIONS, PLUGINS): what
+    can be chosen. Its properties are JSON (see the State methods that read them, e.g. State.get_audio_devices)."""
+
+    def __init__(self, element, shepherd_backend_interface, parent=None):
+        self._raw = dict(element.attrib)
+        super().__init__(element, shepherd_backend_interface, parent=parent)
+        self.uuid = None
+
+    def _set_property(self, attr_raw_name, value):
+        self._raw[attr_raw_name] = value
+        return super()._set_property(attr_raw_name, value)
+
+    def get(self, name, default=None):
+        """A property's value, parsed from its JSON."""
+        try:
+            return json.loads(self._raw[name])
+        except (KeyError, ValueError):
+            return default
+
+
 class State(BaseShepherdClass):
     hardware_devices: List[HardwareDevice] = []
     session: Optional[Session] = None
+    info_nodes: dict = {}  # The read-only nodes (InfoNode) by type
 
     data_location: str
     notes_monitoring_device_name: str
@@ -244,7 +269,90 @@ class State(BaseShepherdClass):
 
     def __init__(self, *args, **kwargs):
         self.hardware_devices = []
+        self.info_nodes = {}
         super().__init__(*args, **kwargs)
+
+    def _info(self, node_type, name, default=None):
+        node = self.info_nodes.get(node_type)
+        return node.get(name, default) if node is not None else default
+
+    # What can be chosen (read-only nodes of the state, kept in sync)
+
+    def get_audio_devices(self) -> dict:
+        """The audio device: {'current': {'type', 'outputDevice', 'inputDevice', 'sampleRate', 'bufferSize',
+        'outputChannels', 'inputChannels'}, 'types': [{'name', 'outputs': [names], 'inputs': [names]}], 'sampleRates',
+        'bufferSizes' (of the current device), 'inputChannelNames', 'outputChannelNames'}."""
+        return {name: self._info('AUDIO_DEVICE', name, default)
+                for name, default in (('current', {}), ('types', []), ('sampleRates', []), ('bufferSizes', []),
+                                      ('inputChannelNames', []), ('outputChannelNames', []))}
+
+    def get_midi_ports(self, inputs=True, outputs=True) -> dict:
+        """The MIDI ports: {'outputs': [{'name', 'identifier', 'used'}], 'inputs': [...]} ('used': a hardware device
+        uses it)."""
+        ports = {}
+        if outputs:
+            ports['outputs'] = self._info('MIDI_PORTS', 'outputs', [])
+        if inputs:
+            ports['inputs'] = self._info('MIDI_PORTS', 'inputs', [])
+        return ports
+
+    def get_device_definition_names(self) -> List[str]:
+        """The saved device definitions (the names and CCs of a hardware device's controls)."""
+        return self._info('DEVICE_DEFINITIONS', 'names', [])
+
+    def get_device_definition_assignments(self) -> dict:
+        """The definition chosen for each output device that has one ({device name: definition name}; '' for the
+        generic CCs). Devices not listed use the definition named as their short name, if any."""
+        return self._info('DEVICE_DEFINITIONS', 'assignments', {})
+
+    def get_plugins(self, instruments=True, effects=True) -> List[dict]:
+        """The installed plugins: [{'name', 'manufacturer', 'format', 'identifier', 'is_instrument'}]."""
+        plugins = []
+        for kind, wanted in (('instruments', instruments), ('effects', effects)):
+            if wanted:
+                plugins += [dict(plugin, is_instrument=kind == 'instruments') for plugin in self._info('PLUGINS', kind, [])]
+        return plugins
+
+    def find_plugin(self, name, instruments=True, effects=True) -> Optional[dict]:
+        """The first plugin whose name contains the text (ignoring case), or None."""
+        for plugin in self.get_plugins(instruments=instruments, effects=effects):
+            if name.lower() in plugin['name'].lower():
+                return plugin
+        return None
+
+    # Devices
+
+    def set_hardware_devices(self, devices, renamed=None, wait=True):
+        """Sets the whole list of hardware devices (hardwareDevices.json): dicts with 'type' ('output' or 'input'),
+        'name', 'shortName', and the output's 'midiOutputDeviceName', 'midiChannel' or the input's
+        'midiInputDeviceName', 'allowedMidiInputChannel'... (see the file). The devices are created again. Tracks keep
+        their output device by short name; renamed: {old short name: new short name}."""
+        data = {'devices': list(devices), 'renamed': dict(renamed or {})}
+        return self._send_msg_to_app('/device/setHardwareDevices', [json.dumps(data)], wait=wait)
+
+    def set_device_definition(self, device_name, definition_name, wait=True):
+        """Chooses the definition of an output device's controls: a definition's name, '' (automatic: the one named as
+        the device's short name) or '-' (the generic CCs)."""
+        return self._send_msg_to_app('/device/setDefinitionChoice', [device_name, definition_name], wait=wait)
+
+    def save_device_definition(self, definition, name, wait=True) -> Optional[str]:
+        """Saves a device definition (the file's format: {'default_layout': 'lmelodic', 'midi_cc': [{'section': ...,
+        'controls': [[name, cc], ...]}]}), over the one with that name if there is one. Returns its name."""
+        result = self._send_msg_to_app('/device/saveDefinition', [name, json.dumps(definition)], wait=wait)
+        return result.get('definition') if result else None
+
+    def set_audio_device(self, wait=True, **setup):
+        """Changes the audio device: type, output_device, input_device ('' for none), sample_rate, buffer_size,
+        output_channels and input_channels (lists of channel indexes, from 0); what is not given stays. Returns the new
+        setup (as get_audio_devices()['current']) once the device has restarted, and keeps it for the next launches."""
+        names = {'type': 'type', 'output_device': 'outputDevice', 'input_device': 'inputDevice',
+                 'sample_rate': 'sampleRate', 'buffer_size': 'bufferSize', 'output_channels': 'outputChannels',
+                 'input_channels': 'inputChannels'}
+        unknown = set(setup) - set(names) - set(names.values())
+        if unknown:
+            raise TypeError('Unknown audio settings: {}'.format(', '.join(sorted(unknown))))
+        data = {names.get(key, key): value for key, value in setup.items()}
+        return self._send_msg_to_app('/audio/setDevice', [json.dumps(data)], wait=wait, timeout=default_long_timeout)
 
     def _add_hardware_device(self, hardware_device: HardwareDevice, position=None):
         # Note this method adds a HardwareDevice object in the local State object but does not create a hardware
@@ -1078,6 +1186,10 @@ class HardwareDevice(BaseShepherdClass):
             self._midi_cc_parameter_values_list_splitted = self.midi_cc_parameter_values_list.split(',')
         return int(self._midi_cc_parameter_values_list_splitted[midi_cc_num])
 
+    def set_mpe(self, enabled, wait=True):
+        """Whether the output device gets MPE (kept in hardwareDevices.json)."""
+        return self._send_msg_to_app('/device/setMpe', [self.name, 1 if enabled else 0], wait=wait)
+
     def set_notes_mapping(self, mapping, wait=True):
         return self._send_msg_to_app('/device/setNotesMapping', [self.name, ",".join([str(item) for item in mapping])], wait=wait)
 
@@ -1145,7 +1257,7 @@ class ShepherdBackendInterface(StateSynchronizer):
 
     # Node types of the backend's state that pyshepherd represents (updates on other nodes are ignored)
     modelled_node_types = ('STATE', 'SESSION', 'TRACK', 'CLIP', 'SEQUENCE_EVENT', 'HARDWARE_DEVICES', 'HARDWARE_DEVICE',
-                           'TRACK_AUDIO', 'AUDIO_EFFECT')
+                           'TRACK_AUDIO', 'AUDIO_EFFECT') + INFO_NODE_TYPES
 
     def _get_element_for_update(self, uuid, node_type):
         """The object a state update is about, from the uuid and the type of the node the update names. Nodes without a
@@ -1159,6 +1271,10 @@ class ShepherdBackendInterface(StateSynchronizer):
             if not isinstance(element, Track) or element.audio is None:
                 raise KeyError(uuid)
             return element.audio
+        if node_type in INFO_NODE_TYPES:
+            if not isinstance(element, State) or node_type not in element.info_nodes:
+                raise KeyError(uuid)
+            return element.info_nodes[node_type]
         return element
 
     def _missing_element(self, update_type, update_data, node_type, error):
@@ -1223,6 +1339,9 @@ class ShepherdBackendInterface(StateSynchronizer):
                 elif child.tag == 'TRACK_AUDIO' and isinstance(parent_tree_element, Track):
                     added_tree_element = self._build_track_audio(child, parent_tree_element)
                     parent_tree_element.audio = added_tree_element
+                elif child.tag in INFO_NODE_TYPES and isinstance(parent_tree_element, State):
+                    added_tree_element = InfoNode(child, self, parent=parent_tree_element)
+                    parent_tree_element.info_nodes[child.tag] = added_tree_element
                 elif child.tag == 'AUDIO_EFFECT' and isinstance(parent_tree_element, TrackAudio):
                     added_tree_element = self._build_audio_effect(child, parent_tree_element)
                     parent_tree_element._add_effect(added_tree_element, position=index)
@@ -1394,6 +1513,12 @@ class ShepherdBackendInterface(StateSynchronizer):
         if hardware_devices_element is not None:
             for hardware_device_element in hardware_devices_element.findall('HARDWARE_DEVICE'):
                 state._add_hardware_device(self._build_hardware_device(hardware_device_element, state))
+
+        # The read-only nodes (audio device, MIDI ports, device definitions, plugins)
+        for node_type in INFO_NODE_TYPES:
+            node_element = root_element.find(node_type)
+            if node_element is not None:
+                state.info_nodes[node_type] = InfoNode(node_element, self, parent=state)
 
         # Add session and all related objects
         session_element = root_element.find('SESSION')

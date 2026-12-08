@@ -27,7 +27,8 @@ changing it.
 Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Source/                  Sequencer (state, actions, WebSocket server), Track, Clip, AudioClip, HardwareDevice,
                            TrackAudioEngine (instruments, effects, audio clips, mixing), Expression (MPE curves),
-                           MpeConverter, MusicalContext, Playhead, defines_shepherd.h (state IDs, action addresses)
+                           MpeConverter, MusicalContext, Playhead, DeviceDefinitions (the controls of hardware
+                           devices), ActionResult, defines_shepherd.h (state IDs, action addresses)
   Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor, TrackPanel,
                            MixerPanel, KeyboardPanel, SetupPanel, FreesoundPanel, DefinitionEditor, AboutPanel,
                            ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
@@ -91,6 +92,8 @@ STATE (settings)
     TRACK
       CLIP > SEQUENCE_EVENT                   type 0 MIDI, 1 note, 2 automation lane
       TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, effects
+  AUDIO_DEVICE, MIDI_PORTS,                   read-only (not saved or undone): what can be chosen, as JSON
+  DEVICE_DEFINITIONS, PLUGINS                 properties (Sequencer::setInfoNodeProperty), for the UI and API clients
 ```
 
 - Changes go through actions (`Sequencer::performAction`, addresses `ACTION_ADDRESS_*` in `defines_shepherd.h`), the
@@ -102,7 +105,8 @@ STATE (settings)
   type 2 events with a `controller` (`cc<n>`, `pitchBend`, `channelPressure`) and `points`.
 - Plugin states are stored in the session when it is saved.
 - Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): sessions, `hardwareDevices.json`,
-  `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`.
+  `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`,
+  `audioDeviceSettings.xml` (the audio device chosen last, with `/audio/setDevice`).
 
 The WebSocket server (`ShepherdWebSocketsServer` in `Sequencer.h`) listens on 127.0.0.1, or on 0.0.0.0 if other
 devices are allowed (About > Other devices, saved as `allowOtherDevicesToConnect` in `backendSettings.json`; switching

@@ -333,7 +333,7 @@ private:
     KeyboardPanel::Layout keyboardLayout = KeyboardPanel::Layout::keys;  // Its layout (kept while hidden)
     bool keyboardMpe = false;                                              // Whether it plays MPE (kept while hidden)
 
-    std::unique_ptr<DeviceDefinitions> deviceDefinitions;
+    DeviceDefinitions* deviceDefinitions = nullptr;  // The sequencer's
     Push2Device push;
     Push2DisplayRenderer pushDisplay;
     std::unique_ptr<juce::DocumentWindow> pushSimulator;

@@ -69,14 +69,28 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     deviceList.setOutlineThickness (1);
     addAndMakeVisible (deviceList);
 
-    if (auto* manager = callbacks.getAudioDeviceManager ? callbacks.getAudioDeviceManager() : nullptr)
+    audioDeviceNode = callbacks.getAudioDeviceNode ? callbacks.getAudioDeviceNode() : juce::ValueTree();
+    if (audioDeviceNode.isValid())
     {
-        audioSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (*manager, 0, 16, 2, 2, false, false, false, false);
-        audioSelector->setItemHeight (30);
-        audioViewport.setViewedComponent (audioSelector.get(), false);
-        audioViewport.setScrollBarsShown (true, false);
-        audioViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
-        addAndMakeVisible (audioViewport);
+        const char* names[] = { "Type", "Output", "Input", "Sample rate", "Buffer size", "Outputs", "Inputs" };
+        juce::ComboBox* boxes[] = { &audioType, &audioOutput, &audioInput, &audioRate, &audioBuffer, &audioOutputs, &audioInputs };
+        for (int i = 0; i < 7; ++i)
+        {
+            auto* label = audioLabels.add (new juce::Label ({}, names[i]));
+            label->setColour (juce::Label::textColourId, ShepherdColours::white);
+            label->setFont (juce::Font (juce::FontOptions (14.0f)));
+            addAndMakeVisible (label);
+            addAndMakeVisible (boxes[i]);
+        }
+        audioType.onChange = [this] { setAudio ("type", audioType.getText()); };
+        audioOutput.onChange = [this] { setAudio ("outputDevice", audioOutput.getText()); };
+        audioInput.onChange = [this] { setAudio ("inputDevice", audioInput.getSelectedId() == 1 ? juce::String() : audioInput.getText()); };
+        audioRate.onChange = [this] { setAudio ("sampleRate", audioRate.getText().getDoubleValue()); };
+        audioBuffer.onChange = [this] { setAudio ("bufferSize", audioBuffer.getText().getIntValue()); };
+        audioOutputs.onChange = [this] { setAudio ("outputChannels", audioOutputChoices[(size_t) juce::jmax (0, audioOutputs.getSelectedId() - 1)]); };
+        audioInputs.onChange = [this] { setAudio ("inputChannels", audioInputChoices[(size_t) juce::jmax (0, audioInputs.getSelectedId() - 1)]); };
+        audioDeviceNode.addListener (this);
+        refreshAudio();
     }
     refreshSessions();
     refreshDevices();
@@ -87,7 +101,7 @@ SetupPanel::~SetupPanel()
 {
     list.setModel (nullptr);
     deviceList.setModel (nullptr);
-    audioViewport.setViewedComponent (nullptr, false);
+    audioDeviceNode.removeListener (this);
 }
 
 void SetupPanel::refreshSessions()
@@ -449,7 +463,7 @@ void SetupPanel::paint (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawFittedText (text, freesoundStatusArea, juce::Justification::centredLeft, 2);
     }
-    if (audioSelector == nullptr)
+    if (! audioDeviceNode.isValid())
     {
         g.setFont (juce::Font (juce::FontOptions (15.0f)));
         g.drawText ("No audio engine", audioTitle.translated (0, 30), juce::Justification::centredLeft, false);
@@ -509,10 +523,118 @@ void SetupPanel::resized()
     freesoundButtons.removeFromLeft (6);
     freesoundQualityButton.setBounds (freesoundButtons.removeFromLeft (juce::jmin (220, freesoundButtons.getWidth())));
 
-    // Audio: the device selector, scrolling if it is taller than the space
-    audioViewport.setBounds (audioArea);
-    if (audioSelector != nullptr)
-        audioSelector->setSize (audioArea.getWidth() - audioViewport.getScrollBarThickness(), juce::jmax (audioSelector->getHeight(), 200));
+    // Audio: a row for each setting
+    juce::ComboBox* boxes[] = { &audioType, &audioOutput, &audioInput, &audioRate, &audioBuffer, &audioOutputs, &audioInputs };
+    for (int i = 0; i < audioLabels.size(); ++i)
+    {
+        auto row = audioArea.removeFromTop (34);
+        audioArea.removeFromTop (6);
+        audioLabels[i]->setBounds (row.removeFromLeft (100));
+        boxes[i]->setBounds (row);
+    }
+}
+
+//==============================================================================
+// Audio
+
+void SetupPanel::refreshAudio()
+{
+    // The AUDIO_DEVICE node (see TrackAudioEngine::updateAudioDeviceNode): its properties are JSON
+    auto json = [this] (const char* name) { return juce::JSON::parse (audioDeviceNode.getProperty (name).toString()); };
+    const auto current = json ("current"), types = json ("types");
+    auto fill = [] (juce::ComboBox& box, const juce::StringArray& items, const juce::String& selected)
+    {
+        box.clear (juce::dontSendNotification);
+        box.addItemList (items, 1);
+        box.setSelectedId (items.indexOf (selected) + 1, juce::dontSendNotification);
+    };
+    auto strings = [] (const juce::var& list)
+    {
+        juce::StringArray items;
+        if (auto* array = list.getArray())
+            for (const auto& item : *array)
+                items.add (item.toString());
+        return items;
+    };
+    juce::StringArray typeNames, outputs, inputs { "None" };
+    for (const auto& type : types.getArray() != nullptr ? *types.getArray() : juce::Array<juce::var>())
+    {
+        typeNames.add (type["name"].toString());
+        if (type["name"].toString() == current["type"].toString())
+        {
+            outputs = strings (type["outputs"]);
+            inputs.addArray (strings (type["inputs"]));
+        }
+    }
+    fill (audioType, typeNames, current["type"].toString());
+    fill (audioOutput, outputs, current["outputDevice"].toString());
+    fill (audioInput, inputs, current["inputDevice"].toString().isEmpty() ? "None" : current["inputDevice"].toString());
+    juce::StringArray rates;
+    for (const auto& rate : strings (json ("sampleRates")))
+        rates.add (juce::String (juce::roundToInt (rate.getDoubleValue())));
+    fill (audioRate, rates, juce::String (juce::roundToInt ((double) current["sampleRate"])));
+    fill (audioBuffer, strings (json ("bufferSizes")), current["bufferSize"].toString());
+
+    // Outputs: a stereo pair (or the last channel alone); inputs: none, the first 1, 2, 4, 8... or all
+    auto channelsText = [] (const juce::var& channels)
+    {
+        auto* array = channels.getArray();
+        if (array == nullptr || array->isEmpty())
+            return juce::String ("None");
+        const int first = (int) array->getFirst() + 1, last = (int) array->getLast() + 1;
+        return first == last ? juce::String (first) : juce::String (first) + "-" + juce::String (last);
+    };
+    auto range = [] (int from, int to)
+    {
+        juce::Array<juce::var> channels;
+        for (int i = from; i < to; ++i)
+            channels.add (i);
+        return juce::var (channels);
+    };
+    const auto outputNames = strings (json ("outputChannelNames")), inputNames = strings (json ("inputChannelNames"));
+    audioOutputChoices.clear();
+    juce::StringArray outputItems;
+    for (int i = 0; i < outputNames.size(); i += 2)
+    {
+        audioOutputChoices.push_back (range (i, juce::jmin (i + 2, outputNames.size())));
+        outputItems.add (channelsText (audioOutputChoices.back()));
+    }
+    audioInputChoices.clear();
+    juce::StringArray inputItems;
+    audioInputChoices.push_back (range (0, 0));
+    inputItems.add ("None");
+    for (int n = 1; n < inputNames.size(); n *= 2)
+    {
+        audioInputChoices.push_back (range (0, n));
+        inputItems.add (channelsText (audioInputChoices.back()));
+    }
+    if (inputNames.size() > 0)
+    {
+        audioInputChoices.push_back (range (0, inputNames.size()));
+        inputItems.add (channelsText (audioInputChoices.back()) + " (all)");
+    }
+    fill (audioOutputs, outputItems, channelsText (current["outputChannels"]));
+    audioInputs.clear (juce::dontSendNotification);
+    audioInputs.addItemList (inputItems, 1);
+    for (int i = 0; i < (int) audioInputChoices.size(); ++i)
+        if (channelsText (audioInputChoices[(size_t) i]) == channelsText (current["inputChannels"]))
+            audioInputs.setSelectedId (i + 1, juce::dontSendNotification);
+}
+
+void SetupPanel::setAudio (const juce::String& property, const juce::var& value)
+{
+    // After the combo box's change (the device restarts; the node then shows the new setup)
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SetupPanel> (this), property, value]
+    {
+        if (safe == nullptr || ! safe->callbacks.setAudioDevice)
+            return;
+        auto* setup = new juce::DynamicObject();
+        setup->setProperty (property, value);
+        const auto error = safe->callbacks.setAudioDevice (juce::var (setup));
+        if (error.isNotEmpty() && safe->notify)
+            safe->notify (error);
+        safe->refreshAudio();
+    });
 }
 
 //==============================================================================

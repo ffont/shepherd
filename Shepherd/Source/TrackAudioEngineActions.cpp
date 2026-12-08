@@ -132,6 +132,15 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         return ActionResult::ok();
     }
 
+    if (action == ACTION_ADDRESS_AUDIO_SET_DEVICE)
+    {
+        // The JSON may have been split at its ; characters (the separator of an API message's parameters)
+        const auto setup = juce::JSON::parse (parameters.joinIntoString (";"));
+        if (! setup.isObject())
+            return ActionResult::fail ("Missing the setup (a JSON object)");
+        return setAudioDevice (setup);
+    }
+
     if (action == ACTION_ADDRESS_CLIP_FREEZE || action == ACTION_ADDRESS_CLIP_UNFREEZE || action == ACTION_ADDRESS_CLIP_CANCEL_FREEZE
         || action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
         return performClipAction (action, parameters, std::move (onFinished));
@@ -432,4 +441,166 @@ std::optional<ActionResult> TrackAudioEngine::performClipAction (const juce::Str
         return ActionResult::started();
     }
     return std::nullopt;
+}
+
+//==============================================================================
+// Read-only state nodes: the plugins and the audio device (for API clients and the setup panel)
+
+void TrackAudioEngine::updatePluginsNode()
+{
+    auto list = [] (const std::vector<juce::PluginDescription>& plugins)
+    {
+        juce::Array<juce::var> array;
+        for (const auto& description : plugins)
+        {
+            auto* object = new juce::DynamicObject();
+            object->setProperty ("name", description.name);
+            object->setProperty ("manufacturer", description.manufacturerName);
+            object->setProperty ("format", description.pluginFormatName);
+            object->setProperty ("identifier", description.createIdentifierString());
+            array.add (juce::var (object));
+        }
+        return juce::var (array);
+    };
+    sequencer.setInfoNodeProperty (ShepherdIDs::PLUGINS, "instruments", list (instrumentPlugins));
+    sequencer.setInfoNodeProperty (ShepherdIDs::PLUGINS, "effects", list (effectPlugins));
+}
+
+namespace
+{
+    juce::var channelList (const juce::BigInteger& channels)
+    {
+        juce::Array<juce::var> array;
+        for (int i = 0; i <= channels.getHighestBit(); ++i)
+            if (channels[i])
+                array.add (i);
+        return array;
+    }
+
+    juce::var stringList (const juce::StringArray& strings)
+    {
+        juce::Array<juce::var> array;
+        for (const auto& text : strings)
+            array.add (text);
+        return array;
+    }
+}
+
+void TrackAudioEngine::updateAudioDeviceNode()
+{
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    auto* current = new juce::DynamicObject();
+    current->setProperty ("type", deviceManager.getCurrentAudioDeviceType());
+    current->setProperty ("outputDevice", setup.outputDeviceName);
+    current->setProperty ("inputDevice", setup.inputDeviceName);
+    current->setProperty ("sampleRate", setup.sampleRate);
+    current->setProperty ("bufferSize", setup.bufferSize);
+    juce::Array<juce::var> sampleRates, bufferSizes;
+    juce::StringArray inputNames, outputNames;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        current->setProperty ("outputChannels", channelList (device->getActiveOutputChannels()));
+        current->setProperty ("inputChannels", channelList (device->getActiveInputChannels()));
+        current->setProperty ("sampleRate", device->getCurrentSampleRate());
+        current->setProperty ("bufferSize", device->getCurrentBufferSizeSamples());
+        for (auto rate : device->getAvailableSampleRates())
+            sampleRates.add (rate);
+        for (auto size : device->getAvailableBufferSizes())
+            bufferSizes.add (size);
+        inputNames = device->getInputChannelNames();
+        outputNames = device->getOutputChannelNames();
+    }
+    juce::Array<juce::var> types;
+    for (auto* type : deviceManager.getAvailableDeviceTypes())
+    {
+        auto* object = new juce::DynamicObject();
+        object->setProperty ("name", type->getTypeName());
+        object->setProperty ("outputs", stringList (type->getDeviceNames (false)));
+        object->setProperty ("inputs", stringList (type->getDeviceNames (true)));
+        types.add (juce::var (object));
+    }
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "current", juce::var (current));
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "types", types);
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "sampleRates", sampleRates);
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "bufferSizes", bufferSizes);
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "inputChannelNames", stringList (inputNames));
+    sequencer.setInfoNodeProperty (ShepherdIDs::AUDIO_DEVICE, "outputChannelNames", stringList (outputNames));
+}
+
+static juce::File audioDeviceSettingsFile (Sequencer& sequencer)
+{
+    return sequencer.getDataLocation().getChildFile ("audioDeviceSettings.xml");
+}
+
+std::unique_ptr<juce::XmlElement> TrackAudioEngine::getSavedAudioDeviceSettings (Sequencer& sequencer)
+{
+    const auto file = audioDeviceSettingsFile (sequencer);
+    return file.existsAsFile() ? juce::XmlDocument::parse (file) : nullptr;
+}
+
+ActionResult TrackAudioEngine::setAudioDevice (const juce::var& json)
+{
+    // {"type", "outputDevice", "inputDevice", "sampleRate", "bufferSize", "outputChannels": [0, 1], "inputChannels": [...]}:
+    // what is not given stays as it is
+    if (json.hasProperty ("type"))
+    {
+        const auto typeName = json["type"].toString();
+        bool known = false;
+        for (auto* type : deviceManager.getAvailableDeviceTypes())
+            known = known || type->getTypeName() == typeName;
+        if (! known)
+            return ActionResult::fail ("Unknown audio device type: " + typeName);
+        if (typeName != deviceManager.getCurrentAudioDeviceType())
+            deviceManager.setCurrentAudioDeviceType (typeName, true);
+    }
+    auto setup = deviceManager.getAudioDeviceSetup();
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+    auto checkDevice = [type] (const juce::var& value, bool input) -> std::optional<juce::String>
+    {
+        const auto name = value.toString();
+        if (name.isNotEmpty() && type != nullptr && ! type->getDeviceNames (input).contains (name))
+            return "No audio " + juce::String (input ? "input" : "output") + " device named " + name;
+        return std::nullopt;
+    };
+    if (json.hasProperty ("outputDevice"))
+    {
+        if (auto error = checkDevice (json["outputDevice"], false)) return ActionResult::fail (*error);
+        setup.outputDeviceName = json["outputDevice"].toString();
+    }
+    if (json.hasProperty ("inputDevice"))
+    {
+        if (auto error = checkDevice (json["inputDevice"], true)) return ActionResult::fail (*error);
+        setup.inputDeviceName = json["inputDevice"].toString();
+    }
+    if (json.hasProperty ("sampleRate"))
+        setup.sampleRate = (double) json["sampleRate"];
+    if (json.hasProperty ("bufferSize"))
+        setup.bufferSize = (int) json["bufferSize"];
+    auto channels = [] (const juce::var& list)
+    {
+        juce::BigInteger bits;
+        if (auto* array = list.getArray())
+            for (const auto& channel : *array)
+                if (juce::isPositiveAndBelow ((int) channel, 256))
+                    bits.setBit ((int) channel);
+        return bits;
+    };
+    if (json.hasProperty ("outputChannels"))
+    {
+        setup.outputChannels = channels (json["outputChannels"]);
+        setup.useDefaultOutputChannels = false;
+    }
+    if (json.hasProperty ("inputChannels"))
+    {
+        setup.inputChannels = channels (json["inputChannels"]);
+        setup.useDefaultInputChannels = false;
+    }
+    const auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    updateAudioDeviceNode();
+    if (error.isNotEmpty())
+        return ActionResult::fail (error);
+    // Kept for the next launches (see MainComponent)
+    if (auto xml = deviceManager.createStateXml())
+        xml->writeTo (audioDeviceSettingsFile (sequencer));
+    return ActionResult::ok (juce::JSON::parse (sequencer.getState().getChildWithName (ShepherdIDs::AUDIO_DEVICE)["current"].toString()));
 }

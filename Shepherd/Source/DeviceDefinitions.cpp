@@ -7,7 +7,6 @@
 */
 
 #include "DeviceDefinitions.h"
-#include "ShepherdModel.h"
 
 //==============================================================================
 // DeviceDefinition
@@ -107,6 +106,20 @@ void DeviceDefinitions::loadAssignments()
     if (auto* object = json.getDynamicObject())
         for (const auto& property : object->getProperties())
             assignments[property.name.toString()] = property.value.toString();
+    updateStateNode();
+}
+
+void DeviceDefinitions::updateStateNode()
+{
+    // The DEVICE_DEFINITIONS node of the state, for API clients: the definitions' names and the ones chosen
+    juce::Array<juce::var> names;
+    for (const auto& definition : definitions)
+        names.add (definition.name);
+    auto* chosen = new juce::DynamicObject();
+    for (const auto& [device, definition] : assignments)
+        chosen->setProperty (device, definition);
+    sequencer.setInfoNodeProperty (ShepherdIDs::DEVICE_DEFINITIONS, "names", names);
+    sequencer.setInfoNodeProperty (ShepherdIDs::DEVICE_DEFINITIONS, "assignments", juce::var (chosen));
 }
 
 void DeviceDefinitions::saveAssignments()
@@ -115,6 +128,7 @@ void DeviceDefinitions::saveAssignments()
     for (const auto& [device, definition] : assignments)
         object->setProperty (device, definition);
     getAssignmentsFile().replaceWithText (juce::JSON::toString (juce::var (object)));
+    updateStateNode();
 }
 
 juce::ValueTree DeviceDefinitions::getDeviceState (const juce::String& deviceName) const
@@ -383,10 +397,13 @@ std::vector<const DeviceDefinition::Control*> DeviceDefinitions::getPageControls
 
 juce::String DeviceDefinitions::getTrackDeviceName (int trackIndex) const
 {
-    const auto tracks = ShepherdModel::getTracks (sequencer.getState());
-    if (! juce::isPositiveAndBelow (trackIndex, (int) tracks.size()))
+    juce::Array<juce::ValueTree> tracks;
+    for (const auto& child : sequencer.getState().getChildWithName (ShepherdIDs::SESSION))
+        if (child.hasType (ShepherdIDs::TRACK))
+            tracks.add (child);
+    if (! juce::isPositiveAndBelow (trackIndex, tracks.size()))
         return {};
-    return tracks[(size_t) trackIndex].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+    return tracks[trackIndex].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
 }
 
 int DeviceDefinitions::getValue (const juce::String& deviceName, int cc) const
@@ -404,4 +421,41 @@ void DeviceDefinitions::sendValue (const juce::String& deviceName, int cc, int v
     const int channel = juce::jlimit (1, 16, (int) device.getProperty (ShepherdIDs::midiChannel, 1));
     sequencer.performAction (ACTION_ADDRESS_DEVICE_SEND_MIDI, { device.getProperty (ShepherdIDs::name).toString(),
                                                                 juce::String (0xB0 + channel - 1), juce::String (cc), juce::String (juce::jlimit (0, 127, value)) });
+}
+
+juce::String DeviceDefinitions::saveDefinitionJson (const juce::String& name, const juce::var& json)
+{
+    if (const auto* controlsArray = json.getProperty ("controls", {}).getArray())
+    {
+        // The definition editor's: its controls, over the definition it edits (originalName)
+        std::vector<DeviceDefinition::Control> controls;
+        for (const auto& item : *controlsArray)
+        {
+            DeviceDefinition::Control control;
+            control.name = item.getProperty ("name", "").toString();
+            control.section = item.getProperty ("section", "").toString();
+            control.cc = juce::jlimit (0, 127, (int) item.getProperty ("cc", 0));
+            controls.push_back (control);
+        }
+        return saveDefinition (json.getProperty ("originalName", "").toString(), name, controls);
+    }
+    // The file's format: written as it is (over the other keys of the file of that name, if there is one)
+    if (! json.getProperty ("midi_cc", {}).isArray())
+        return {};
+    const auto base = juce::File::createLegalFileName (name.trim());
+    if (base.isEmpty())
+        return {};
+    getFolder().createDirectory();
+    auto file = getFolder().getChildFile (base + ".json");
+    auto merged = file.existsAsFile() ? juce::JSON::parse (file) : juce::var();
+    if (! merged.isObject())
+        merged = juce::var (new juce::DynamicObject());
+    for (const auto& property : json.getDynamicObject()->getProperties())
+        merged.getDynamicObject()->setProperty (property.name, property.value);
+    if (! merged.hasProperty ("default_layout"))
+        merged.getDynamicObject()->setProperty ("default_layout", "lmelodic");
+    if (! file.replaceWithText (juce::JSON::toString (merged)) || ! DeviceDefinition::fromFile (file))
+        return {};
+    reload();
+    return base;
 }

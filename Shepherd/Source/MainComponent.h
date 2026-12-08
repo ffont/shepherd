@@ -60,7 +60,13 @@ public:
         else
         {
             // Specify the number of input and output channels that we want to open
+            #if SHEPHERD_NATIVE_UI
+            // The audio device chosen last (in the setup panel, or with /audio/setDevice)
+            const auto savedSettings = TrackAudioEngine::getSavedAudioDeviceSettings (sequencer);
+            setAudioChannels (numInputChannels, numOutputChannels, savedSettings.get());
+            #else
             setAudioChannels (numInputChannels, numOutputChannels);
+            #endif
         }
         
         // Init sine synth with nSynthVoices voices (used for testig purposes only)

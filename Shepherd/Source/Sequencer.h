@@ -27,6 +27,7 @@
 
 
 class Sequencer; // Forward declaration
+class DeviceDefinitions;
 
 /** The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/. It listens on
     this machine only (127.0.0.1) or, if other devices are allowed (setAllowOtherDevices), on all its network interfaces
@@ -232,6 +233,13 @@ public:
         saves it in hardwareDevices.json (returns false if it couldn't). Message thread. */
     bool isOutputDeviceMpe (const juce::String& deviceName);
     bool setOutputDeviceMpe (const juce::String& deviceName, bool shouldBeMpe);
+    /** The device definitions (the controls of the hardware devices). Message thread. */
+    DeviceDefinitions& getDeviceDefinitions() { return *deviceDefinitions; }
+    /** Sets a property of a read-only node of the state (AUDIO_DEVICE, MIDI_PORTS...; created if needed) to a value as
+        JSON, if it changed. Message thread. */
+    void setInfoNodeProperty (const juce::Identifier& nodeType, const juce::Identifier& property, const juce::var& value);
+    /** The MIDI ports (MIDI_PORTS node). */
+    void updateMidiPortsNode();
     /** The hardware devices' definitions (the array of hardwareDevices.json; empty if there is none). */
     juce::var getHardwareDeviceDefinitions();
     /** Saves the definitions in hardwareDevices.json and creates the hardware devices again from them (also opening
@@ -348,6 +356,7 @@ private:
     // opened again (a Bluetooth controller that sleeps and wakes up comes back as a new port)
     std::atomic<bool> midiDeviceListChanged { false };
     juce::MidiDeviceListConnection midiDeviceListConnection;
+    std::unique_ptr<DeviceDefinitions> deviceDefinitions;
     void reopenChangedMidiDevices();
     MidiOutputDeviceData* initializeMidiOutputDevice(juce::String deviceName);
     MidiOutputDeviceData* getMidiOutputDeviceData(juce::String deviceName);

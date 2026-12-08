@@ -600,6 +600,8 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
     };
     rebuild();
     startTimerHz (50);  // Parameter automation (the rest every 5th tick)
+    deviceManager.addChangeListener (this);  // The AUDIO_DEVICE node follows the audio device
+    updateAudioDeviceNode();
     sequencer.setAudioActionHandler ([this] (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
     {
         return performAction (action, parameters, std::move (onFinished));
@@ -609,6 +611,7 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
 TrackAudioEngine::~TrackAudioEngine()
 {
     stopTimer();
+    deviceManager.removeChangeListener (this);
     sequencer.setAudioActionHandler (nullptr);
     for (auto& completion : pendingCompletions)
         completion.onFinished (ActionResult::fail ("The audio engine was closed"));
@@ -660,6 +663,7 @@ void TrackAudioEngine::scanPlugins()
     };
     std::sort (instrumentPlugins.begin(), instrumentPlugins.end(), byName);
     std::sort (effectPlugins.begin(), effectPlugins.end(), byName);
+    updatePluginsNode();
 }
 
 //==============================================================================

@@ -210,6 +210,12 @@ DECLARE_ID (CLIP)
 DECLARE_ID (SEQUENCE_EVENT)
 DECLARE_ID (HARDWARE_DEVICES)
 DECLARE_ID (HARDWARE_DEVICE)
+// Read-only nodes of the state, outside the session (not saved with it, not undone): what the API clients can choose
+// from. Their properties are JSON (see Sequencer::setInfoNodeProperty).
+DECLARE_ID (AUDIO_DEVICE)        // current (the setup), types (device types and their devices), sampleRates, bufferSizes, inputChannelNames, outputChannelNames
+DECLARE_ID (MIDI_PORTS)          // inputs, outputs: [{name, identifier, used}]
+DECLARE_ID (DEVICE_DEFINITIONS)  // names, assignments ({device: definition})
+DECLARE_ID (PLUGINS)             // instruments, effects: [{name, manufacturer, format, identifier}]
 
 DECLARE_ID (notesMonitoringDeviceName)
 DECLARE_ID (version)

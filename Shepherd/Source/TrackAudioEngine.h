@@ -174,7 +174,8 @@ struct PluginSlot
 
 
 class TrackAudioEngine : private juce::ValueTree::Listener,
-                         private juce::Timer
+                         private juce::Timer,
+                         private juce::ChangeListener
 {
 public:
     TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDeviceManager& deviceManagerToUse);
@@ -295,6 +296,8 @@ public:
     void scanPlugins();
 
     juce::AudioDeviceManager& getDeviceManager() { return deviceManager; }
+    /** The audio device setup saved by /audio/setDevice (null if none), to open the device with at startup. */
+    static std::unique_ptr<juce::XmlElement> getSavedAudioDeviceSettings (Sequencer& sequencer);
 
     /** Freezes (bounces) a clip: records the track's instrument (before the effects) for one full cycle of the clip
         while it plays, starting wherever the clip is, without stopping it. The audio is saved as a WAV file in the data
@@ -355,6 +358,11 @@ private:
     std::vector<PendingCompletion> pendingCompletions;
     void finishWhenPluginLoaded (std::function<std::shared_ptr<PluginSlot>()> getSlot, juce::var result, ActionCompletion onFinished);
     void checkPendingCompletions();
+    // The read-only state nodes the engine keeps (see ShepherdIDs::AUDIO_DEVICE) and /audio/setDevice
+    void updatePluginsNode();
+    void updateAudioDeviceNode();
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { updateAudioDeviceNode(); }
+    ActionResult setAudioDevice (const juce::var& setup);
     std::optional<ActionResult> performClipAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished);
     Clip* getClipWithUuids (const juce::String& trackUuid, const juce::String& clipUuid, int* trackIndex = nullptr, int* clipIndex = nullptr);
 

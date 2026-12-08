@@ -9,6 +9,7 @@
 */
 
 #include "Sequencer.h"
+#include "DeviceDefinitions.h"
 
 namespace
 {
@@ -170,6 +171,8 @@ Sequencer::Sequencer()
     initializeMIDIOutputs();
     midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { midiDeviceListChanged = true; });
     notesMonitoringMidiOutput = juce::MidiOutput::createNewDevice(SHEPHERD_NOTES_MONITORING_MIDI_DEVICE_NAME);
+    updateMidiPortsNode();
+    deviceDefinitions = std::make_unique<DeviceDefinitions>(*this);
     
     // Init WebSockets
     initializeWS();
@@ -896,9 +899,50 @@ MidiOutputDeviceData* Sequencer::initializeMidiOutputDevice(juce::String deviceN
     }
 }
 
+void Sequencer::setInfoNodeProperty (const juce::Identifier& nodeType, const juce::Identifier& property, const juce::var& value)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto node = state.getChildWithName(nodeType);
+    if (!node.isValid()){
+        node = juce::ValueTree(nodeType);
+        state.appendChild(node, nullptr);
+    }
+    const auto text = juce::JSON::toString(value, true);
+    if (node[property].toString() != text){
+        node.setProperty(property, text, nullptr);
+    }
+}
+
+void Sequencer::updateMidiPortsNode()
+{
+    // The ports, and whether a hardware device uses them
+    juce::StringArray usedInputs, usedOutputs;
+    if (auto* devices = getHardwareDeviceDefinitions().getArray()){
+        for (const auto& device: *devices){
+            usedInputs.add(device.getProperty("midiInputDeviceName", "").toString());
+            usedOutputs.add(device.getProperty("midiOutputDeviceName", "").toString());
+        }
+    }
+    auto list = [] (const juce::Array<juce::MidiDeviceInfo>& ports, const juce::StringArray& used)
+    {
+        juce::Array<juce::var> array;
+        for (const auto& port: ports){
+            auto* object = new juce::DynamicObject();
+            object->setProperty("name", port.name);
+            object->setProperty("identifier", port.identifier);
+            object->setProperty("used", used.contains(port.name));
+            array.add(juce::var(object));
+        }
+        return juce::var(array);
+    };
+    setInfoNodeProperty(ShepherdIDs::MIDI_PORTS, "inputs", list(juce::MidiInput::getAvailableDevices(), usedInputs));
+    setInfoNodeProperty(ShepherdIDs::MIDI_PORTS, "outputs", list(juce::MidiOutput::getAvailableDevices(), usedOutputs));
+}
+
 void Sequencer::reopenChangedMidiDevices()
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    updateMidiPortsNode();
     
     // Called with the engine lock held. The opened devices whose port is no longer there (or is another one with the
     // same name) are closed and removed, then the devices the hardware devices need are opened again (the ones that
@@ -1360,6 +1404,7 @@ bool Sequencer::setHardwareDeviceDefinitions(const juce::var& definitions, const
         initializeMIDIInputs();
         initializeMIDIOutputs();
     }
+    updateMidiPortsNode();
     return true;
 }
 
@@ -1987,6 +2032,37 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
         return ActionResult::ok();
                
     } else if (action.startsWith(ACTION_ADDRESS_DEVICE)) {
+        // JSON parameters may have been split at their ; characters (the separator of an API message's parameters)
+        auto jsonFrom = [&parameters] (int first) { return juce::JSON::parse (juce::StringArray (parameters.begin() + first, juce::jmax (0, parameters.size() - first)).joinIntoString (";")); };
+        if (action == ACTION_ADDRESS_DEVICE_SET_HARDWARE_DEVICES){
+            // The whole list of hardwareDevices.json (an array of objects), or {"devices": [...], "renamed": {old short name: new}}
+            const auto json = jsonFrom(0);
+            const auto devices = json.isArray() ? json : json["devices"];
+            if (!devices.isArray()) return ActionResult::fail("Missing the devices (a JSON array)");
+            for (const auto& device: *devices.getArray()){
+                if (!device.isObject() || device.getProperty("name", "").toString().isEmpty())
+                    return ActionResult::fail("Each device needs a name: " + juce::JSON::toString(device, true));
+                const auto type = device.getProperty("type", "output").toString();
+                if (type != "output" && type != "input")
+                    return ActionResult::fail("Unknown device type: " + type + " (output or input)");
+            }
+            std::map<juce::String, juce::String> renamed;
+            if (auto* object = json["renamed"].getDynamicObject())
+                for (const auto& property: object->getProperties())
+                    renamed[property.name.toString()] = property.value.toString();
+            if (!setHardwareDeviceDefinitions(devices, renamed)) return ActionResult::fail("Could not save the hardware devices");
+            return ActionResult::ok();
+        }
+        if (action == ACTION_ADDRESS_DEVICE_SAVE_DEFINITION){
+            // Name, definition JSON (the file's format: {"midi_cc": [{"section", "controls": [[name, cc]...]}]...}, or
+            // {"controls": [{"name", "section", "cc"}], "originalName"} as the definition editor sends it)
+            if (parameters.size() < 2) return ActionResult::fail("Missing the name and the definition");
+            const auto json = jsonFrom(1);
+            if (!json.isObject()) return ActionResult::fail("The definition is not a JSON object");
+            const auto saved = deviceDefinitions->saveDefinitionJson(parameters[0], json);
+            if (saved.isEmpty()) return ActionResult::fail("Could not save the definition");
+            return ActionResult::ok(ActionResult::object("definition", saved));
+        }
         if (parameters.size() < 1){
             return ActionResult::fail("Missing the device");
         }
@@ -2021,6 +2097,23 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
             if (device == nullptr) return noDevice();
             juce::String serializedMapping = parameters[1];  // 128 ints serialized into string, separated by comas
             device->setControlChangeMapping(serializedMapping);
+        } else if (action == ACTION_ADDRESS_DEVICE_SET_MPE){
+            if (parameters.size() < 2 || (parameters[1] != "0" && parameters[1] != "1")) return ActionResult::fail("Missing 0 or 1");
+            if (getHardwareDeviceByName(deviceName, HardwareDeviceType::output) == nullptr) return noDevice();
+            if (!setOutputDeviceMpe(deviceName, parameters[1] == "1")) return ActionResult::fail("Could not save the hardware devices");
+        } else if (action == ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE){
+            // The definition a device uses: a name, "" (automatic: the one named as its short name) or "-" (the
+            // generic CCs); optionally the device's old name, if it was just renamed
+            const auto choice = parameters.size() > 1 ? parameters[1] : juce::String();
+            if (parameters.size() > 2 && parameters[2].isNotEmpty()) deviceDefinitions->deviceRenamed(parameters[2], deviceName);
+            else if (getHardwareDeviceByName(deviceName, HardwareDeviceType::output) == nullptr) return noDevice();
+            if (choice.isNotEmpty() && choice != "-"){
+                bool exists = false;
+                for (const auto& definition: deviceDefinitions->getAll()) exists = exists || definition.name == choice;
+                if (!exists) return ActionResult::fail("No device definition named " + choice);
+            }
+            if (choice.isEmpty()) deviceDefinitions->clearAssignment(deviceName);
+            else deviceDefinitions->assign(deviceName, choice == "-" ? juce::String() : choice);
         } else {
             return ActionResult::fail("Unknown action: " + action);
         }

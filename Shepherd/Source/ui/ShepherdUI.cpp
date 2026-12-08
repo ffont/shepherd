@@ -463,13 +463,13 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     loadMeter.getCpu = [this] { return audioEngine != nullptr ? audioEngine->getDeviceManager().getCpuUsage() : 0.0; };
     positionLabel.setFont (juce::Font (juce::FontOptions (16.0f)));
 
-    deviceDefinitions = std::make_unique<DeviceDefinitions> (sequencer);
+    deviceDefinitions = &sequencer.getDeviceDefinitions();
     if (audioEngine != nullptr)
     {
         audioEngine->onMessage = [this] (const juce::String& text) { notify (text); };
         // What the engine's actions need from the device definitions (see TrackControllers)
-        audioEngine->getDefaultMasterControllersForTrack = [this] (int track) { return TrackControllers::getDefaults (*audioEngine, deviceDefinitions.get(), track); };
-        audioEngine->getMasterKnobsSignatureForTrack = [this] (int track) { return TrackControllers::getSourceSignature (*audioEngine, deviceDefinitions.get(), track); };
+        audioEngine->getDefaultMasterControllersForTrack = [this] (int track) { return TrackControllers::getDefaults (*audioEngine, deviceDefinitions, track); };
+        audioEngine->getMasterKnobsSignatureForTrack = [this] (int track) { return TrackControllers::getSourceSignature (*audioEngine, deviceDefinitions, track); };
         audioEngine->setExternalController = [this] (int track, const juce::String& controller, float value)
         {
             const auto device = deviceDefinitions->getTrackDeviceName (track);
@@ -806,13 +806,26 @@ void ShepherdUI::showDefinitionEditor (const juce::String& deviceName)
     definitionEditor->onSave = [this, deviceName] (const juce::String& originalName, const juce::String& name, const std::vector<DeviceDefinition::Control>& controls)
     {
         // Saved, and chosen for the device
-        const auto saved = deviceDefinitions->saveDefinition (originalName, name, controls);
-        if (saved.isEmpty())
+        juce::Array<juce::var> list;
+        for (const auto& control : controls)
+        {
+            auto* object = new juce::DynamicObject();
+            object->setProperty ("name", control.name);
+            object->setProperty ("section", control.section);
+            object->setProperty ("cc", control.cc);
+            list.add (juce::var (object));
+        }
+        auto* json = new juce::DynamicObject();
+        json->setProperty ("controls", list);
+        json->setProperty ("originalName", originalName);
+        const auto result = sequencer.performAction (ACTION_ADDRESS_DEVICE_SAVE_DEFINITION, { name, juce::JSON::toString (juce::var (json), true) });
+        if (! result.isOk())
         {
             notify ("Could not save the definition in " + deviceDefinitions->getFolder().getFullPathName());
             return false;
         }
-        deviceDefinitions->assign (deviceName, saved);
+        const auto saved = result.result["definition"].toString();
+        action (ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE, { deviceName, saved });
         notify ("Saved device definition " + saved + " (" + juce::String ((int) controls.size()) + " controls) for " + deviceName);
         if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
             setup->refreshDevices();
@@ -915,7 +928,7 @@ void ShepherdUI::update()
     const float pulsePhase = playing ? (float) position : (float) nowSeconds() * 2.0f;
 
     if (audioEngine != nullptr)
-        TrackControllers::syncMasterKnobs (*audioEngine, deviceDefinitions.get(), selectedTrack);  // A new instrument: its first 8
+        TrackControllers::syncMasterKnobs (*audioEngine, deviceDefinitions, selectedTrack);  // A new instrument: its first 8
     const auto knobInfo = getKnobs();  // The Push 2's
     const auto appKnobInfo = getAppKnobs();
     display.update (appKnobInfo);
@@ -1817,7 +1830,7 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getAppKnobs() const
         const auto controller = getMasterKnobController (k);
         if (controller.isEmpty())
             continue;  // Nothing assigned
-        const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), selectedTrack, controller);
+        const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions, selectedTrack, controller);
         if (! info.valid)
             continue;
         const auto name = audioEngine->getMasterKnobName (selectedTrack, k);
@@ -1831,11 +1844,11 @@ void ShepherdUI::appKnobIncrement (int knob, int increment)
     const auto controller = getMasterKnobController (knob);
     if (controller.isEmpty())
         return;
-    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), selectedTrack, controller);
+    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions, selectedTrack, controller);
     if (! info.valid)
         return;
     const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : 0.01f;
-    TrackControllers::setValue (*audioEngine, deviceDefinitions.get(), selectedTrack, controller, info.value + step * (float) increment);
+    TrackControllers::setValue (*audioEngine, deviceDefinitions, selectedTrack, controller, info.value + step * (float) increment);
     update();
 }
 
@@ -1846,7 +1859,7 @@ void ShepherdUI::showMasterKnobMenu (int knob)
         return;
     const int track = selectedTrack;
     const auto controller = getMasterKnobController (knob);
-    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions.get(), track, controller);
+    const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions, track, controller);
     const auto name = audioEngine->getMasterKnobName (track, knob);
     juce::PopupMenu menu;
     menu.addSectionHeader ("Knob " + juce::String (knob + 1) + (info.valid ? ": " + (name.isNotEmpty() ? name : info.name) : juce::String (" (nothing assigned)")));
@@ -1981,11 +1994,22 @@ void ShepherdUI::toggleSetup()
     callbacks.getHardwareDevices = [this] { return sequencer.getHardwareDeviceDefinitions(); };
     callbacks.setHardwareDevices = [this] (const juce::var& definitions, const std::map<juce::String, juce::String>& renamed)
     {
-        const bool saved = sequencer.setHardwareDeviceDefinitions (definitions, renamed);
+        auto* renamedObject = new juce::DynamicObject();
+        for (const auto& [oldName, newName] : renamed)
+            renamedObject->setProperty (oldName, newName);
+        auto* json = new juce::DynamicObject();
+        json->setProperty ("devices", definitions);
+        json->setProperty ("renamed", juce::var (renamedObject));
+        const bool saved = action (ACTION_ADDRESS_DEVICE_SET_HARDWARE_DEVICES, { juce::JSON::toString (juce::var (json), true) }).isOk();
         update();
         return saved;
     };
-    callbacks.getAudioDeviceManager = [this] { return audioEngine != nullptr ? &audioEngine->getDeviceManager() : nullptr; };
+    callbacks.getAudioDeviceNode = [this] { return audioEngine != nullptr ? state().getChildWithName (ShepherdIDs::AUDIO_DEVICE) : juce::ValueTree(); };
+    callbacks.setAudioDevice = [this] (const juce::var& setup)
+    {
+        const auto result = sequencer.performAction (ACTION_ADDRESS_AUDIO_SET_DEVICE, { juce::JSON::toString (setup, true) });
+        return result.isError() ? result.error : juce::String();
+    };
     callbacks.getFreesound = [this] { return freesound.get(); };
     callbacks.getDefinitionNames = [this]
     {
@@ -1998,11 +2022,7 @@ void ShepherdUI::toggleSetup()
     callbacks.getDefinitionChoice = [this] (const juce::String& device) { return deviceDefinitions->getAssignedName (device); };
     callbacks.setDefinitionChoice = [this] (const juce::String& oldName, const juce::String& device, const juce::String& choice)
     {
-        deviceDefinitions->deviceRenamed (oldName, device);
-        if (choice.isEmpty())
-            deviceDefinitions->clearAssignment (device);
-        else
-            deviceDefinitions->assign (device, choice == "-" ? juce::String() : choice);
+        action (ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE, { device, choice, oldName });
         update();
     };
     callbacks.editDefinition = [this] (const juce::String& device) { showDefinitionEditor (device); };
@@ -2825,7 +2845,7 @@ void ShepherdUI::openTrackPanel (int track)
     if (audioEngine == nullptr || ! juce::isPositiveAndBelow (track, (int) ShepherdModel::getTracks (state()).size()))
         return;
     audioEngine->scanPlugins();  // Plugins installed since the last scan (the scan doesn't instantiate them)
-    auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track, deviceDefinitions.get());
+    auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track, deviceDefinitions);
     panel->showPluginEditor = [this] (std::shared_ptr<PluginSlot> slot, const juce::String& title) { showPluginEditor (slot, title); };
     panel->closePluginEditor = [this] (PluginSlot* slot)
     {
