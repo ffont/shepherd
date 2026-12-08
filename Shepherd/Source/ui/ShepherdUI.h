@@ -247,7 +247,12 @@ private:
     bool isTrackPanelOpenFor (int track) const;
 
     /** Performs an action on a clip (with the track and clip UUIDs, and the extra parameters). */
-    void clipAction (const juce::String& action, int track, int scene, juce::StringArray extra = {});
+    /** Performs a /clip/... action (Sequencer::performAction) on a clip; errors are shown in the toast. */
+    ActionResult clipAction (const juce::String& action, int track, int scene, juce::StringArray extra = {});
+    /** The same for /track/... actions of the session's tracks (name, keyboard layout...). */
+    ActionResult trackAction (const juce::String& action, int track, juce::StringArray extra = {});
+    /** Any other action (scenes, session); errors are shown in the toast. */
+    ActionResult action (const juce::String& address, const juce::StringArray& parameters = {});
 
     // Menus of the clips, tracks and scenes (long press on the screen)
     void showClipMenu (int track, int scene);

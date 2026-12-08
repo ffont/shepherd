@@ -161,6 +161,11 @@ class StaleObjectError(Exception):
     """An object of a session that is no longer loaded (after Session.new or Session.load): use the new session's."""
 
 
+def _curve_text(points):
+    """A curve's points [(time, value), ...] as the backend stores them: "time:value time:value"."""
+    return ' '.join('{}:{}'.format(float(time), float(value)) for time, value in points)
+
+
 def _plugin_identifier(plugin):
     """A plugin's identifier: from a plugin dict (State.get_plugins), or the string (an identifier or a name)."""
     return plugin['identifier'] if isinstance(plugin, dict) else str(plugin)
@@ -417,6 +422,41 @@ class Session(BaseShepherdClass):
     def set_fixed_velocity(self, velocity, wait=True):
         return self._send_msg_to_app('/settings/fixedVelocity', [velocity], wait=wait)
 
+    def undo(self, wait=True) -> Optional[bool]:
+        """Undoes the last change of the session; returns whether there was one to undo."""
+        result = self._send_msg_to_app('/session/undo', [], wait=wait)
+        return None if result is None else bool(result.get('done'))
+
+    def redo(self, wait=True) -> Optional[bool]:
+        result = self._send_msg_to_app('/session/redo', [], wait=wait)
+        return None if result is None else bool(result.get('done'))
+
+    def set_name(self, name, wait=True):
+        """The session's name (shown below its file name; saved with it)."""
+        return self._send_msg_to_app('/session/setName', [name], wait=wait)
+
+    def get_scene_names(self) -> List[str]:
+        """The names of the scenes ('' for one with the default name, "Scene <n>"); the list may be shorter than the
+        number of scenes."""
+        text = getattr(self, 'scene_names', '') or ''
+        try:
+            names = json.loads(text)
+            return [str(name) for name in names] if isinstance(names, list) else []
+        except ValueError:
+            return text.split(',') if text else []
+
+    def scene_set_name(self, scene_number, name, wait=True):
+        """'' for the default name."""
+        return self._send_msg_to_app('/scene/setName', [scene_number, name], wait=wait)
+
+    def scene_copy(self, scene_number, wait=True):
+        """Copies the clips of a scene (see scene_paste)."""
+        return self._send_msg_to_app('/scene/copy', [scene_number], wait=wait)
+
+    def scene_paste(self, scene_number, wait=True):
+        """Pastes the clips copied with scene_copy into a scene."""
+        return self._send_msg_to_app('/scene/paste', [scene_number], wait=wait)
+
     def set_master_gain(self, decibels, wait=True):
         return self._send_msg_to_app('/session/setMasterGain', [decibels], wait=wait)
 
@@ -464,6 +504,17 @@ class Track(BaseShepherdClass):
     def set_output_hardware_device(self, device_name, wait=True):
         return self._send_msg_to_app('/track/setOutputHardwareDevice', [self.uuid, device_name], wait=wait)
 
+    def set_name(self, name, wait=True):
+        return self._send_msg_to_app('/track/setName', [self.uuid, name], wait=wait)
+
+    def set_keyboard_layout(self, layout, wait=True):
+        """The keyboard layout the track uses: 'keys' (piano), '4x4' (pads), 'grid', or '' (the last one used)."""
+        return self._send_msg_to_app('/track/setKeyboardLayout', [self.uuid, layout or ''], wait=wait)
+
+    def set_fixed_velocity(self, enabled, wait=True):
+        """Every note of the track (its input and its clips) at velocity 127."""
+        return self._send_msg_to_app('/track/setFixedVelocity', [self.uuid, 1 if enabled else 0], wait=wait)
+
     # The track's audio (its instrument, mixer, parameters and effects: see Track.audio)
 
     def _track_action(self, address, values, wait=True):
@@ -506,10 +557,11 @@ class Track(BaseShepherdClass):
         """The page of 8 instrument plugin parameters shown (from 0)."""
         return self._track_action('/track/setParameterPage', ['', page], wait=wait)
 
-    def add_effect(self, effect_type, plugin=None, wait=True) -> Optional[AudioEffect]:
+    def add_effect(self, effect_type, plugin=None, wait=True, plugin_identifier=None) -> Optional[AudioEffect]:
         """Adds an effect at the end and returns it (None with wait=False): a built-in type ('filter', 'eq', 'delay',
         'reverb', 'drive', 'compressor') or 'plugin' with an effect plugin (identifier, plugin dict or name). Waits
         until a plugin has loaded."""
+        plugin = plugin if plugin is not None else plugin_identifier
         values = [effect_type] if plugin is None else ['plugin', _plugin_identifier(plugin)]
         return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')
 
@@ -659,6 +711,79 @@ class Clip(BaseShepherdClass):
     def set_bpm_multiplier(self, new_bpm_multiplier, wait=True):
         return self._send_msg_to_app('/clip/setBpmMultiplier', [self.track.uuid, self.uuid, new_bpm_multiplier], wait=wait)
 
+    def _clip_action(self, address, values, wait=True, timeout=None):
+        return self._send_msg_to_app(address, [self.track.uuid, self.uuid] + list(values), wait=wait, timeout=timeout)
+
+    def freeze(self, wait=True):
+        """Freezes the clip: plays it (and the transport) if needed and records one cycle of its instrument, which it
+        plays from then on. Returns when it is frozen (as long as a cycle of the clip; ShepherdActionError if it is
+        cancelled)."""
+        return self._clip_action('/clip/freeze', [], wait=wait)
+
+    def unfreeze(self, wait=True):
+        """The clip plays its MIDI again."""
+        return self._clip_action('/clip/unfreeze', [], wait=wait)
+
+    def cancel_freeze(self, wait=True):
+        return self._clip_action('/clip/cancelFreeze', [], wait=wait)
+
+    def load_audio_file(self, path, attribution=None, wait=True):
+        """Makes the clip play an audio file on the machine that runs Shepherd (copied to its audio folder; the track's
+        source must be 'audio'). Returns when it has loaded. attribution: who made it, a text or a dict with
+        'attribution' (text) and 'freesoundId'."""
+        values = [path]
+        if attribution:
+            if not isinstance(attribution, dict):
+                attribution = {'attribution': str(attribution)}
+            names = {'audioAttribution': 'attribution', 'audioFreesoundId': 'freesoundId'}
+            values.append(json.dumps({names.get(key, key): value for key, value in attribution.items()}))
+        return self._clip_action('/clip/loadAudioFile', values, wait=wait)
+
+    def set_property(self, name, value, wait=True):
+        """Sets a setting of the clip: the step sequencer's (editorView 'roll' or 'steps', stepRows, stepBaseNote,
+        stepSize in beats, stepDrumNames) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
+        semitones, audioStart in seconds)."""
+        if isinstance(value, bool):
+            value = 1 if value else 0
+        return self._clip_action('/clip/setProperty', [name, value], wait=wait)
+
+    def set_step_view(self, steps, wait=True):
+        """Shows the clip in the step sequencer (True) or the piano roll."""
+        return self.set_property('editorView', 'steps' if steps else 'roll', wait=wait)
+
+    def set_step_rows(self, rows, wait=True):
+        return self.set_property('stepRows', rows, wait=wait)
+
+    def set_step_base_note(self, note, wait=True):
+        return self.set_property('stepBaseNote', note, wait=wait)
+
+    def set_step_size(self, beats, wait=True):
+        return self.set_property('stepSize', beats, wait=wait)
+
+    def set_step_drum_names(self, enabled, wait=True):
+        return self.set_property('stepDrumNames', bool(enabled), wait=wait)
+
+    def copy(self, wait=True):
+        """Copies the clip (see paste)."""
+        return self._clip_action('/clip/copy', [], wait=wait)
+
+    def paste(self, wait=True):
+        """Pastes the clip copied with copy into this one."""
+        return self._clip_action('/clip/paste', [], wait=wait)
+
+    def copy_to(self, target_clip: Clip, wait=True):
+        """Copies this clip into another (of any track), without changing what is copied."""
+        return self._clip_action('/clip/copyTo', [target_clip.track.uuid, target_clip.uuid], wait=wait)
+
+    def add_automation_lane(self, controller, points, wait=True) -> Optional[SequenceEvent]:
+        """Adds an automation lane of a controller ('cc<n>', 'pitchBend', 'channelPressure', or a parameter of the
+        track, e.g. 'synth:cutoff') with its points [(beats from the clip's start, value), ...]; returns it."""
+        result = self.edit_sequence({
+            'action': 'addEvent',
+            'eventData': {'type': 2, 'timestamp': 0.0, 'controller': controller, 'points': _curve_text(points)},
+        }, wait=wait)
+        return self._element_from_result(result, 'event')
+
     def set_sequence(self, new_sequence, wait=True):
         """new_sequence must be passed as a dictionary with this form:
         {
@@ -801,6 +926,22 @@ class SequenceEvent(BaseShepherdClass):
     def set_chance(self, chance, wait=True):
         if self.is_type_note():
             return self.clip.edit_sequence_event(self.uuid, chance=chance, wait=wait)
+
+    def set_expression(self, dimension, points, wait=True):
+        """A note's expression curve: dimension 'pressure' (0..1), 'slide' (0..1, 0.5 neutral) or 'glide' (semitones),
+        points [(beats from the note's start, value), ...] (empty or None removes it)."""
+        return self.clip.edit_sequence({'action': 'editEvent', 'eventUUID': self.uuid,
+                                        'eventData': {dimension: _curve_text(points or [])}}, wait=wait)
+
+    def set_points(self, points, wait=True):
+        """The points of an automation lane: [(beats from the clip's start, value), ...]."""
+        return self.clip.edit_sequence({'action': 'editEvent', 'eventUUID': self.uuid,
+                                        'eventData': {'points': _curve_text(points)}}, wait=wait)
+
+    def get_points(self, dimension='points'):
+        """A curve as [(time, value), ...]: the lane's points, or a note's 'pressure', 'slide' or 'glide'."""
+        text = getattr(self, dimension, '') or ''
+        return [tuple(float(x) for x in point.split(':')) for point in str(text).split() if ':' in point]
 
     def set_midibytes(self, midi_bytes, wait=True):
         if self.is_type_midi():

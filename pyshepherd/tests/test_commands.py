@@ -52,7 +52,7 @@ def all_commands(app):
         lambda: device.send_midi(FakeMidoMessage()), device.all_notes_off, lambda: device.load_preset(1, 2),
         lambda: device.set_notes_mapping([0, 1, 2]), lambda: device.set_control_change_mapping([3, 4]),
         app.state.toggle_shepherd_backend_debug_synth, app.state.send_controller_ready_message_to_backend,
-    ] + [lambda call=call: call(app) for call, _ in TRACK_AUDIO_COMMANDS]
+    ] + [lambda call=call: call(app) for call, _ in TRACK_AUDIO_COMMANDS + CLIP_SCENE_SESSION_COMMANDS]
     for call in calls:
         call()
     assert len(sent(app)) == len(calls), 'every command sends one message'
@@ -117,6 +117,74 @@ TRACK_AUDIO_COMMANDS = [
      '/track/setParameterPage:{};{};1'.format(T2, FX1)),
     (lambda app: app.session.set_master_gain(-2.5), '/session/setMasterGain:-2.5'),
 ]
+
+
+C11 = 'clip00000000000000000000000011'
+C12 = 'clip00000000000000000000000012'
+EV1 = 'event00000000000000000000000001'
+
+
+def json_message(address, values, data):
+    return '{}:{}'.format(address, ';'.join(values + [json.dumps(data)]))
+
+
+# The clip, scene, session and track settings actions, with the messages they send
+CLIP_SCENE_SESSION_COMMANDS = [
+    (lambda app: app.session.tracks[0].clips[0].freeze(), '/clip/freeze:{};{}'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].unfreeze(), '/clip/unfreeze:{};{}'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].cancel_freeze(), '/clip/cancelFreeze:{};{}'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].load_audio_file('/tmp/a.wav'), '/clip/loadAudioFile:{};{};/tmp/a.wav'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].load_audio_file('/tmp/a.wav', attribution={'audioAttribution': 'me'}),
+     json_message('/clip/loadAudioFile', [T1, C11, '/tmp/a.wav'], {'attribution': 'me'})),
+    (lambda app: app.session.tracks[0].clips[0].set_property('audioSpeed', 0.9),
+     '/clip/setProperty:{};{};audioSpeed;0.9'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_step_view(True), '/clip/setProperty:{};{};editorView;steps'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_step_rows(8), '/clip/setProperty:{};{};stepRows;8'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_step_base_note(36), '/clip/setProperty:{};{};stepBaseNote;36'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_step_size(0.25), '/clip/setProperty:{};{};stepSize;0.25'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_step_drum_names(False), '/clip/setProperty:{};{};stepDrumNames;0'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].copy(), '/clip/copy:{};{}'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].paste(), '/clip/paste:{};{}'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].copy_to(app.session.tracks[0].clips[1]),
+     '/clip/copyTo:{};{};{};{}'.format(T1, C11, T1, C12)),
+    (lambda app: app.session.tracks[0].clips[0].add_automation_lane('cc74', [(0, 0.5), (2, 1)]),
+     json_message('/clip/editSequence', [T1, C11], {'action': 'addEvent', 'eventData': {
+         'type': 2, 'timestamp': 0.0, 'controller': 'cc74', 'points': '0.0:0.5 2.0:1.0'}})),
+    (lambda app: app.session.tracks[0].clips[0].sequence_events[0].set_expression('pressure', [(0, 0.2), (1.5, 0.9)]),
+     json_message('/clip/editSequence', [T1, C11], {'action': 'editEvent', 'eventUUID': EV1,
+                                                    'eventData': {'pressure': '0.0:0.2 1.5:0.9'}})),
+    (lambda app: app.session.tracks[0].clips[0].sequence_events[0].set_points([(0, 1)]),
+     json_message('/clip/editSequence', [T1, C11], {'action': 'editEvent', 'eventUUID': EV1,
+                                                    'eventData': {'points': '0.0:1.0'}})),
+    (lambda app: app.session.undo(), '/session/undo:'),
+    (lambda app: app.session.redo(), '/session/redo:'),
+    (lambda app: app.session.set_name('Demo'), '/session/setName:Demo'),
+    (lambda app: app.session.save('Demo'), '/session/save:Demo'),
+    (lambda app: app.session.load('Demo'), '/session/load:Demo'),
+    (lambda app: app.session.scene_set_name(1, 'Verse'), '/scene/setName:1;Verse'),
+    (lambda app: app.session.scene_copy(0), '/scene/copy:0'),
+    (lambda app: app.session.scene_paste(1), '/scene/paste:1'),
+    (lambda app: app.session.tracks[0].set_name('Bass'), '/track/setName:{};Bass'.format(T1)),
+    (lambda app: app.session.tracks[0].set_keyboard_layout('4x4'), '/track/setKeyboardLayout:{};4x4'.format(T1)),
+    (lambda app: app.session.tracks[0].set_fixed_velocity(True), '/track/setFixedVelocity:{};1'.format(T1)),
+]
+
+
+@pytest.mark.parametrize('command,expected', CLIP_SCENE_SESSION_COMMANDS)
+def test_clip_scene_and_session_messages(app, command, expected):
+    command(app)
+    assert sent(app) == [expected]
+
+
+def test_scene_names(app):
+    app.session.scene_names = '["Intro","","Chorus"]'
+    assert app.session.get_scene_names() == ['Intro', '', 'Chorus']
+
+
+def test_curves(app):
+    event = app.session.tracks[0].clips[0].sequence_events[0]
+    event.pressure = '0:0.2 1.5:0.9'
+    assert event.get_points('pressure') == [(0.0, 0.2), (1.5, 0.9)]
 
 
 @pytest.mark.parametrize('command,expected', TRACK_AUDIO_COMMANDS)

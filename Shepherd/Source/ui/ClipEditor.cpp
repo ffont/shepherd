@@ -140,7 +140,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         selectNote ({});
         if (notify) notify ("Cleared clip");
     };
-    undoButton.onTap = [this] { if (notify) notify (sequencer.undo() ? "Undo" : "Nothing to undo"); };
+    undoButton.onTap = [this] { if (notify) notify ((bool) sequencer.performAction (ACTION_ADDRESS_SESSION_UNDO, {}).result["done"] ? "Undo" : "Nothing to undo"); };
     freezeButton.onTap = [this] { if (onFreeze) onFreeze (track, scene); };
     deleteNoteButton.onTap = [this]
     {
@@ -332,11 +332,9 @@ bool ClipEditor::stepDrumNames() const { return clipState().getProperty (stepDru
 
 void ClipEditor::setClipProperty (const juce::Identifier& id, const juce::var& value)
 {
-    auto clip = clipState();
-    if (! clip.isValid())
-        return;
-    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-    clip.setProperty (id, value, nullptr);
+    // With /clip/setProperty (see Sequencer::clipPropertyValue): the value as text
+    const auto text = value.isBool() ? juce::String ((bool) value ? "1" : "0") : value.isDouble() ? juce::String ((double) value, 6) : value.toString();
+    clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, { id.toString(), text });
 }
 
 void ClipEditor::clampLowestNote()

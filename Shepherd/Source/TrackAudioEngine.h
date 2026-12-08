@@ -355,6 +355,8 @@ private:
     std::vector<PendingCompletion> pendingCompletions;
     void finishWhenPluginLoaded (std::function<std::shared_ptr<PluginSlot>()> getSlot, juce::var result, ActionCompletion onFinished);
     void checkPendingCompletions();
+    std::optional<ActionResult> performClipAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished);
+    Clip* getClipWithUuids (const juce::String& trackUuid, const juce::String& clipUuid, int* trackIndex = nullptr, int* clipIndex = nullptr);
 
     void rebuild();
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;

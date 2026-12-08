@@ -1965,6 +1965,22 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
                 return ActionResult::fail("No output hardware device named " + deviceName);
             }
             track->setOutputHardwareDeviceByName(deviceName);
+        } else if (action == ACTION_ADDRESS_TRACK_SET_NAME){
+            if (parameters.size() < 2 || parameters[1].trim().isEmpty()) return ActionResult::fail("Missing the name");
+            track->state.setProperty(ShepherdIDs::name, parameters[1].trim(), nullptr);
+        } else if (action == ACTION_ADDRESS_TRACK_SET_KEYBOARD_LAYOUT){
+            // "" (none: the last one used), "keys", "4x4" or "grid"
+            const auto layout = parameters.size() > 1 ? parameters[1] : juce::String();
+            if (layout.isNotEmpty() && !juce::StringArray{"keys", "4x4", "grid"}.contains(layout)){
+                return ActionResult::fail("Unknown keyboard layout: " + layout + " (keys, 4x4, grid or empty)");
+            }
+            if (layout.isEmpty()) track->state.removeProperty(ShepherdIDs::keyboardLayout, nullptr);
+            else track->state.setProperty(ShepherdIDs::keyboardLayout, layout, nullptr);
+        } else if (action == ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY){
+            // Every note of the track (its input and its clips) at velocity 127
+            if (parameters.size() < 2 || (parameters[1] != "0" && parameters[1] != "1")) return ActionResult::fail("Missing 0 or 1");
+            if (parameters[1] == "1") track->state.setProperty(ShepherdIDs::fixedVelocity, true, nullptr);
+            else track->state.removeProperty(ShepherdIDs::fixedVelocity, nullptr);
         } else {
             return ActionResult::fail("Unknown action: " + action);
         }
@@ -2023,6 +2039,14 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
             playScene(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_DUPLICATE){
             duplicateScene(sceneNum);
+        } else if (action == ACTION_ADDRESS_SCENE_SET_NAME){
+            // "" for the default name ("Scene <n>")
+            setSceneName(sceneNum, parameters.size() > 1 ? parameters[1] : juce::String());
+        } else if (action == ACTION_ADDRESS_SCENE_COPY){
+            copySceneClips(sceneNum);
+        } else if (action == ACTION_ADDRESS_SCENE_PASTE){
+            if (!hasCopiedSceneClips()) return ActionResult::fail("No scene was copied");
+            pasteSceneClips(sceneNum);
         } else {
             return ActionResult::fail("Unknown action: " + action);
         }
@@ -2181,8 +2205,50 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
         }
         loadNewEmptySession(numTracks, numScenes);
         return sessionResult();
+    } else if (action == ACTION_ADDRESS_SESSION_UNDO || action == ACTION_ADDRESS_SESSION_REDO){
+        const bool done = action == ACTION_ADDRESS_SESSION_UNDO ? undo() : redo();
+        return ActionResult::ok(ActionResult::object("done", done));
+    } else if (action == ACTION_ADDRESS_SESSION_SET_NAME){
+        if (parameters.size() < 1) return ActionResult::fail("Missing the name");
+        state.getChildWithName(ShepherdIDs::SESSION).setProperty(ShepherdIDs::name, parameters[0].trim(), nullptr);
+        return ActionResult::ok();
     }
     return ActionResult::fail("Unknown action: " + action);
+}
+
+const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames",
+                                                         "audioGain", "audioSpeed", "audioStretch", "audioPitch", "audioStart", nullptr };
+
+std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name, const juce::String& text)
+{
+    // The clip settings that /clip/setProperty may change (others have their own actions), with their values' types
+    auto number = [&text] () -> std::optional<double> {
+        if (text.trim().isEmpty() || !text.trim().containsOnly("0123456789.-+eE")) return std::nullopt;
+        return text.getDoubleValue();
+    };
+    if (name == "editorView"){
+        if (text != "roll" && text != "steps") return std::nullopt;
+        return juce::var(text);
+    }
+    if (name == "stepDrumNames"){
+        if (text != "0" && text != "1") return std::nullopt;
+        return juce::var(text == "1");
+    }
+    if (name == "stepRows" || name == "stepBaseNote"){
+        auto n = number();
+        if (!n) return std::nullopt;
+        const int value = juce::roundToInt(*n);
+        if (name == "stepRows" ? !juce::isPositiveAndBelow(value - 1, 64) : !juce::isPositiveAndBelow(value, 128)) return std::nullopt;
+        return juce::var(value);
+    }
+    for (auto* allowed = clipPropertiesAllowed; *allowed != nullptr; ++allowed){
+        if (name == *allowed){
+            auto n = number();
+            if (!n) return std::nullopt;
+            return juce::var(*n);
+        }
+    }
+    return std::nullopt;
 }
 
 ActionResult Sequencer::processClipAction (const juce::String& action, const juce::StringArray& parameters)
@@ -2236,6 +2302,28 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         clip->doubleSequence();
     } else if (action == ACTION_ADDRESS_CLIP_UNDO){
         clip->undo();
+    } else if (action == ACTION_ADDRESS_CLIP_SET_PROPERTY){
+        if (!needs(4)) return ActionResult::fail("Missing the property and its value");
+        auto value = clipPropertyValue(parameters[2], parameters[3]);
+        if (!value) return ActionResult::fail("Can't set " + parameters[2] + " to " + parameters[3] + " (" + juce::StringArray(clipPropertiesAllowed).joinIntoString(", ") + ")");
+        clip->state.setProperty(juce::Identifier(parameters[2]), *value, nullptr);
+    } else if (action == ACTION_ADDRESS_CLIP_COPY){
+        copyClip(getTrackIndexWithUUID(trackUUID), getClipIndexWithUUID(getTrackIndexWithUUID(trackUUID), clipUUID));
+    } else if (action == ACTION_ADDRESS_CLIP_PASTE){
+        if (!hasCopiedClip()) return ActionResult::fail("No clip was copied");
+        if (clip->isRecording() || clip->isCuedToStartRecording()) return ActionResult::fail("Can't paste into a clip that records");
+        const int t = getTrackIndexWithUUID(trackUUID);
+        pasteClip(t, getClipIndexWithUUID(t, clipUUID));
+    } else if (action == ACTION_ADDRESS_CLIP_COPY_TO){
+        if (!needs(4)) return ActionResult::fail("Missing the target track and clip");
+        const int toTrack = getTrackIndexWithUUID(parameters[2]);
+        const int toClip = getClipIndexWithUUID(toTrack, parameters[3]);
+        if (toTrack < 0) return ActionResult::fail("No track with uuid " + parameters[2]);
+        if (toClip < 0) return ActionResult::fail("No clip with uuid " + parameters[3]);
+        auto* target = getClipAt(toTrack, toClip);
+        if (target->isRecording() || target->isCuedToStartRecording()) return ActionResult::fail("Can't copy into a clip that records");
+        const int t = getTrackIndexWithUUID(trackUUID);
+        copyClipTo(t, getClipIndexWithUUID(t, clipUUID), toTrack, toClip);
     } else if (action == ACTION_ADDRESS_CLIP_QUANTIZE){
         if (!needs(3)) return ActionResult::fail("Missing the quantization step");
         double quantizationStep = (double)parameters[2].getFloatValue();

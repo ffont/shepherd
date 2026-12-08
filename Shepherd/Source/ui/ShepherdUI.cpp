@@ -724,10 +724,10 @@ void ShepherdUI::openClipEditor (int track, int scene)
             notify ("Could not read " + name);
             return;
         }
-        if (audioEngine->loadAudioFile (t, s, copy))
-            notify ("Loaded " + name + " in clip " + juce::String (t + 1) + "-" + juce::String (s + 1));
-        else
+        if (clipAction (ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE, t, s, { copy.getFullPathName() }).isError())
             copy.deleteFile();
+        else
+            notify ("Loaded " + name + " in clip " + juce::String (t + 1) + "-" + juce::String (s + 1));
     };
     editor->onImportFromFreesound = [this] (int t, int s) { showFreesoundPanel (t, s); };
     editor->getDownload = [this] (int t, int s) -> std::optional<std::pair<juce::String, float>>
@@ -844,13 +844,16 @@ void ShepherdUI::downloadFreesoundSound (int track, int scene, const FreesoundSo
             freesoundDownloads.erase ({ track, scene });
             if (! file.existsAsFile())
                 notify ("Could not download \"" + sound.name + "\": " + (error.isNotEmpty() ? error : juce::String ("unknown error")));
-            else if (audioEngine->loadAudioFile (track, scene, file))
+            else
             {
                 // The clip plays it (the file is in the audio folder already); its author and license are kept in the clip
-                if (auto clip = ShepherdModel::getClip (state(), track, scene); clip.isValid())
+                auto* attribution = new juce::DynamicObject();
+                attribution->setProperty ("freesoundId", sound.id);
+                attribution->setProperty ("attribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName());
+                if (clipAction (ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE, track, scene, { file.getFullPathName(), juce::JSON::toString (juce::var (attribution), true) }).isError())
                 {
-                    clip.setProperty ("audioFreesoundId", sound.id, nullptr);  // "audio...": cleared and copied with the audio
-                    clip.setProperty ("audioAttribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName(), nullptr);
+                    updateEditor();
+                    return;
                 }
                 notify ("Clip " + juce::String (track + 1) + "-" + juce::String (scene + 1) + ": \"" + sound.name + "\" by " + sound.username + " (" + sound.licenseName() + ")");
             }
@@ -1897,7 +1900,7 @@ bool ShepherdUI::keyPressed (const juce::KeyPress& key)
 
 void ShepherdUI::undo()
 {
-    notify (sequencer.undo() ? "Undo" : "Nothing to undo");
+    notify ((bool) action (ACTION_ADDRESS_SESSION_UNDO).result["done"] ? "Undo" : "Nothing to undo");
     if (sheet != nullptr)
         sheet->update();
     update();
@@ -1905,7 +1908,7 @@ void ShepherdUI::undo()
 
 void ShepherdUI::redo()
 {
-    notify (sequencer.redo() ? "Redo" : "Nothing to redo");
+    notify ((bool) action (ACTION_ADDRESS_SESSION_REDO).result["done"] ? "Redo" : "Nothing to redo");
     if (sheet != nullptr)
         sheet->update();
     update();
@@ -1928,8 +1931,8 @@ void ShepherdUI::saveSession (const juce::String& name)
 {
     if (audioEngine != nullptr)
         audioEngine->storePluginStates();
-    sequencer.performAction (ACTION_ADDRESS_SETTINGS_SAVE_SESSION, { name });
-    notify ("Saved session " + name);
+    if (action (ACTION_ADDRESS_SESSION_SAVE, { name }).isOk())
+        notify ("Saved session " + name);
 }
 
 void ShepherdUI::loadSession (const juce::String& name)
@@ -1938,8 +1941,8 @@ void ShepherdUI::loadSession (const juce::String& name)
     {
         if (safe == nullptr)
             return;
-        safe->sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { name });
-        safe->notify ("Loaded session " + name);
+        if (safe->action (ACTION_ADDRESS_SESSION_LOAD, { name }).isOk())
+            safe->notify ("Loaded session " + name);
     };
     // Stop the current session first (as the Stop button), and load once the audio thread has stopped its clips and
     // sent their note offs (the instruments' releases fade during the wait)
@@ -1972,7 +1975,7 @@ void ShepherdUI::toggleSetup()
         const auto tracks = ShepherdModel::getTracks (state());
         const int numTracks = juce::jmax (1, (int) tracks.size());
         const int numScenes = tracks.empty() ? 8 : juce::jmax (1, (int) ShepherdModel::getClips (tracks[0]).size());
-        sequencer.performAction (ACTION_ADDRESS_SETTINGS_NEW_SESSION, { juce::String (numTracks), juce::String (numScenes) });
+        action (ACTION_ADDRESS_SESSION_NEW, { juce::String (numTracks), juce::String (numScenes) });
         notify ("New session");
     };
     callbacks.getHardwareDevices = [this] { return sequencer.getHardwareDeviceDefinitions(); };
@@ -2192,15 +2195,15 @@ void ShepherdUI::showClipMenu (int track, int scene)
     menu.addSeparator();
     menu.addItem ("Cut", hasNotes && ! clip.recording && ! clip.cuedToRecord, false, [this, track, scene, name]
     {
-        sequencer.copyClip (track, scene);
+        clipAction (ACTION_ADDRESS_CLIP_COPY, track, scene);
         clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene);
         notify ("Cut clip: " + name);
     });
-    menu.addItem ("Copy", hasNotes, false, [this, track, scene, name] { sequencer.copyClip (track, scene); notify ("Copied clip: " + name); });
+    menu.addItem ("Copy", hasNotes, false, [this, track, scene, name] { if (clipAction (ACTION_ADDRESS_CLIP_COPY, track, scene).isOk()) notify ("Copied clip: " + name); });
     menu.addItem ("Paste", sequencer.hasCopiedClip() && ! clip.recording && ! clip.cuedToRecord, false, [this, track, scene, name]
     {
-        sequencer.pasteClip (track, scene);
-        notify ("Pasted clip: " + name);
+        if (clipAction (ACTION_ADDRESS_CLIP_PASTE, track, scene).isOk())
+            notify ("Pasted clip: " + name);
     });
     menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
     showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
@@ -2221,7 +2224,9 @@ void ShepherdUI::moveClip (int fromTrack, int fromScene, int toTrack, int toScen
         notify ("Can't move a clip that records, or into one");
         return;
     }
-    sequencer.copyClipTo (fromTrack, fromScene, toTrack, toScene);
+    const auto toTrackUuid = ShepherdModel::getTracks (state())[(size_t) toTrack].getProperty (ShepherdIDs::uuid).toString();
+    if (! clipAction (ACTION_ADDRESS_CLIP_COPY_TO, fromTrack, fromScene, { toTrackUuid, toState.getProperty (ShepherdIDs::uuid).toString() }).isOk())
+        return;
     if (! copy)
         clipAction (ACTION_ADDRESS_CLIP_CLEAR, fromTrack, fromScene);
     notify ((copy ? "Copied clip " : "Moved clip ") + fromName + " to " + toName);
@@ -2244,24 +2249,20 @@ void ShepherdUI::toggleFreeze (int track, int scene)
     const auto name = juce::String (track + 1) + "-" + juce::String (scene + 1);
     if (clip.freezing)
     {
-        audioEngine->cancelFreeze (track);
-        notify ("Cancelled freezing clip: " + name);
+        if (clipAction (ACTION_ADDRESS_CLIP_CANCEL_FREEZE, track, scene).isOk())
+            notify ("Cancelled freezing clip: " + name);
     }
     else if (clip.frozen)
     {
-        audioEngine->unfreezeClip (track, scene);
-        notify ("Unfrozen clip: " + name);
+        if (clipAction (ACTION_ADDRESS_CLIP_UNFREEZE, track, scene).isOk())
+            notify ("Unfrozen clip: " + name);
     }
     else if (clip.isEmpty())
     {
         notify ("The clip is empty");
     }
-    else if (audioEngine->freezeClip (track, scene))
+    else if (! clipAction (ACTION_ADDRESS_CLIP_FREEZE, track, scene).isError())  // Plays the clip (and the transport) if needed
     {
-        if (! clip.playing && ! clip.cuedToPlay)
-            clipAction (ACTION_ADDRESS_CLIP_PLAY, track, scene);
-        if (! (bool) ShepherdModel::getSession (state()).getProperty (ShepherdIDs::playing, false))
-            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
         notify ("Freezing clip " + name + ": one cycle");
     }
 }
@@ -2297,11 +2298,8 @@ void ShepherdUI::showTrackMenu (int track)
         for (const auto& [id, label] : options)
             layouts.addItem (label, true, current == id, [this, track, id = juce::String (id), label = juce::String (label)]
             {
-                auto trackState = ShepherdModel::getTracks (state())[(size_t) track];
-                if (id.isEmpty())
-                    trackState.removeProperty (ShepherdIDs::keyboardLayout, nullptr);
-                else
-                    trackState.setProperty (ShepherdIDs::keyboardLayout, id, nullptr);  // Saved with the session
+                if (! trackAction (ACTION_ADDRESS_TRACK_SET_KEYBOARD_LAYOUT, track, { id }).isOk())  // Saved with the session
+                    return;
                 if (track == selectedTrack)
                     applyTrackKeyboardLayout();
                 notify ("Track " + juce::String (track + 1) + " keyboard: " + label);
@@ -2311,11 +2309,8 @@ void ShepherdUI::showTrackMenu (int track)
         const bool fixed = tracks[(size_t) track].getProperty (ShepherdIDs::fixedVelocity, false);
         menu.addItem ("Fixed velocity (127)", true, fixed, [this, track, fixed]
         {
-            auto trackState = ShepherdModel::getTracks (state())[(size_t) track];
-            if (fixed)
-                trackState.removeProperty (ShepherdIDs::fixedVelocity, nullptr);
-            else
-                trackState.setProperty (ShepherdIDs::fixedVelocity, true, nullptr);  // Saved with the session
+            if (! trackAction (ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY, track, { fixed ? "0" : "1" }).isOk())  // Saved with the session
+                return;
             notify ("Track " + juce::String (track + 1) + (fixed ? ": velocity as played" : ": fixed velocity (127)"));
         });
     }
@@ -2333,13 +2328,13 @@ void ShepherdUI::renameTrack (int track)
     window->addTextEditor ("name", current.isNotEmpty() ? current : "Track " + juce::String (track + 1), "Name");
     window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ShepherdUI> (this), window, trackState] (int result) mutable
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ShepherdUI> (this), window, track] (int result)
     {
         if (safe == nullptr || result != 1)
             return;
         const auto name = window->getTextEditorContents ("name").trim();
         if (name.isNotEmpty())
-            trackState.setProperty (ShepherdIDs::name, name, nullptr);  // Saved with the session
+            safe->trackAction (ACTION_ADDRESS_TRACK_SET_NAME, track, { name });  // Saved with the session
         safe->update();
     }), true);
 }
@@ -2358,7 +2353,7 @@ void ShepherdUI::renameScene (int scene)
         auto name = window->getTextEditorContents ("name").trim();
         if (name == "Scene " + juce::String (scene + 1))
             name = {};  // The default name
-        safe->sequencer.setSceneName (scene, name);  // Saved with the session
+        safe->action (ACTION_ADDRESS_SCENE_SET_NAME, { juce::String (scene), name });  // Saved with the session
         safe->update();
     }), true);
 }
@@ -2383,11 +2378,11 @@ void ShepherdUI::showSceneMenu (int scene)
     menu.addItem ("Duplicate", scene < 7, false, [this, scene] { duplicateScene (scene); });
     menu.addSeparator();
     const auto sceneLabel = sceneName.isNotEmpty() ? sceneName : "scene " + juce::String (scene + 1);
-    menu.addItem ("Copy clips", [this, scene, sceneLabel] { sequencer.copySceneClips (scene); notify ("Copied the clips of " + sceneLabel); });
+    menu.addItem ("Copy clips", [this, scene, sceneLabel] { if (action (ACTION_ADDRESS_SCENE_COPY, { juce::String (scene) }).isOk()) notify ("Copied the clips of " + sceneLabel); });
     menu.addItem ("Paste clips", sequencer.hasCopiedSceneClips(), false, [this, scene, sceneLabel]
     {
-        sequencer.pasteSceneClips (scene);
-        notify ("Pasted clips in " + sceneLabel);
+        if (action (ACTION_ADDRESS_SCENE_PASTE, { juce::String (scene) }).isOk())
+            notify ("Pasted clips in " + sceneLabel);
     });
     menu.addSeparator();
     menu.addItem ("Clear its clips", [this, scene]
@@ -2409,15 +2404,32 @@ void ShepherdUI::showSceneMenu (int scene)
     showMenu (menu, sceneButtons[(size_t) scene].getBounds());
 }
 
-void ShepherdUI::clipAction (const juce::String& action, int track, int scene, juce::StringArray extra)
+ActionResult ShepherdUI::clipAction (const juce::String& address, int track, int scene, juce::StringArray extra)
 {
     const auto tracks = ShepherdModel::getTracks (state());
     const auto clip = ShepherdModel::getClip (state(), track, scene);
     if (! clip.isValid())
-        return;
+        return ActionResult::fail ("No clip");
     juce::StringArray parameters { tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString(), clip.getProperty (ShepherdIDs::uuid).toString() };
     parameters.addArray (extra);
-    sequencer.performAction (action, parameters);
+    return action (address, parameters);
+}
+
+ActionResult ShepherdUI::trackAction (const juce::String& address, int track, juce::StringArray extra)
+{
+    const auto tracks = ShepherdModel::getTracks (state());
+    if (! juce::isPositiveAndBelow (track, (int) tracks.size()))
+        return ActionResult::fail ("No track");
+    extra.insert (0, tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString());
+    return action (address, extra);
+}
+
+ActionResult ShepherdUI::action (const juce::String& address, const juce::StringArray& parameters)
+{
+    auto result = sequencer.performAction (address, parameters);
+    if (result.isError())
+        notify (result.error);
+    return result;
 }
 
 void ShepherdUI::padTapped (int track, int scene)

@@ -199,6 +199,10 @@ public:
     using ActionHandler = std::function<std::optional<ActionResult> (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)>;
     void setAudioActionHandler (ActionHandler handler) { audioActionHandler = std::move (handler); }
     /** The index of a track by its uuid, and of a clip of it (-1 if there is none). */
+    /** The clip settings /clip/setProperty may change (null-terminated), and a value for one of them from text. */
+    static const char* const clipPropertiesAllowed[];
+    static std::optional<juce::var> clipPropertyValue (const juce::String& name, const juce::String& text);
+
     int getTrackIndexWithUUID (const juce::String& trackUUID);
     int getClipIndexWithUUID (int trackIndex, const juce::String& clipUUID);
     

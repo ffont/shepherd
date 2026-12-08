@@ -132,6 +132,10 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         return ActionResult::ok();
     }
 
+    if (action == ACTION_ADDRESS_CLIP_FREEZE || action == ACTION_ADDRESS_CLIP_UNFREEZE || action == ACTION_ADDRESS_CLIP_CANCEL_FREEZE
+        || action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
+        return performClipAction (action, parameters, std::move (onFinished));
+
     static const juce::StringArray trackActions {
         ACTION_ADDRESS_TRACK_SET_SOURCE, ACTION_ADDRESS_TRACK_SET_INSTRUMENT, ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE,
         ACTION_ADDRESS_TRACK_SET_GAIN, ACTION_ADDRESS_TRACK_SET_PAN, ACTION_ADDRESS_TRACK_SET_MUTE, ACTION_ADDRESS_TRACK_SET_SOLO,
@@ -318,6 +322,114 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
             return ActionResult::fail ("Missing the mode (replace or overdub)");
         setAudioRecordMode (track, parameters[1]);
         return ActionResult::ok();
+    }
+    return std::nullopt;
+}
+
+Clip* TrackAudioEngine::getClipWithUuids (const juce::String& trackUuid, const juce::String& clipUuid, int* trackIndex, int* clipIndex)
+{
+    const int track = sequencer.getTrackIndexWithUUID (trackUuid);
+    const int clip = sequencer.getClipIndexWithUUID (track, clipUuid);
+    if (trackIndex != nullptr) *trackIndex = track;
+    if (clipIndex != nullptr) *clipIndex = clip;
+    return clip >= 0 ? sequencer.getClipAt (track, clip) : nullptr;
+}
+
+std::optional<ActionResult> TrackAudioEngine::performClipAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
+{
+    if (parameters.size() < 2)
+        return ActionResult::fail ("Missing the track and the clip");
+    const auto trackUuid = parameters[0], clipUuid = parameters[1];
+    int track = -1, scene = -1;
+    auto* clip = getClipWithUuids (trackUuid, clipUuid, &track, &scene);
+    if (track < 0)
+        return ActionResult::fail ("No track with uuid " + trackUuid);
+    if (clip == nullptr)
+        return ActionResult::fail ("No clip with uuid " + clipUuid);
+
+    if (action == ACTION_ADDRESS_CLIP_FREEZE)
+    {
+        // The clip plays (if it isn't) and its instrument is recorded for one cycle
+        if (isAudioTrack (track))
+            return ActionResult::fail ("Audio clips can't be frozen (they play audio already)");
+        if (clip->isFrozen())
+            return ActionResult::fail ("The clip is frozen already");
+        if ((bool) clip->state.getProperty (ShepherdIDs::freezing, false))
+            return ActionResult::fail ("The clip is being frozen");
+        if (clip->getLengthInBeats() <= 0.0 || clip->state.getNumChildren() == 0)
+            return ActionResult::fail ("The clip is empty");
+        if (! freezeClip (track, scene))
+            return ActionResult::fail ("The clip can't be frozen");
+        if (! clip->isPlaying() && ! clip->isCuedToPlay())
+            sequencer.performAction (ACTION_ADDRESS_CLIP_PLAY, { trackUuid, clipUuid });
+        if (! (bool) sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::playing, false))
+            sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
+        if (onFinished == nullptr)
+            return ActionResult::ok();
+        pendingCompletions.push_back ({ [this, trackUuid, clipUuid]() -> std::optional<ActionResult>
+        {
+            auto* frozenClip = getClipWithUuids (trackUuid, clipUuid);
+            if (frozenClip == nullptr)
+                return ActionResult::fail ("The clip is gone");
+            if ((bool) frozenClip->state.getProperty (ShepherdIDs::freezing, false))
+                return std::nullopt;
+            return frozenClip->isFrozen() ? ActionResult::ok() : ActionResult::fail ("Freezing was cancelled");
+        }, std::move (onFinished), juce::Time::getMillisecondCounterHiRes() + 600000.0 });  // As long as a cycle of the clip
+        return ActionResult::started();
+    }
+    if (action == ACTION_ADDRESS_CLIP_UNFREEZE)
+    {
+        if (! clip->isFrozen())
+            return ActionResult::fail ("The clip is not frozen");
+        unfreezeClip (track, scene);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_CLIP_CANCEL_FREEZE)
+    {
+        if (! (bool) clip->state.getProperty (ShepherdIDs::freezing, false))
+            return ActionResult::fail ("The clip is not being frozen");
+        cancelFreeze (track);
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
+    {
+        // A file on this machine (copied to the audio folder), and optionally where it comes from: {"attribution": "...",
+        // "freesoundId": 1234}
+        if (parameters.size() < 3 || parameters[2].isEmpty())
+            return ActionResult::fail ("Missing the file");
+        if (! isAudioTrack (track))
+            return ActionResult::fail ("The track doesn't play audio clips (its source must be audio)");
+        const juce::File file (juce::File::isAbsolutePath (parameters[2]) ? juce::File (parameters[2]) : getAudioFolder().getChildFile (parameters[2]));
+        if (! file.existsAsFile())
+            return ActionResult::fail ("No file " + parameters[2]);
+        juce::String messageText;
+        auto previousOnMessage = onMessage;
+        onMessage = [&messageText] (const juce::String& text) { messageText = text; };
+        const bool loaded = loadAudioFile (track, scene, file);
+        onMessage = previousOnMessage;
+        if (! loaded)
+            return ActionResult::fail (messageText.isNotEmpty() ? messageText : "Could not load the audio file");
+        if (parameters.size() > 3 && parameters[3].isNotEmpty())
+        {
+            // The JSON might have had ; characters (the separator of an API message's parameters)
+            const auto attribution = juce::JSON::parse (juce::StringArray (parameters.begin() + 3, parameters.size() - 3).joinIntoString (";"));
+            if (attribution.hasProperty ("freesoundId"))
+                clip->state.setProperty ("audioFreesoundId", attribution["freesoundId"], nullptr);  // "audio...": cleared and copied with the audio
+            if (attribution.hasProperty ("attribution"))
+                clip->state.setProperty ("audioAttribution", attribution["attribution"].toString(), nullptr);
+        }
+        if (onFinished == nullptr || ! isClipAudioLoading (clip))
+            return ActionResult::ok();
+        pendingCompletions.push_back ({ [this, trackUuid, clipUuid]() -> std::optional<ActionResult>
+        {
+            auto* loadingClip = getClipWithUuids (trackUuid, clipUuid);
+            if (loadingClip == nullptr)
+                return ActionResult::fail ("The clip is gone");
+            if (isClipAudioLoading (loadingClip))
+                return std::nullopt;
+            return ActionResult::ok();
+        }, std::move (onFinished), juce::Time::getMillisecondCounterHiRes() + 120000.0 });
+        return ActionResult::started();
     }
     return std::nullopt;
 }
