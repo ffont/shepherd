@@ -195,7 +195,8 @@ it), and a failed action raises `ShepherdActionError` (`TimeoutError` without a 
 without waiting, e.g. for a parameter moved many times a second. After `Session.new` or `Session.load` (which return
 the new session) the objects of the old session raise `StaleObjectError`. To follow the state, override
 `on_state_update_received(update)`; its calls don't wait. See the docstrings in [pyshepherd.py](pyshepherd/pyshepherd.py)
-for what else it can do, and [AGENTS.md](AGENTS.md) for its tests.
+for what else it can do, [api_examples.py](pyshepherd/examples/api_examples.py) for longer examples (devices, a session
+with instruments and effects, clips), and [AGENTS.md](AGENTS.md) for its tests.
 
 
 ## Legacy

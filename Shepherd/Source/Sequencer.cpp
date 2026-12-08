@@ -547,6 +547,12 @@ void Sequencer::sendActionResult (ShepherdWebSocketsServer::Connection connectio
 ActionResult Sequencer::performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    // Edits are grouped into one step of the history until they pause, but only repeats of the same action on the
+    // same target (a knob turned, a note dragged): another action starts a new step
+    const auto actionKey = action + ";" + parameters[0];
+    if (actionKey != lastActionKey && sessionEditPending && ! restoringSession)
+        commitSessionEdit(false);
+    lastActionKey = actionKey;
     // The audio engine's actions first (without the engine lock: they take it when they need it)
     if (audioActionHandler != nullptr){
         if (auto result = audioActionHandler(action, parameters, onFinished)){

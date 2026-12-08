@@ -426,6 +426,7 @@ private:
     juce::ValueTree currentSnapshot, savedSnapshot;
     bool sessionEditPending = false, restoringSession = false, sessionModified = false;
     double lastSessionEditTime = 0.0;
+    juce::String lastActionKey;  // The last action and its target (see performAction)
     static constexpr int maxUndoSteps = 100;
     juce::String currentSessionName;
     void storeLastSessionName();

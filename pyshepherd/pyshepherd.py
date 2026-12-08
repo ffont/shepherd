@@ -1279,9 +1279,10 @@ class ShepherdBackendInterface(StateSynchronizer):
 
     def _missing_element(self, update_type, update_data, node_type, error):
         # An update about an object we don't have: our state is out of sync, ask for the full state again (unless it is
-        # about a node type pyshepherd doesn't represent)
+        # about a node type pyshepherd doesn't represent). No warning if the full state was already asked for (e.g.
+        # after a new session, whose updates can arrive before its full state).
         if node_type in self.modelled_node_types:
-            if self.verbose_level >= 1:
+            if self.verbose_level >= 1 and not self.should_request_full_state:
                 print('WARNING: {} update for an object that does not exist: {} ({})'
                       .format(update_type, update_data[:3], error))
             self.should_request_full_state = True

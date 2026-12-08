@@ -44,7 +44,7 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
 .github/workflows/         release-builds.yml: the Windows and Linux builds of a release
   Builds/, RaspberryPi/,
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
-pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests)
+pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests) and examples
 legacy/                    The old README and the Python Push 2 controller (no longer maintained)
 docs/                      Screenshots (docs/app: the app)
 ```
