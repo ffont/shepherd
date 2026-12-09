@@ -3924,7 +3924,8 @@ void ShepherdUI::setUpDebugHooks()
                 { 3, 0, 8.0, 72, 12, 24, 0.2 }, { 0, 1, 4.0, 38, 3, 8, 0.25 }, { 1, 1, 8.0, 64, 8, 12, 0.5 },
                 { 4, 2, 2.0, 55, 5, 4, 0.5 }, { 5, 0, 12.0, 50, 10, 9, 1.0 }, { 6, 3, 8.0, 67, 6, 5, 1.5 } }};
             for (const auto& [track, scene, length, lowest, range, numNotes, noteLength] : clips)
-                safe->clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, track, scene, { makeSequence (length, lowest, range, numNotes, noteLength) });
+                if (! ClipInfo::fromState (ShepherdModel::getClip (safe->state(), track, scene)).frozen)  // (a frozen clip refuses notes)
+                    safe->clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, track, scene, { makeSequence (length, lowest, range, numNotes, noteLength) });
             safe->sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { "0" });
             safe->sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY, {});
         });
