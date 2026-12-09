@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include <os/log.h>
 #include <DriverKit/IOLib.h>
 #include <DriverKit/IOUserServer.h>
 #include <DriverKit/IOMemoryDescriptor.h>
@@ -67,7 +68,10 @@ kern_return_t ShepherdPushDisplayUserClient::ExternalMethod (uint64_t selector, 
     IOMemoryMap* map = nullptr;
     kern_return_t result = arguments->structureInputDescriptor->CreateMapping (0, 0, 0, 0, 0, &map);
     if (result != kIOReturnSuccess)
+    {
+        os_log (OS_LOG_DEFAULT, "ShepherdPushDisplay: can't map the frame (0x%x)", result);
         return result;
+    }
     result = ivars->display->SendFrame (reinterpret_cast<const uint8_t*> (map->GetAddress()), map->GetLength());
     map->release();
     return result;

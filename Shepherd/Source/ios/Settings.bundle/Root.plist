@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Shepherd's page in the iPad's Settings. It has no settings of its own: with it, iPadOS shows there the switch
+     of the Push display driver (PushDisplayDriver), which it doesn't always show for apps without a page. -->
+<plist version="1.0">
+<dict>
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>Push</string>
+			<key>FooterText</key>
+			<string>Turn on Shepherd's driver (Drivers) to use the display of a Push 2 or Push 3 connected with USB.</string>
+		</dict>
+	</array>
+	<key>StringsTable</key>
+	<string>Root</string>
+</dict>
+</plist>

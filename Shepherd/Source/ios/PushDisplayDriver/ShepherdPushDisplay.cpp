@@ -68,7 +68,8 @@ kern_return_t IMPL (ShepherdPushDisplay, Start)
     if (result == kIOReturnSuccess)
         result = ivars->interface->CopyPipe (displayEndpoint, &ivars->pipe);
     if (result == kIOReturnSuccess)
-        result = ivars->interface->CreateIOBuffer (kIOMemoryDirectionOut, chunkBytes, &ivars->buffer);
+        // In and out: with only out, the driver's mapping of the buffer is read-only (it writes the chunks to it)
+        result = ivars->interface->CreateIOBuffer (kIOMemoryDirectionInOut, chunkBytes, &ivars->buffer);
     if (result == kIOReturnSuccess)
     {
         IOAddressSegment range {};
@@ -124,5 +125,7 @@ kern_return_t ShepherdPushDisplay::SendFrame (const uint8_t* frame, uint64_t len
         result = ivars->pipe->IO (ivars->buffer, size, &transferred, timeoutMs);
     }
     IOLockUnlock (ivars->lock);
+    if (result != kIOReturnSuccess)
+        os_log (OS_LOG_DEFAULT, "ShepherdPushDisplay: can't send a frame of %llu bytes (0x%x)", length, result);
     return result;
 }

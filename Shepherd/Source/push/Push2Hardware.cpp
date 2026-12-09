@@ -61,7 +61,7 @@ public:
     /** Copies a frame for the thread, which converts and sends it (message thread). */
     void sendFrame (const juce::Image& frame)
     {
-        if (! connected.load())
+        if (! opened.load())
             return;  // Nobody to send it to (the thread looks for the Push by itself)
         {
             const juce::ScopedLock lock (frameLock);
@@ -75,6 +75,9 @@ public:
         notify();
     }
 
+    /** Whether the display is open (frames are wanted), and whether its frames go through (then it is shown as
+        connected). */
+    bool isOpen() const { return opened.load(); }
     bool isConnected() const { return connected.load(); }
 
     juce::String getName() const
@@ -133,13 +136,14 @@ private:
         std::unique_ptr<Push2Usb::Connection> connection;
         std::vector<std::uint8_t> sending ((size_t) (lineBytes * lines), 0), converted (sending.size());
         juce::Image frame;
-        bool hasFrame = false;
+        bool hasFrame = false, frameSent = false;
         double lastSent = 0.0;
+        std::string productName;
         while (! threadShouldExit())
         {
             if (connection == nullptr)
             {
-                std::string productName, openError;
+                std::string openError;
                 connection = Push2Usb::open (productName, openError);
                 if (connection == nullptr)
                 {
@@ -148,7 +152,8 @@ private:
                     continue;
                 }
                 hasFrame = false;
-                setStatus (true, productName, {});
+                frameSent = false;  // Connected once a frame is sent
+                setOpen (true);
             }
             wait (100);
             bool newFrame = false;
@@ -174,17 +179,31 @@ private:
                 continue;
             const bool ok = connection->sendFrame (sending.data(), sending.size());
             lastSent = juce::Time::getMillisecondCounterHiRes();
-            if (! ok)
+            if (ok && ! frameSent)
             {
-                connection.reset();  // Disconnected: look for it again
-                setStatus (false, {}, {});
-                wait (500);
+                frameSent = true;
+                setStatus (true, productName, {});
+            }
+            else if (! ok)
+            {
+                // Disconnected, or the frames fail: look for it again (the error stays shown meanwhile)
+                setStatus (false, {}, connection->error);
+                connection.reset();
+                setOpen (false);
+                wait (frameSent ? 500 : 2000);
             }
         }
         connection.reset();
+        setOpen (false);
     }
 
-    std::atomic<bool> connected { false };
+    void setOpen (bool nowOpen)
+    {
+        if (opened.exchange (nowOpen) != nowOpen && onStatusChanged)
+            onStatusChanged();
+    }
+
+    std::atomic<bool> opened { false }, connected { false };
     juce::CriticalSection frameLock, statusLock;
     juce::Image pending;  // The last frame, not converted yet
     bool hasPending = false;
@@ -295,7 +314,7 @@ void Push2Hardware::setMidiPorts (const juce::String& inputName, const juce::Str
 
 void Push2Hardware::updateConnection (bool sendEverything)
 {
-    const bool displayConnected = display != nullptr && display->isConnected();
+    const bool displayConnected = display != nullptr && display->isOpen();
     const bool shouldConnect = output != nullptr || displayConnected;
     if (shouldConnect && (! connected || sendEverything))
         device.addTransport (this);
@@ -330,7 +349,7 @@ void Push2Hardware::handleIncomingMidiMessage (juce::MidiInput*, const juce::Mid
 void Push2Hardware::handleAsyncUpdate()
 {
     // The display connected or disconnected
-    const bool displayConnected = display != nullptr && display->isConnected();
+    const bool displayConnected = display != nullptr && display->isOpen();
     if (displayConnected != displayWasConnected)
     {
         displayWasConnected = displayConnected;

@@ -234,6 +234,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND SHEPHERD_IOS_PUSH_DRIVER)
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions"
         COMMAND rm -rf "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions/${SHEPHERD_PUSH_DRIVER_ID}.dext"
         COMMAND ditto "${SHEPHERD_PUSH_DRIVER_DIR}/${SHEPHERD_PUSH_DRIVER_ID}.dext" "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions/${SHEPHERD_PUSH_DRIVER_ID}.dext"
+        # A page in the Settings app (Source/ios/Settings.bundle), where iPadOS shows the driver's switch
+        COMMAND rm -rf "$<TARGET_BUNDLE_DIR:Shepherd>/Settings.bundle"
+        COMMAND ditto "${CMAKE_CURRENT_SOURCE_DIR}/Source/ios/Settings.bundle" "$<TARGET_BUNDLE_DIR:Shepherd>/Settings.bundle"
         VERBATIM)
 endif()
 

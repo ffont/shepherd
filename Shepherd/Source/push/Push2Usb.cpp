@@ -155,6 +155,7 @@ std::unique_ptr<Push2Usb::Connection> Push2Usb::open (std::string& productName, 
 
 #elif defined (__APPLE__) && TARGET_OS_IOS
 
+#include <cstdio>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
@@ -172,7 +173,14 @@ namespace
         bool sendFrame (const std::uint8_t* frame, std::size_t size) override
         {
             // Method 0: the whole frame (the driver adds the header and splits it)
-            return IOConnectCallStructMethod (connection, 0, frame, size, nullptr, nullptr) == kIOReturnSuccess;
+            const kern_return_t result = IOConnectCallStructMethod (connection, 0, frame, size, nullptr, nullptr);
+            if (result != kIOReturnSuccess)
+            {
+                char text[64];
+                std::snprintf (text, sizeof (text), "the driver can't send frames (error 0x%x)", (unsigned) result);
+                error = text;
+            }
+            return result == kIOReturnSuccess;
         }
 
     protected:
@@ -221,7 +229,7 @@ std::unique_ptr<Push2Usb::Connection> Push2Usb::open (std::string& productName, 
     }
     IOObjectRelease (iterator);
     if (connection == nullptr && error.empty())
-        error = "not found (is Shepherd's driver on? Settings > General > Drivers)";
+        error = "not found (is Shepherd's driver on? Settings > Shepherd > Drivers)";
     return connection;
 }
 

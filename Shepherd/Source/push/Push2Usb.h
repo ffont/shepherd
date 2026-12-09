@@ -36,6 +36,9 @@ namespace Push2Usb
             "shaped"), in bulk transfers of 16 KB. False if it failed (e.g. the Push was disconnected). */
         virtual bool sendFrame (const std::uint8_t* frame, std::size_t size);
 
+        /** Why the last frame failed, if known (empty: disconnected). */
+        std::string error;
+
     protected:
         /** A bulk transfer to the display. */
         virtual bool write (const std::uint8_t* data, std::size_t size) = 0;

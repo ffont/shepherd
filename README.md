@@ -156,7 +156,7 @@ Windows (not tested yet) and iPad. Ableton Live uses the display too while it is
 Shepherd.
 
 On **iPad** (with an M-series chip, iPadOS 16 or later), the display goes through a driver that comes with the app:
-turn it on once in the iPad's Settings (General > Drivers, or Shepherd's page in Settings), then connect the Push.
+turn it on once in Shepherd's page of the iPad's Settings (Drivers), then connect the Push.
 Builds of your own need development signing with your team (`build_ios.sh --device`); the driver's entitlements are
 available for development, but distributing the app needs Apple's approval for them.
 
