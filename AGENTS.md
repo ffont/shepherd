@@ -103,7 +103,8 @@ STATE (settings)
 - Polymeter (`Source/Polymeter.h`): with the clip property `polymeter` on, each row of the step sequencer loops at its
   own length (`STEP_ROW_LENGTH` children, set with `/clip/setStepRowLength`; rows without one, and notes outside the
   rows, use `clipLengthInBeats`). The clip loops when all rows line up again (`cycleLengthInBeats`, their least
-  common multiple), or at `maxClipLengthInBeats` if that is shorter: `polymeterLengthInBeats`, what
+  common multiple), or at `maxClipLengthInBeats` if that is shorter (always set: 64 bars by default, see
+  `Clip::updatePolymeterLengths`): `polymeterLengthInBeats`, what
   `Clip::getLengthInBeats` returns (looping, launching, recording, freezing). The two computed lengths are read-only
   and not undo steps. In the sequence for the audio thread, each event's annotations have its row's `loopLength`:
   `Clip::processSlice` plays it at every repeat of that length. Polymeter clips can't be doubled.

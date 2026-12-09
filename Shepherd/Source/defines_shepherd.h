@@ -176,6 +176,7 @@ inline juce::String emptyString = "";
 inline double playheadPosition = 0.0;
 inline bool doingCountIn = false;
 inline int fixedLengthRecordingBars = 0;
+inline int polymeterMaxLengthBars = 64;  // A polymeter clip's max length when it has none (maxClipLengthInBeats)
 inline bool recordAutomationEnabled = true;
 inline int fixedVelocity = -1;
 inline double bpm = 120.0;
@@ -303,7 +304,7 @@ DECLARE_ID (stepBaseNote)
 DECLARE_ID (stepSize)
 DECLARE_ID (stepDrumNames)
 DECLARE_ID (polymeter)               // On: each row loops at its length (STEP_ROW_LENGTH children, else clipLengthInBeats)
-DECLARE_ID (maxClipLengthInBeats)    // Polymeter: the clip's length is the cycle cropped to this (0: no maximum)
+DECLARE_ID (maxClipLengthInBeats)    // Polymeter: the clip's length is the cycle cropped to this (none: 64 bars)
 DECLARE_ID (cycleLengthInBeats)      // Read-only: polymeter, when all rows line up again (LCM of the row lengths)
 DECLARE_ID (polymeterLengthInBeats)  // Read-only: polymeter, the length that the clip plays (the cycle, or the maximum)
 DECLARE_ID (STEP_ROW_LENGTH)         // A row's length in steps (child of the clip): note, steps

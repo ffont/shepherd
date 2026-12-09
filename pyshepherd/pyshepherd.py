@@ -79,7 +79,7 @@ parameters_data = {
     'midichannel': (int, "midi_channel"),
     'mididevicename': (str, "midi_device_name"),
     'midiinputdevicename': (str, "midi_input_device_name"),
-    'maxcliplengthinbeats': (float, "max_clip_length_in_beats"),  # Polymeter: the clip's length at most (0: none)
+    'maxcliplengthinbeats': (float, "max_clip_length_in_beats"),  # Polymeter: the clip's length at most (default 64 bars)
     'midinote': (int, "midi_note"),
     'note': (int, "note"),  # A row's note (STEP_ROW_LENGTH)
     'polymeter': (bool, "polymeter"),  # Each row of the step sequencer loops at its own length
@@ -1069,7 +1069,8 @@ class Clip(BaseShepherdClass):
         return self.set_property('polymeter', bool(on), wait=wait)
 
     def set_max_clip_length(self, beats, wait=True):
-        """Polymeter: the clip's length at most (it crops the cycle). 0: no maximum."""
+        """Polymeter: the clip's length at most (it crops the cycle), above 0. Clips get 64 bars when polymeter is
+        turned on without one."""
         return self.set_property('maxClipLengthInBeats', beats, wait=wait)
 
     def set_step_row_length(self, note, steps, wait=True):

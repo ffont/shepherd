@@ -678,6 +678,12 @@ void Clip::setStepRowLength(int midiNote, int steps)
 void Clip::updatePolymeterLengths()
 {
     // Computed (not undo steps of their own: see Sequencer's isVolatileProperty)
+    if (Polymeter::isOn(state) && Polymeter::maxLength(state) <= 0.0){
+        // The max length is always on: 64 bars by default (setting it calls this again)
+        const int beatsPerBar = getMusicalContext && getMusicalContext() != nullptr ? getMusicalContext()->getMeter() : ShepherdDefaults::meter;
+        state.setProperty(ShepherdIDs::maxClipLengthInBeats, (double)(ShepherdDefaults::polymeterMaxLengthBars * beatsPerBar), nullptr);
+        return;
+    }
     if (Polymeter::isOn(state)){
         state.setProperty(ShepherdIDs::cycleLengthInBeats, Polymeter::cycleLength(state), nullptr);
         state.setProperty(ShepherdIDs::polymeterLengthInBeats, Polymeter::playLength(state), nullptr);

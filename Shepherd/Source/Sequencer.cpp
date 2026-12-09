@@ -2674,7 +2674,7 @@ std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name,
         return juce::var(*number());
     }
     if (name == "maxClipLengthInBeats"){
-        if (!number() || *number() < 0.0) return std::nullopt;  // 0: no maximum
+        if (!number() || *number() <= 0.0) return std::nullopt;  // Polymeter clips always have one
         return juce::var(*number());
     }
     if (name == "stepDrumNames" || name == "audioFollowTempo" || name == "polymeter"){

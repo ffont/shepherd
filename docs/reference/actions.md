@@ -140,7 +140,7 @@ the clip's for a lane).
 | --- | --- |
 | `editorView` | `roll` or `steps` |
 | `stepRows`, `stepBaseNote`, `stepSize` (beats), `stepDrumNames` (0/1) | the step sequencer |
-| `polymeter` (0/1), `maxClipLengthInBeats` (0: no maximum) | polymeter |
+| `polymeter` (0/1), `maxClipLengthInBeats` (above 0; 64 bars when polymeter is turned on without one) | polymeter |
 | `audioGain` (dB), `audioSpeed`, `audioStretch`, `audioPitch` (semitones), `audioStart` (seconds), `audioBpm`, `audioFollowTempo` (0/1) | audio clips |
 
 ## Tracks

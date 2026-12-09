@@ -113,13 +113,14 @@ clip.set_step_size(0.25)    # A step is a sixteenth
 ```
 
 With polymeter on, each row loops at its own length (in steps). The clip loops when all the rows line up again
-(`cycle_length_in_beats`), or at `max_clip_length_in_beats` if that is shorter.
+(`cycle_length_in_beats`), or at `max_clip_length_in_beats` if that is shorter. The max length is always on: a
+clip gets 64 bars when polymeter is turned on, and it can be changed but not removed.
 
 ```python
 clip.set_polymeter(True)
 clip.set_step_row_length(36, 3)   # The kick's row loops every 3 steps
 clip.set_step_row_length(38, 5)
-clip.set_max_clip_length(32)      # At most 8 bars (0: no maximum)
+clip.set_max_clip_length(32)      # At most 8 bars (default: 64)
 clip.get_length_played()          # The length the clip loops at
 ```
 

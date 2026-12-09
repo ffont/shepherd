@@ -96,7 +96,7 @@ struct ClipInfo
     bool polymeter = false;         // Each row of the step sequencer loops at its own length (see Polymeter.h)
     double playLength = 0.0;        // What the clip plays and loops at: length, or with polymeter its polymeter length
     double cycleLength = 0.0;       // Polymeter: when all rows line up again
-    double maxLength = 0.0;         // Polymeter: the clip's length at most (0: no maximum)
+    double maxLength = 0.0;         // Polymeter: the clip's length at most (set with polymeter on)
     double playhead = 0.0;          // Beats
     double quantizationStep = 0.0;
     bool playing = false, cuedToPlay = false, cuedToStop = false;

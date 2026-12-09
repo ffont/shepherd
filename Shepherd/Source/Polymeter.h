@@ -11,7 +11,8 @@
     - A row's length: a STEP_ROW_LENGTH child (note, steps). A row without one, and notes outside the rows, use the
       clip's length (clipLengthInBeats, the "default length").
     - The cycle: the least common multiple of the row lengths, when all rows line up again.
-    - The clip's length (what it plays and loops at): the cycle, cropped to maxClipLengthInBeats if that is above 0.
+    - The clip's length (what it plays and loops at): the cycle, cropped to maxClipLengthInBeats (always set with
+      polymeter on: Clip::updatePolymeterLengths gives the clips that have none 64 bars).
 
   ==============================================================================
 */

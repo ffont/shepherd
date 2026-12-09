@@ -110,7 +110,8 @@
 #include "AudioClip.h"
 
 
-class ClipEditor : public BottomSheet
+class ClipEditor : public BottomSheet,
+                   private juce::ScrollBar::Listener
 {
 public:
     explicit ClipEditor (Sequencer& sequencerToUse);
@@ -465,6 +466,11 @@ private:
     juce::String rowName (int note) const;
     double snap (double beats) const { return snapStep() > 0.0 ? std::round (beats / snapStep()) * snapStep() : beats; }
     double viewLength() const;
+    /** The beats shown to fit the clip (viewScale 0): the clip, with room after its end. */
+    double fitLength() const;
+    /** Shows the scroll bar below the notes when the view doesn't show the whole clip, and moves it with the view. */
+    void updateTimeScrollBar();
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
     void centreViewOnNotes();
 
     Sequencer& sequencer;
@@ -502,6 +508,7 @@ private:
     LedButton expandButton { "Expand", Icon::expand };
     LedButton bpmMultiplierButton { "BPM" };
     LedButton zoomOutButton { "-" }, zoomFitButton { "Fit" }, zoomInButton { "+" };  // Over the piano roll
+    juce::ScrollBar timeScrollBar { false };  // Below the piano roll: the part of the clip shown (when it doesn't fit)
     NoteValueControl velocityControl { "Velocity" }, chanceControl { "Chance" }, uTimeControl { "uTime" };  // Selected note
     void layoutOverlays();
     static inline bool expanded = false;  // Kept while the app runs (for the next clip editor)

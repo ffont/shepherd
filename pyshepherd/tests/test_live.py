@@ -210,6 +210,7 @@ def test_polymeter(live):
         live.wait_for(lambda: getattr(clip, 'polymeter', False) and getattr(clip, 'polymeter_length_in_beats', 0) == 12.0,
                       what='the polymeter length')
         assert clip.polymeter is True and clip.cycle_length_in_beats == 12.0 and clip.get_length_played() == 12.0
+        assert clip.max_clip_length_in_beats == 64 * live.session.meter  # Always on: 64 bars by default
         clip.set_max_clip_length(8)
         live.wait_for(lambda: clip.polymeter_length_in_beats == 8.0, what='the maximum length')
         assert clip.cycle_length_in_beats == 12.0
@@ -217,8 +218,7 @@ def test_polymeter(live):
         live.wait_for(lambda: clip.get_length_played() == 4.0, what='polymeter off')
         assert clip.get_step_row_length(36) == 3  # Kept
     finally:
-        clip.set_polymeter(False)
-        clip.set_max_clip_length(0)
+        clip.set_polymeter(False)  # Its max length stays (it is only used with polymeter on)
         clip.set_step_row_length(36, 0)
         clip.set_length(length)
         live.wait_for(lambda: not clip.step_row_lengths and clip.clip_length_in_beats == length and not clip.polymeter,
@@ -420,6 +420,8 @@ def test_errors_of_actions(connected):
         connected.session.load('No such session 1234')
     with pytest.raises(ps.ShepherdActionError, match="Can't set polymeterLengthInBeats"):
         track.clips[0].set_property('polymeterLengthInBeats', 4)  # Read-only (computed)
+    with pytest.raises(ps.ShepherdActionError, match="Can't set maxClipLengthInBeats"):
+        track.clips[0].set_max_clip_length(0)  # Polymeter clips always have one
     with pytest.raises(ps.ShepherdActionError, match='The note must be'):
         track.clips[0].set_step_row_length(200, 3)
     with pytest.raises(ps.ShepherdActionError, match='No scene 999'):

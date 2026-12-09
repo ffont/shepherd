@@ -3416,7 +3416,7 @@ void ShepherdUI::debugStressStep (juce::Random& random)
             {
                 case 0: clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, track, scene, { "polymeter", random.nextBool() ? "1" : "0" }); break;
                 case 1: clipAction (ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH, track, scene, { juce::String (36 + random.nextInt (16)), juce::String (random.nextInt (8)) }); break;
-                case 2: clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, track, scene, { "maxClipLengthInBeats", juce::String (random.nextInt (3) * 4) }); break;
+                case 2: clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, track, scene, { "maxClipLengthInBeats", juce::String ((random.nextInt (3) + 1) * 4) }); break;
                 default: clipAction (ACTION_ADDRESS_CLIP_SET_LENGTH, track, scene, { juce::String (1 + random.nextInt (16)) }); break;
             }
             break;

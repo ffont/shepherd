@@ -351,6 +351,11 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
     addChildComponent (audioView);
+    timeScrollBar.setAutoHide (false);
+    timeScrollBar.addListener (this);
+    timeScrollBar.setColour (juce::ScrollBar::thumbColourId, ShepherdColours::grayLight.withAlpha (0.6f));
+    timeScrollBar.setColour (juce::ScrollBar::trackColourId, ShepherdColours::control.withAlpha (0.5f));
+    addChildComponent (timeScrollBar);
     addChildComponent (inputMeter);
     for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl, &audioBpmControl })
         addChildComponent (control);
@@ -500,8 +505,8 @@ void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
 
 void ClipEditor::setRowLength (int note, int steps)
 {
+    viewScale = viewLength();  // The view stays (the scroll bar shows the rest of a longer clip)
     clipAction (ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH, { juce::String (note), juce::String (steps) });
-    viewScale = 0.0;  // Fit the clip's new length
     update();
     if (notify)
     {
@@ -525,25 +530,24 @@ void ClipEditor::showMaxLengthMenu()
         safe->viewScale = 0.0;
         safe->update();
         if (safe->notify)
-            safe->notify (beats > 0.0 ? "Max length: " + barsLabel (beats, safe->meter()) : juce::String ("No max length: the clip plays its whole cycle"));
+            safe->notify ("Max length: " + barsLabel (beats, safe->meter()));
     };
     juce::PopupMenu menu;
     menu.addSectionHeader ("Max length (cycle: " + lengthLabel (clipInfo().cycleLength, beatsPerBar) + ")");
-    menu.addItem ("Off", true, current <= 0.0, [set] { set (0.0); });
     for (int bars : { 1, 2, 4, 8, 16, 32, 64 })
         menu.addItem (barsLabel (bars * beatsPerBar, beatsPerBar), true, std::abs (current - bars * beatsPerBar) < 1.0e-6, [set, bars, beatsPerBar] { set (bars * beatsPerBar); });
     menu.addItem ("Other...", [safe, current, set]
     {
         if (safe == nullptr)
             return;
-        auto* window = new juce::AlertWindow ("Max length", "The clip's length at most, in beats (0: no maximum)", juce::MessageBoxIconType::NoIcon);
+        auto* window = new juce::AlertWindow ("Max length", "The clip's length at most, in beats", juce::MessageBoxIconType::NoIcon);
         window->addTextEditor ("beats", juce::String (current, current == std::round (current) ? 0 : 2), "Beats");
         window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
         window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
         window->enterModalState (true, juce::ModalCallbackFunction::create ([window, set] (int result)
         {
-            if (result == 1)
-                set (juce::jmax (0.0, window->getTextEditorContents ("beats").getDoubleValue()));
+            if (const double beats = window->getTextEditorContents ("beats").getDoubleValue(); result == 1 && beats > 0.0)
+                set (beats);
         }), true);
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&maxLengthButton));
@@ -723,6 +727,30 @@ void ClipEditor::zoom (double factor)
     viewScale = juce::jlimit (1.0, 128.0, viewLength() * factor);
     viewStart = juce::jmax (0.0, centre - viewScale * 0.5);
     update();
+}
+
+void ClipEditor::updateTimeScrollBar()
+{
+    // The clip (with the room after its end), and the view if it goes beyond it
+    const double shown = viewLength();
+    const bool needed = ! audioMode() && (viewStart > 1.0e-6 || shown < fitLength() - 1.0e-6);
+    if (needed)
+    {
+        timeScrollBar.setRangeLimits (0.0, juce::jmax (fitLength(), viewStart + shown), juce::dontSendNotification);
+        timeScrollBar.setCurrentRange (viewStart, shown, juce::dontSendNotification);
+        timeScrollBar.setSingleStepSize (meter());
+    }
+    if (needed != timeScrollBar.isVisible())
+    {
+        timeScrollBar.setVisible (needed);
+        resized();  // The piano roll makes room for it
+    }
+}
+
+void ClipEditor::scrollBarMoved (juce::ScrollBar*, double newRangeStart)
+{
+    viewStart = juce::jmax (0.0, newRangeStart);
+    roll.repaint();
 }
 
 void ClipEditor::layoutOverlays()
@@ -1159,9 +1187,12 @@ void ClipEditor::setLength (double newLength)
 
 double ClipEditor::viewLength() const
 {
-    if (viewScale > 0.0)
-        return viewScale;
-    // Fit the clip, with room after its end to make it longer (at least 2 bars; polymeter: its polymeter length)
+    return viewScale > 0.0 ? viewScale : fitLength();
+}
+
+double ClipEditor::fitLength() const
+{
+    // The clip, with room after its end to make it longer (at least 2 bars; polymeter: its polymeter length)
     const double bars = juce::jmax (2.0, std::ceil ((juce::jmax (length(), playLength()) + 1.0) / meter()));
     return bars * meter();
 }
@@ -1452,8 +1483,8 @@ void ClipEditor::update()
     stepRowsButton.setLabel ("Rows\n" + juce::String (stepRows()));
     polymeterButton.setLabel (juce::String ("Polym.\n") + (info.polymeter ? "On" : "Off"));
     polymeterButton.setLed (info.polymeter ? colour.darker (0.3f) : ShepherdColours::control);
-    maxLengthButton.setLabel ("Max\n" + (info.maxLength > 0.0 ? barsLabel (info.maxLength, meter()) : juce::String ("Off")));
-    maxLengthButton.setLed (info.maxLength > 0.0 ? colour.darker (0.3f) : ShepherdColours::control);
+    maxLengthButton.setLabel ("Max\n" + barsLabel (info.maxLength, meter()));
+    maxLengthButton.setLed (colour.darker (0.3f));  // Always on
     // Each view's buttons (audio clips: their own)
     const bool audio = audioMode();
     if (audio && mode == Mode::generator)
@@ -1525,6 +1556,7 @@ void ClipEditor::update()
         recordedPeaks = getRecordedPeaks != nullptr ? getRecordedPeaks (track, scene) : decltype (recordedPeaks) {};
         audioView.repaint();
     }
+    updateTimeScrollBar();
     layoutOverlays();
     if (generatorPanel.isVisible())
         generatorPanel.refresh();  // Also its values changed with the Push 2's knobs
@@ -1723,8 +1755,19 @@ void ClipEditor::resized()
         inputMeter.setBounds (recordArea.removeFromRight (12));
         recordButton.setBounds (recordArea.withTrimmedRight (3));
     }
-    roll.setBounds (b);
     audioView.setBounds (b);
+    if (timeScrollBar.isVisible())
+    {
+        // Below the notes (and the lanes), as wide as them
+       #if JUCE_IOS
+        auto bar = b.removeFromBottom (18);
+       #else
+        auto bar = b.removeFromBottom (12);
+       #endif
+        b.removeFromBottom (2);
+        timeScrollBar.setBounds (bar.withTrimmedLeft (juce::roundToInt (roll.keyboardWidth())));
+    }
+    roll.setBounds (b);
     layoutOverlays();
     if (needsCentring)
         centreViewOnNotes();
@@ -2585,7 +2628,6 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     {
         drag = Drag::rowLength;
         dragRow = row;
-        lengthDragWasFit = owner.viewScale <= 0.0;
         owner.viewScale = owner.viewLength();  // The view stays while dragging
         repaint();
         return;
@@ -2715,6 +2757,7 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
             owner.viewStart = juce::jmax (0.0, dragViewStart - deltaBeats);
             owner.lowestNote = dragLowestNote - deltaRows;
             owner.clampLowestNote();
+            owner.updateTimeScrollBar();
             repaint();
             return;
         case Drag::rowLength:
@@ -2806,9 +2849,7 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     }
     if (finishedDrag == Drag::rowLength)
     {
-        if (lengthDragWasFit)
-            owner.viewScale = 0.0;  // Fit the clip again (with its new polymeter length)
-        dragText.clear();
+        dragText.clear();  // The view stays as it was while dragging (the scroll bar shows the rest of a longer clip)
         if (dragged && owner.notify)
             owner.notify ("Row " + owner.rowName (dragRow) + ": " + juce::String (Polymeter::rowSteps (owner.clipState(), dragRow))
                           + " steps. The clip loops every " + lengthLabel (owner.playLength(), owner.meter()));
@@ -2969,6 +3010,7 @@ void ClipEditor::PianoRoll::mouseWheelMove (const juce::MouseEvent&, const juce:
     wheelRows -= (float) rows;
     owner.lowestNote += rows;
     owner.clampLowestNote();
+    owner.updateTimeScrollBar();
     repaint();
 }
 
@@ -3050,6 +3092,7 @@ void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scale
     const double fraction = (anchor - owner.viewStart) / owner.viewLength();
     owner.viewScale = newLength;
     owner.viewStart = juce::jmax (0.0, anchor - fraction * newLength);
+    owner.updateTimeScrollBar();
     repaint();
 }
 
