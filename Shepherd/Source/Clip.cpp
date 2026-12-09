@@ -1386,15 +1386,23 @@ void Clip::recreateSequenceAndAddToFifo()
                         quantizedEndTimestamp = juce::jmin(loopLength, quantizedStartTimestamp + 1.0 / 960.0);
                     }
                 } else if (isNote) {
-                    double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
-                    if (wrapEventsAcrossClipLoop) {
-                        quantizedEndTimestamp = std::fmod(quantizedStartTimestamp + duration, clipLengthInBeats);
-                    } else {
-                        quantizedEndTimestamp = quantizedStartTimestamp + duration;
+                    // A note that ends at the clip's end gets its note off at the loop point (0), which goes before
+                    // the note ons at 0 (see sortNoteOffsBeforeNoteOns, in preProcessSequence): a note as long as the clip plays the whole
+                    // loop. With wrapEventsAcrossClipLoop off, notes that end after the clip's end are not rendered.
+                    const double length = clipLengthInBeats;
+                    const double epsilon = 1.0e-9;
+                    if (quantizedStartTimestamp >= length - epsilon){
+                        quantizedStartTimestamp = 0.0;  // Quantized to the clip's end: it starts at the loop point
                     }
-                    if (quantizedEndTimestamp >= clipLengthInBeats){
-                        // If end timestamp is beyond clip length and wrapEventsAcrossClipLoop is false, do not render event
+                    // (A note lasts at least 1/960 beats, so that its note off doesn't go before its own note on)
+                    quantizedEndTimestamp = quantizedStartTimestamp + juce::jmax(1.0 / 960.0, (double)sequenceEvent.getProperty(ShepherdIDs::duration));
+                    if (! wrapEventsAcrossClipLoop && quantizedEndTimestamp > length + epsilon){
                         shouldRenderEvent = false;
+                    } else if (length > 0.0){
+                        quantizedEndTimestamp = std::fmod(quantizedEndTimestamp, length);
+                        if (quantizedEndTimestamp < epsilon || quantizedEndTimestamp > length - epsilon){
+                            quantizedEndTimestamp = 0.0;
+                        }
                     }
                 }
                 if (shouldRenderEvent){
@@ -1526,8 +1534,34 @@ double Clip::findNearestQuantizedBeatPosition(double beatPosition, double quanti
     }
 }
 
+// Puts the note offs before the other messages at the same time, so that a note that ends where another one of the
+// same pitch starts (as at the loop point, a note as long as the clip) doesn't stop the new one. MidiMessageSequence
+// keeps the order in which messages at the same time were added, which is the order of the clip's events.
+static void sortNoteOffsBeforeNoteOns(juce::MidiMessageSequence& sequence)
+{
+    std::vector<juce::MidiMessage> messages;
+    messages.reserve((size_t)sequence.getNumEvents());
+    for (int i=0; i<sequence.getNumEvents(); i++){
+        messages.push_back(sequence.getEventPointer(i)->message);
+    }
+    auto before = [](const juce::MidiMessage& a, const juce::MidiMessage& b){
+        if (a.getTimeStamp() != b.getTimeStamp()) return a.getTimeStamp() < b.getTimeStamp();
+        return a.isNoteOff() && ! b.isNoteOff();
+    };
+    if (std::is_sorted(messages.begin(), messages.end(), before)){
+        return;
+    }
+    std::stable_sort(messages.begin(), messages.end(), before);
+    sequence.clear();
+    for (auto& msg: messages){
+        sequence.addEvent(msg);
+    }
+}
+
 void Clip::preProcessSequence(juce::MidiMessageSequence& sequence)
 {
+    sortNoteOffsBeforeNoteOns(sequence);
+    
     // Update sequences noteOn<>noteOff pointers
     updateMatchedNoteOnOffPairs(sequence);
     
