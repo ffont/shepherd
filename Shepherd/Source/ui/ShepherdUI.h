@@ -332,6 +332,9 @@ private:
     LoadMeter loadMeter;            // CPU and memory, above the session
     SessionTitle sessionTitleView;  // The session (its number or file, a dot if modified) and its name. Tap: the setup panel
     LedButton saveButton { "Save" };
+    LedButton sessionRecordButton { "Record session", LedButton::Icon::record };  // Next to Save: armed (blinks), recording
+    std::unique_ptr<juce::FileChooser> recordingFolderChooser;
+    void showSessionRecordMenu();
     TappableLabel tempoLabel, meterLabel;  // Tap: the tempo popup (tempo and meter)
     juce::Label positionLabel;
     Toast toast;

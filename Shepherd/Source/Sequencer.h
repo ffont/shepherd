@@ -183,6 +183,12 @@ public:
         (backendSettings.json, "allowOtherDevicesToConnect"). */
     bool getWebSocketsAllowOtherDevices() const { return wsServer.getAllowOtherDevices(); }
     void setWebSocketsAllowOtherDevices (bool shouldAllow);
+    /** A property of backendSettings.json (its other properties as they are). Message thread. */
+    void setSettingsFileProperty (const juce::String& name, const juce::var& value);
+    juce::String getStringPropertyFromSettingsFile(juce::String propertyName);
+    int getIntPropertyFromSettingsFile(juce::String propertyName);
+    /** Whether the transport plays (not counting in). Audio thread, holding the engine lock. */
+    bool isTransportPlaying() { return musicalContext != nullptr && musicalContext->playheadIsPlaying() && ! musicalContext->playheadIsDoingCountIn(); }
     
     // Direct access for a UI running in the same app (native UI). Both must be used from the message thread: the
     // state is modified there (the audio thread never reads or writes it directly).
@@ -329,8 +335,6 @@ private:
     void saveCurrentSessionToFile(juce::String filePath);
 
     // Settings file
-    juce::String getStringPropertyFromSettingsFile(juce::String propertyName);
-    int getIntPropertyFromSettingsFile(juce::String propertyName);
     std::vector<juce::String> getListStringPropertyFromSettingsFile(juce::String propertyName);
     
     // Communication with controller

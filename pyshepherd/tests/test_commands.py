@@ -191,6 +191,11 @@ DEVICE_COMMANDS = [
      '/device/saveDefinition:Mini;' + json.dumps({'midi_cc': []})),
     (lambda app: app.state.set_audio_device(sample_rate=48000, output_channels=[0, 1]),
      '/audio/setDevice:' + json.dumps({'sampleRate': 48000, 'outputChannels': [0, 1]})),
+    (lambda app: app.state.set_session_recording_armed(), '/recording/arm:1'),
+    (lambda app: app.state.set_session_recording_armed(False), '/recording/arm:0'),
+    (lambda app: app.state.set_session_recording_folder('/tmp/rec'), '/recording/setFolder:/tmp/rec'),
+    (lambda app: app.state.set_session_recording_folder(), '/recording/setFolder:'),
+    (lambda app: app.state.set_session_recording_multitrack(True), '/recording/setMultitrack:1'),
 ]
 
 

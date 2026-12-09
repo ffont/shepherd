@@ -741,12 +741,16 @@ void Sequencer::initializeWS() {
 void Sequencer::setWebSocketsAllowOtherDevices (bool shouldAllow)
 {
     wsServer.setAllowOtherDevices(shouldAllow);
-    // Kept in the settings file (its other properties as they are)
+    setSettingsFileProperty("allowOtherDevicesToConnect", shouldAllow);  // Kept in the settings file
+}
+
+void Sequencer::setSettingsFileProperty (const juce::String& name, const juce::var& value)
+{
     auto file = getDataLocation().getChildFile("backendSettings").withFileExtension("json");
     juce::var json = file.existsAsFile() ? juce::JSON::parse(file) : juce::var(new juce::DynamicObject());
     if (! json.isObject())
         return;  // A file that doesn't parse is left as it is
-    json.getDynamicObject()->setProperty("allowOtherDevicesToConnect", shouldAllow);
+    json.getDynamicObject()->setProperty(name, value);
     file.replaceWithText(juce::JSON::toString(json));
 }
 

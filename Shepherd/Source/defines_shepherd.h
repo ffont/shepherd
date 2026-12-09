@@ -98,6 +98,11 @@
 #define ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE "/device/setDefinitionChoice" // Device, definition ("" for none)
 #define ACTION_ADDRESS_DEVICE_SAVE_DEFINITION "/device/saveDefinition"           // Definition JSON, name
 
+#define ACTION_ADDRESS_RECORDING "/recording"
+#define ACTION_ADDRESS_RECORDING_ARM "/recording/arm"                      // 1 or 0 (see SessionRecorder)
+#define ACTION_ADDRESS_RECORDING_SET_FOLDER "/recording/setFolder"         // Path ("": the default folder)
+#define ACTION_ADDRESS_RECORDING_SET_MULTITRACK "/recording/setMultitrack" // 1 or 0
+
 #define ACTION_ADDRESS_AUDIO "/audio"
 #define ACTION_ADDRESS_AUDIO_SET_DEVICE "/audio/setDevice"  // Setup JSON (see TrackAudioEngine::setAudioDevice); long
 
@@ -221,6 +226,7 @@ DECLARE_ID (AUDIO_DEVICE)        // current (the setup), types (device types and
 DECLARE_ID (MIDI_PORTS)          // inputs, outputs: [{name, identifier, used}]
 DECLARE_ID (DEVICE_DEFINITIONS)  // names, assignments ({device: definition})
 DECLARE_ID (PLUGINS)             // instruments, effects: [{name, manufacturer, format, identifier}]
+DECLARE_ID (RECORDING)           // The session recording: status ("off", "armed", "recording"), folder, multitrack, lastFiles
 
 DECLARE_ID (notesMonitoringDeviceName)
 DECLARE_ID (version)

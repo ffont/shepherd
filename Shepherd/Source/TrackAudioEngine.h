@@ -33,6 +33,7 @@
 #include <set>
 #include "Sequencer.h"
 #include "AudioClip.h"
+#include "SessionRecorder.h"
 
 namespace TrackAudioIDs
 {
@@ -320,6 +321,11 @@ public:
 
     std::function<void (const juce::String&)> onMessage;  // Errors and notifications for the UI
 
+    /** The session recording (the mix and, with multitrack, each track, to WAV files while the transport plays). Its
+        settings are kept in backendSettings.json, and its status in the RECORDING node. Change it with the
+        /recording/... actions. */
+    SessionRecorder& getSessionRecorder() { return sessionRecorder; }
+
     /** Performs a /track/... action of the track (Sequencer::performAction, with the track's uuid first), as the UI
         changes the session. Errors go to onMessage. */
     ActionResult performTrackAction (const juce::String& action, int trackIndex, juce::StringArray parameters = {});
@@ -443,6 +449,9 @@ private:
 
     Sequencer& sequencer;
     juce::AudioDeviceManager& deviceManager;
+    SessionRecorder sessionRecorder;
+    void setUpSessionRecorder();
+    void updateRecordingNode();
     juce::AudioPluginFormatManager formatManager;
     std::vector<juce::PluginDescription> instrumentPlugins, effectPlugins;
 

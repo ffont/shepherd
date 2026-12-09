@@ -243,7 +243,7 @@ class BaseShepherdClass(object):
         return text
 
 
-INFO_NODE_TYPES = ('AUDIO_DEVICE', 'MIDI_PORTS', 'DEVICE_DEFINITIONS', 'PLUGINS')
+INFO_NODE_TYPES = ('AUDIO_DEVICE', 'MIDI_PORTS', 'DEVICE_DEFINITIONS', 'PLUGINS', 'RECORDING')
 
 
 class InfoNode(BaseShepherdClass):
@@ -363,6 +363,28 @@ class State(BaseShepherdClass):
             raise TypeError('Unknown audio settings: {}'.format(', '.join(sorted(unknown))))
         data = {names.get(key, key): value for key, value in setup.items()}
         return self._send_msg_to_app('/audio/setDevice', [json.dumps(data)], wait=wait, timeout=default_long_timeout)
+
+    # Session recording: the mix (and, with multitrack, each track) to WAV files while the transport plays
+
+    def get_session_recording(self) -> dict:
+        """The session recording: {'status': 'off' | 'armed' | 'recording', 'folder', 'multitrack', 'last_files' (the
+        files of the last recording, the mix first)}."""
+        return {'status': self._info('RECORDING', 'status', 'off'), 'folder': self._info('RECORDING', 'folder', ''),
+                'multitrack': bool(self._info('RECORDING', 'multitrack', False)),
+                'last_files': self._info('RECORDING', 'lastFiles', [])}
+
+    def set_session_recording_armed(self, armed=True, wait=True):
+        """Arms the session recording: it records each time the transport plays, until it stops, in a new file
+        ("YYYYMMDD-HHMM <session name>.wav"). Disarming stops a recording."""
+        return self._send_msg_to_app('/recording/arm', [1 if armed else 0], wait=wait)
+
+    def set_session_recording_folder(self, folder='', wait=True):
+        """Where the recordings go (an absolute path; '' for the default, "recordings" in the data location)."""
+        return self._send_msg_to_app('/recording/setFolder', [folder], wait=wait)
+
+    def set_session_recording_multitrack(self, multitrack=True, wait=True):
+        """With multitrack, each track is recorded too ("<name>-<track name>.wav")."""
+        return self._send_msg_to_app('/recording/setMultitrack', [1 if multitrack else 0], wait=wait)
 
     def _add_hardware_device(self, hardware_device: HardwareDevice, position=None):
         # Note this method adds a HardwareDevice object in the local State object but does not create a hardware

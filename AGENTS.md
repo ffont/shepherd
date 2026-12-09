@@ -94,7 +94,7 @@ STATE (settings)
       CLIP > STEP_ROW_LENGTH                  polymeter: a step sequencer row's length (note, steps)
       TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, effects
   AUDIO_DEVICE, MIDI_PORTS,                   read-only (not saved or undone): what can be chosen, as JSON
-  DEVICE_DEFINITIONS, PLUGINS                 properties (Sequencer::setInfoNodeProperty), for the UI and API clients
+  DEVICE_DEFINITIONS, PLUGINS, RECORDING      properties (Sequencer::setInfoNodeProperty), for the UI and API clients
 ```
 
 - Changes go through actions (`Sequencer::performAction`, addresses `ACTION_ADDRESS_*` in `defines_shepherd.h`), the
@@ -111,6 +111,14 @@ STATE (settings)
   background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
+- Session recording (`Source/SessionRecorder.h`, owned by `TrackAudioEngine`): armed with `/recording/arm`, it records
+  each time the transport plays (not counting in) until it stops, the mix after the master volume (no metronome or
+  preview) and, with `/recording/setMultitrack`, each track after its gain and pan, to 24-bit stereo WAV files in
+  `/recording/setFolder` (default `recordings` in the data location; both kept in `backendSettings.json`). Writers are
+  made ready (hidden temporary files) while armed, so the audio thread starts at the first block; `ThreadedWriter`s
+  write to the disk in the background, so memory stays flat. The files get their names when a recording ends
+  (`YYYYMMDD-HHMM <session name>[-n].wav`, `...-<track name>.wav`). The RECORDING node has its status, folder,
+  multitrack and lastFiles.
 - Clips are pasted (`/clip/paste`, `/clip/copyTo`, `/scene/paste`) only into tracks of their kind: a note clip in an
   audio track or an audio clip in another track fails (the UI shows the error), except a frozen note clip, whose
   frozen audio becomes an audio clip (`Sequencer::pasteClipCopy`).
@@ -160,7 +168,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_TRACK_PANEL=<track>`: the track panel; `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>|synth`,
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
   `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
-- `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|assign`: a long-press menu or the tempo popup.
+- `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|record|assign`: a long-press menu or the tempo popup.
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
@@ -168,7 +176,8 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   `SHEPHERD_DEBUG_AUDIO_STRETCH`: audio clips and Freesound.
 - `SHEPHERD_DEBUG_UNDO_TEST=1`, `SHEPHERD_DEBUG_FREEZE_TEST=1`, `SHEPHERD_DEBUG_AUTOMATION_TEST=1` (with the demo):
   print what they check.
-- `SHEPHERD_DEBUG_STRESS=1`: random actions every 20 ms (`SHEPHERD_DEBUG_STRESS_SEED` sets the seed).
+- `SHEPHERD_DEBUG_STRESS=1`: random actions every 20 ms (`SHEPHERD_DEBUG_STRESS_SEED` sets the seed); its session
+  recordings go to `Shepherd stress recordings` in the temporary folder.
 
 They are read in `ShepherdUI::setUpDebugHooks` (the full list is in its comment). For a one-off check, add a temporary
 hook there and remove it before committing.

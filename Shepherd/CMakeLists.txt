@@ -74,6 +74,7 @@ juce_generate_juce_header(Shepherd)
 target_sources(Shepherd PRIVATE
     Source/Main.cpp
     Source/Sequencer.cpp
+    Source/SessionRecorder.cpp
     Source/Track.cpp
     Source/Clip.cpp
     Source/Playhead.cpp

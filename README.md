@@ -35,6 +35,7 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
 - **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer, and freezing clips to
   audio (stretched when the tempo changes).
+- **Session recording** to WAV files while the session plays: the main mix and, optionally, each track.
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
 - **Ableton Push 2** as a controller (work in progress, see below).
@@ -128,6 +129,10 @@ A few things that help:
 - Tap the selected track's button to open its track panel (instrument, effects, gain).
 - Delete, ×2, Quantize, Rec and Duplicate work while held: hold one and tap a clip (or a scene, for Duplicate).
 - A tap on Rec records in the selected track's clip (another tap stops); Fix len sets the length of new recordings.
+- The small record button next to Save records the session: tapped, it blinks (armed), and each time the session
+  plays it records until it stops, in a new file named with the date, time and session name (`20261209-1304 My
+  session.wav`). Tap it again to stop. Long press it (or right click) to choose the folder (by default `recordings` in
+  the Shepherd folder) and to include multitrack (also a file per track, `...-<track name>.wav`).
 
 
 ## Using a Push 2 as a controller (work in progress)

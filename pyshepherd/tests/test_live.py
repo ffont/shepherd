@@ -316,6 +316,42 @@ def test_last_scene_stops(live):
             session.stop()
 
 
+def test_session_recording(live, tmp_path):
+    # Armed, in a temporary folder with multitrack: playing records the mix and each track; stopping saves them
+    state, session = live.state, live.session
+    before = state.get_session_recording()
+    was_playing = session.playing
+    try:
+        if was_playing:
+            session.stop()
+            live.wait_for(lambda: not session.playing, what='stopped')
+        state.set_session_recording_folder(str(tmp_path))
+        state.set_session_recording_multitrack(True)
+        state.set_session_recording_armed(True)
+        live.wait_for(lambda: state.get_session_recording()['status'] == 'armed', what='armed')
+        session.play()
+        live.wait_for(lambda: state.get_session_recording()['status'] == 'recording', timeout=10, what='recording')
+        started = time.time()
+        live.wait_for(lambda: time.time() > started + 1.5, what='a moment of recording')
+        session.stop()
+        live.wait_for(lambda: state.get_session_recording()['status'] == 'armed', timeout=10, what='armed again')
+        live.wait_for(lambda: state.get_session_recording()['last_files'], timeout=10, what='the files')
+        files = state.get_session_recording()['last_files']
+        assert len(files) == 1 + len(session.tracks)
+        assert all(os.path.dirname(f) == str(tmp_path) and f.endswith('.wav') and os.path.getsize(f) > 1000 for f in files)
+        assert os.path.basename(files[1]).startswith(os.path.basename(files[0])[:-4] + '-')
+        # Disarmed: the files made ready for the next recording are gone
+        state.set_session_recording_armed(False)
+        live.wait_for(lambda: state.get_session_recording()['status'] == 'off', what='off')
+        assert sorted(os.listdir(tmp_path)) == sorted(os.path.basename(f) for f in files)
+    finally:
+        state.set_session_recording_armed(False)
+        state.set_session_recording_multitrack(before['multitrack'])
+        state.set_session_recording_folder(before['folder'])
+        if was_playing:
+            session.play()
+
+
 def test_session_properties(live):
     session = live.session
     bpm = session.bpm

@@ -490,9 +490,20 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         }
         saveSession (name);
     };
+    // Session recording: a tap arms it (or disarms it, which stops a recording); the menu has its folder and multitrack
+    sessionRecordButton.onTap = [this]
+    {
+        if (audioEngine == nullptr)
+            return;
+        const bool arm = ! audioEngine->getSessionRecorder().isArmed();
+        sequencer.performAction (ACTION_ADDRESS_RECORDING_ARM, { arm ? "1" : "0" });
+        notify (arm ? "Session recording armed: it records while the session plays" : "Session recording off");
+    };
+    sessionRecordButton.onLongPress = [this] { showSessionRecordMenu(); };
+    sessionRecordButton.onRightClick = [this] { showSessionRecordMenu(); };
     for (auto* button : { &playButton, &recordButton, &metronomeButton, &fixedLengthButton, &setupButton, &clearButton,
                           &doubleButton, &quantizeButton, &undoButton, &redoButton, &duplicateButton, &keysButton, &mixerButton,
-                          &saveButton })
+                          &saveButton, &sessionRecordButton })
         addAndMakeVisible (button);
     sessionTitleView.onTap = [this] { if (! isSetupOpen()) toggleSetup(); };
     addAndMakeVisible (sessionTitleView);
@@ -626,7 +637,10 @@ void ShepherdUI::resized()
         loadMeter.setBounds (info.removeFromTop (14));
         info.removeFromTop (2);
         sessionTitleView.setBounds (info.removeFromTop (juce::jlimit (30, 36, info.getHeight() / 5)));
-        saveButton.setBounds (info.removeFromTop (juce::jlimit (22, 28, info.getHeight() / 6)).reduced (0, 1));
+        auto saveRow = info.removeFromTop (juce::jlimit (22, 28, info.getHeight() / 6)).reduced (0, 1);
+        sessionRecordButton.setBounds (saveRow.removeFromRight (saveRow.getHeight() + 6));
+        saveRow.removeFromRight (4);
+        saveButton.setBounds (saveRow);
         info.removeFromTop (2);
     }
     const int infoHeight = info.getHeight();
@@ -1211,6 +1225,14 @@ void ShepherdUI::update()
         sessionTitleView.setTitle (title.upToFirstOccurrenceOf ("\n", false, false), title.fromFirstOccurrenceOf ("\n", false, false));
     }
     saveButton.setEnabledLook (sequencer.isSessionModified());
+    if (audioEngine != nullptr)
+    {
+        const auto status = audioEngine->getSessionRecorder().getStatus();
+        sessionRecordButton.setLed (status == SessionRecorder::Status::off ? ShepherdColours::control : ShepherdColours::red,
+                                    status == SessionRecorder::Status::armed);
+        sessionRecordButton.setLabelColour (status == SessionRecorder::Status::off ? ShepherdColours::red : ShepherdColours::white);
+    }
+    sessionRecordButton.setVisible (audioEngine != nullptr);
     for (auto pair : { std::make_pair (&clearButton, Modifier::clear), std::make_pair (&doubleButton, Modifier::doubleClip),
                        std::make_pair (&quantizeButton, Modifier::quantize) })
         pair.first->setLed (modifier == pair.second ? ShepherdColours::grayLight.darker (0.4f) : ShepherdColours::control,
@@ -2522,6 +2544,60 @@ void ShepherdUI::renameScene (int scene)
     }), true);
 }
 
+void ShepherdUI::showSessionRecordMenu()
+{
+    if (audioEngine == nullptr)
+        return;
+    auto& recorder = audioEngine->getSessionRecorder();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Session recording");
+    const bool armed = recorder.isArmed();
+    menu.addItem (armed ? "Stop recording (disarm)" : "Arm (records while the session plays)", [this, armed]
+    {
+        sequencer.performAction (ACTION_ADDRESS_RECORDING_ARM, { armed ? "0" : "1" });
+    });
+    menu.addItem ("Include multitrack (a file per track)", true, recorder.isMultitrack(), [this, multitrack = recorder.isMultitrack()]
+    {
+        sequencer.performAction (ACTION_ADDRESS_RECORDING_SET_MULTITRACK, { multitrack ? "0" : "1" });
+    });
+    menu.addSeparator();
+    const auto folder = recorder.getFolder();
+    menu.addItem ("Folder: " + folder.getFullPathName(), false, false, nullptr);
+   #if ! JUCE_IOS
+    menu.addItem ("Choose folder...", [this, folder]
+    {
+        recordingFolderChooser = std::make_unique<juce::FileChooser> ("Where to save the session recordings", folder);
+        recordingFolderChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                             [safe = juce::Component::SafePointer<ShepherdUI> (this)] (const juce::FileChooser& chooser)
+        {
+            if (safe == nullptr || chooser.getResult() == juce::File())
+                return;
+            auto result = safe->sequencer.performAction (ACTION_ADDRESS_RECORDING_SET_FOLDER, { chooser.getResult().getFullPathName() });
+            if (result.isError())
+                safe->notify (result.error);
+        });
+    });
+   #endif
+    menu.addItem ("Use the default folder", ! recorder.usesDefaultFolder(), false, [this]
+    {
+        sequencer.performAction (ACTION_ADDRESS_RECORDING_SET_FOLDER, { "" });
+    });
+   #if JUCE_MAC
+    menu.addItem ("Show the folder", [folder]
+    {
+        folder.createDirectory();
+        folder.revealToUser();
+    });
+   #endif
+    const auto lastFiles = recorder.getLastFiles();
+    if (! lastFiles.isEmpty())
+    {
+        menu.addSeparator();
+        menu.addItem ("Last: " + lastFiles[0].getFileName(), false, false, nullptr);
+    }
+    showMenu (menu, sessionRecordButton.getBounds());
+}
+
 void ShepherdUI::showSceneMenu (int scene)
 {
     juce::PopupMenu menu;
@@ -3388,7 +3464,14 @@ void ShepherdUI::debugStressStep (juce::Random& random)
             }
             break;
         }
-        case 8: if (random.nextInt (20) == 0) sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); break;
+        case 8:
+            if (random.nextInt (20) == 0)
+                sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {});
+            else if (random.nextInt (10) == 0 && audioEngine != nullptr)  // Session recording: armed or not, multitrack
+                audioEngine->getSessionRecorder().setArmed (random.nextInt (4) != 0);
+            else if (random.nextInt (20) == 0 && audioEngine != nullptr)
+                audioEngine->getSessionRecorder().setMultitrack (random.nextBool());
+            break;
         case 9:
             if (audioEngine != nullptr)
                 audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, track, { juce::String (-24 + random.nextInt (24)) });
@@ -3458,7 +3541,7 @@ void ShepherdUI::setUpDebugHooks()
     //  SHEPHERD_DEBUG_PLUGIN_UI=1        also shows the plugin UI of the track's instrument (with the track panel),
     //                                    sized SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h> (resized as with its corner)
     // SHEPHERD_DEBUG_MENU=clip|track|scene|tempo  opens the menu of clip 1-1, track 1 or scene 1 (as a long press), or
-    //                                             the tempo popup; =assign: with the track panel, the master knob menu
+    //                                             the tempo popup; =record: the session recording menu; =assign: with the track panel, the master knob menu
     //                                             of its 2nd parameter knob (after 5 s)
     // SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>: edits the device's definition (as Setup > Edit > Edit controls)
     // SHEPHERD_DEBUG_ABOUT=1: opens the About panel
@@ -3503,6 +3586,7 @@ void ShepherdUI::setUpDebugHooks()
             else if (debugMenu == "track") safe->showTrackMenu (0);
             else if (debugMenu == "scene") safe->showSceneMenu (0);
             else if (debugMenu == "tempo") safe->showTempoPopup();
+            else if (debugMenu == "record") safe->showSessionRecordMenu();
             else if (debugMenu == "assign")
                 juce::Timer::callAfterDelay (4000, [safe]
                 {
@@ -3970,6 +4054,9 @@ void ShepherdUI::setUpDebugHooks()
             void timerCallback() override { callback(); }
         };
         auto timer = std::make_unique<StressTimer>();
+        // The session recordings it makes go to a temporary folder (not kept in the settings)
+        if (audioEngine != nullptr)
+            audioEngine->getSessionRecorder().setFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Shepherd stress recordings"));
         timer->callback = [this, random = std::make_shared<juce::Random> (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_STRESS_SEED", "7").getLargeIntValue())] { debugStressStep (*random); };
         timer->startTimer (20);
         debugStressTimer = std::move (timer);

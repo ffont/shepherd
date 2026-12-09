@@ -606,6 +606,50 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
     {
         return performAction (action, parameters, std::move (onFinished));
     });
+    setUpSessionRecorder();
+}
+
+void TrackAudioEngine::setUpSessionRecorder()
+{
+    // Its folder (default: "recordings" in the data location) and multitrack, from the settings file
+    sessionRecorder.setDefaultFolder (sequencer.getDataLocation().getChildFile ("recordings"));
+    const auto folder = sequencer.getStringPropertyFromSettingsFile ("sessionRecordingFolder");
+    if (folder.isNotEmpty() && juce::File::isAbsolutePath (folder))
+        sessionRecorder.setFolder (juce::File (folder));
+    sessionRecorder.setMultitrack (sequencer.getIntPropertyFromSettingsFile ("sessionRecordingMultitrack") == 1);
+    sessionRecorder.getSessionName = [this]
+    {
+        return sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::name).toString();
+    };
+    sessionRecorder.getTrackNames = [this]
+    {
+        juce::StringArray names;
+        for (const auto& child : sequencer.getState().getChildWithName (ShepherdIDs::SESSION))
+            if (child.hasType (ShepherdIDs::TRACK))
+                names.add (child.getProperty (ShepherdIDs::name).toString());
+        return names;
+    };
+    sessionRecorder.onMessage = [this] (const juce::String& message)
+    {
+        updateRecordingNode();
+        if (onMessage != nullptr)
+            onMessage (message);
+    };
+    sessionRecorder.onStatusChanged = [this] { updateRecordingNode(); };
+    updateRecordingNode();
+}
+
+void TrackAudioEngine::updateRecordingNode()
+{
+    const auto status = sessionRecorder.getStatus();
+    sequencer.setInfoNodeProperty (ShepherdIDs::RECORDING, "status", status == SessionRecorder::Status::recording ? "recording"
+                                                                     : status == SessionRecorder::Status::armed ? "armed" : "off");
+    sequencer.setInfoNodeProperty (ShepherdIDs::RECORDING, "folder", sessionRecorder.getFolder().getFullPathName());
+    sequencer.setInfoNodeProperty (ShepherdIDs::RECORDING, "multitrack", sessionRecorder.isMultitrack());
+    juce::Array<juce::var> files;
+    for (const auto& file : sessionRecorder.getLastFiles())
+        files.add (file.getFullPathName());
+    sequencer.setInfoNodeProperty (ShepherdIDs::RECORDING, "lastFiles", files);
 }
 
 TrackAudioEngine::~TrackAudioEngine()
@@ -677,6 +721,7 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     inputCopy.setSize (32, currentBlockSize, false, true, false);
     trackBuffer.setSize (2, currentBlockSize, false, true, false);
     smoothedMasterGain.reset (sampleRate, 0.05);
+    sessionRecorder.prepare (sampleRate, currentBlockSize);
     for (auto& track : renderTracks)
     {
         if (track->testSynth != nullptr)
@@ -717,6 +762,7 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         inputCopy.copyFrom (c, 0, buffer, c, startSample, numSamples);
     buffer.clear (startSample, numSamples);
     const int outputs = juce::jmin (2, buffer.getNumChannels());
+    const bool recordingSession = sessionRecorder.beginBlock (sequencer.isTransportPlaying());
     bool anySolo = false;
     for (auto& track : renderTracks)
         anySolo = anySolo || track->solo.load();
@@ -858,8 +904,16 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         const float left = trackBuffer.getMagnitude (0, 0, numSamples), right = trackBuffer.getMagnitude (1, 0, numSamples);
         if (left > track->peakLeft.load()) track->peakLeft.store (left);
         if (right > track->peakRight.load()) track->peakRight.store (right);
+        if (recordingSession)
+            sessionRecorder.addTrack (track->trackIndex, trackBuffer, numSamples);
         for (int c = 0; c < outputs; ++c)
             buffer.addFrom (c, startSample, trackBuffer, outputs == 1 ? 0 : c, 0, numSamples);
+    }
+    // The session recording: the tracks' mix with the master volume (not the metronome or the preview)
+    if (recordingSession)
+    {
+        sessionRecorder.addMix (buffer, startSample, numSamples, outputs, masterGain.load());
+        sessionRecorder.endBlock (numSamples);
     }
 
     // Metronome: a click for each tick of the sequencer's metronome (its MIDI notes; the high one is above 72)

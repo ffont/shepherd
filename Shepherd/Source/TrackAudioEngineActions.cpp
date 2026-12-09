@@ -132,6 +132,35 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         return ActionResult::ok();
     }
 
+    if (action.startsWith (ACTION_ADDRESS_RECORDING))
+    {
+        // (the folder may be empty: the default one)
+        if (parameters.size() < 1 && action != ACTION_ADDRESS_RECORDING_SET_FOLDER)
+            return ActionResult::fail ("Missing the value");
+        if (action == ACTION_ADDRESS_RECORDING_ARM)
+            sessionRecorder.setArmed (parameters[0].getIntValue() != 0);
+        else if (action == ACTION_ADDRESS_RECORDING_SET_MULTITRACK)
+        {
+            sessionRecorder.setMultitrack (parameters[0].getIntValue() != 0);
+            sequencer.setSettingsFileProperty ("sessionRecordingMultitrack", sessionRecorder.isMultitrack() ? 1 : 0);
+        }
+        else if (action == ACTION_ADDRESS_RECORDING_SET_FOLDER)
+        {
+            const auto path = parameters.joinIntoString (";").trim();  // A path with ; was split
+            if (path.isNotEmpty() && ! juce::File::isAbsolutePath (path))
+                return ActionResult::fail ("The folder must be an absolute path");
+            const auto folder = path.isEmpty() ? juce::File() : juce::File (path);
+            if (folder != juce::File() && ! folder.createDirectory())
+                return ActionResult::fail ("Can't create the folder " + path);
+            sessionRecorder.setFolder (folder);
+            sequencer.setSettingsFileProperty ("sessionRecordingFolder", sessionRecorder.usesDefaultFolder() ? juce::String() : folder.getFullPathName());
+        }
+        else
+            return ActionResult::fail ("Unknown action: " + action);
+        updateRecordingNode();
+        return ActionResult::ok();
+    }
+
     if (action == ACTION_ADDRESS_AUDIO_SET_DEVICE)
     {
         // The JSON may have been split at its ; characters (the separator of an API message's parameters)
