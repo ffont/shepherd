@@ -112,8 +112,9 @@ in it. Without it, Shepherd builds without Freesound.
 
 ## Getting started
 
-Shepherd keeps its sessions and settings in a `Shepherd` folder in your Documents folder (`~/Documents/Shepherd` on
-macOS), and in the app's Documents folder on the iPad (visible in the Files app). New sessions have 8 tracks and 8 scenes; without any hardware, tracks can play
+Shepherd keeps its settings in a `Shepherd` folder in your Documents folder (`~/Documents/Shepherd` on macOS), and in
+the app's Documents folder on the iPad (visible in the Files app). Each session is a folder with its name and the audio
+files it uses (frozen clips, audio clips, recordings), in its `sessions` folder (on macOS, anywhere you save it). New sessions have 8 tracks and 8 scenes; without any hardware, tracks can play
 instrument plugins or the test synth.
 
 Your MIDI devices are set up in **Setup** (the gear button): each output device is a synth that tracks can play

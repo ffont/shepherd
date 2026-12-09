@@ -163,7 +163,6 @@ CLIP_SCENE_SESSION_COMMANDS = [
                                                     'eventData': {'points': '0.0:1.0'}})),
     (lambda app: app.session.undo(), '/session/undo:'),
     (lambda app: app.session.redo(), '/session/redo:'),
-    (lambda app: app.session.set_name('Demo'), '/session/setName:Demo'),
     (lambda app: app.session.save('Demo'), '/session/save:Demo'),
     (lambda app: app.session.load('Demo'), '/session/load:Demo'),
     (lambda app: app.session.scene_set_name(1, 'Verse'), '/scene/setName:1;Verse'),

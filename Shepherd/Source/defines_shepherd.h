@@ -123,7 +123,6 @@
 #define ACTION_ADDRESS_SESSION_SAVE "/session/save"          // Name
 #define ACTION_ADDRESS_SESSION_UNDO "/session/undo"          // Result: done (false if there was nothing to undo)
 #define ACTION_ADDRESS_SESSION_REDO "/session/redo"
-#define ACTION_ADDRESS_SESSION_SET_NAME "/session/setName"
 #define ACTION_ADDRESS_SESSION_SET_MASTER_GAIN "/session/setMasterGain"  // dB
 
 #define ACTION_ADDRESS_METRONOME "/metronome"
@@ -269,6 +268,7 @@ DECLARE_ID (renderedStartTimestamp)
 DECLARE_ID (renderedEndTimestamp)
 DECLARE_ID (chance)
 DECLARE_ID (dataLocation)
+DECLARE_ID (sessionFile)  // The current session's file ("" if it was never saved; read-only)
 DECLARE_ID (midiOutputDeviceName)
 DECLARE_ID (midiInputDeviceName)
 DECLARE_ID (midiChannel)

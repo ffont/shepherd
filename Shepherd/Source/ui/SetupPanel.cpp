@@ -38,13 +38,14 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     };
     saveButton.onTap = [this]
     {
-        const auto current = callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::String();
-        if (current.isEmpty())
+        const auto current = callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::File();
+        if (current == juce::File())
             return saveAs();
         callbacks.saveSession (current);
         refreshSessions();
     };
     saveAsButton.onTap = [this] { saveAs(); };
+    openButton.onTap = [this] { open(); };
     addOutputButton.onTap = [this] { editDevice (-1, true); };
     addInputButton.onTap = [this] { editDevice (-2, true); };
     // Bluetooth MIDI devices are only connected while an app shows the system's pairing view (on iOS there is no other
@@ -59,6 +60,9 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     };
     for (auto* button : { &closeButton, &newButton, &saveButton, &saveAsButton, &addOutputButton, &addInputButton })
         addAndMakeVisible (button);
+   #if ! JUCE_IOS
+    addAndMakeVisible (openButton);  // On iPad, sessions are only in the sessions folder (the list has them all)
+   #endif
     if (juce::BluetoothMidiDevicePairingDialogue::isAvailable())
         addAndMakeVisible (bluetoothButton);
     midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { refreshDevices(); });
@@ -108,24 +112,26 @@ void SetupPanel::refreshSessions()
 {
     const auto previouslySelected = selectedSession();
     sessions.clear();
-    if (callbacks.getFolder)
-        for (const auto& file : callbacks.getFolder().findChildFiles (juce::File::findFiles, false, "*.xml"))
-            sessions.push_back ({ file.getFileNameWithoutExtension(), file.getLastModificationTime() });
+    if (callbacks.getSessions)
+        for (const auto& file : callbacks.getSessions())
+            sessions.push_back ({ file, file.getFileNameWithoutExtension(), file.getLastModificationTime() });
+   #if JUCE_IOS
     std::sort (sessions.begin(), sessions.end(), [] (const auto& a, const auto& b) { return a.modified > b.modified; });
+   #endif
     list.updateContent();
     // Keep the selection, or select the current session
-    const auto toSelect = previouslySelected.isNotEmpty() ? previouslySelected : (callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::String());
+    const auto toSelect = previouslySelected != juce::File() ? previouslySelected : (callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::File());
     list.deselectAllRows();
     for (size_t i = 0; i < sessions.size(); ++i)
-        if (sessions[i].name == toSelect)
+        if (sessions[i].file == toSelect)
             list.selectRow ((int) i);
     list.repaint();
 }
 
-juce::String SetupPanel::selectedSession() const
+juce::File SetupPanel::selectedSession() const
 {
     const int row = list.getSelectedRow();
-    return juce::isPositiveAndBelow (row, (int) sessions.size()) ? sessions[(size_t) row].name : juce::String();
+    return juce::isPositiveAndBelow (row, (int) sessions.size()) ? sessions[(size_t) row].file : juce::File();
 }
 
 void SetupPanel::updateFreesound()
@@ -186,7 +192,7 @@ void SetupPanel::logInToFreesound()
 
 void SetupPanel::update()
 {
-    const auto current = callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::String();
+    const auto current = callbacks.getCurrentSession ? callbacks.getCurrentSession() : juce::File();
     if (current != shownCurrent)
     {
         shownCurrent = current;
@@ -195,16 +201,15 @@ void SetupPanel::update()
     }
 }
 
-/** A session in the list: its name and date, Load and Delete. Tap: select it, double tap: load it, long press:
-    rename it. */
-class SetupPanel::SessionRow : public juce::Component,
-                               private juce::Timer
+/** A session in the list: its name and date (and where it is, if not in the sessions folder), Load and Delete. Tap:
+    select it, double tap: load it. */
+class SetupPanel::SessionRow : public juce::Component
 {
 public:
     explicit SessionRow (SetupPanel& ownerToUse) : owner (ownerToUse)
     {
-        loadButton.onTap = [this] { owner.loadSession (name); };
-        deleteButton.onTap = [this] { owner.deleteSession (name); };
+        loadButton.onTap = [this] { owner.loadSession (file); };
+        deleteButton.onTap = [this] { owner.deleteSession (file); };
         addAndMakeVisible (loadButton);
         addAndMakeVisible (deleteButton);
     }
@@ -213,7 +218,12 @@ public:
     {
         row = newRow;
         name = session.name;
+        file = session.file;
         modified = session.modified;
+        // Where it is, if not in the sessions folder
+        const auto sessionsFolder = owner.callbacks.getSessionsFolder ? owner.callbacks.getSessionsFolder() : juce::File();
+        const auto parent = file.getParentDirectory().getParentDirectory();
+        location = parent == sessionsFolder ? juce::String() : parent.getFullPathName().replace (juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName(), "~");
         current = isCurrent;
         selected = isSelected;
         repaint();
@@ -243,7 +253,7 @@ public:
         g.drawText (name, b.removeFromTop (b.getHeight() / 2 + 2), juce::Justification::centredLeft, true);
         g.setColour (ShepherdColours::dimText);
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        g.drawText (modified.formatted ("%d %b %Y %H:%M"), b, juce::Justification::centredLeft, true);
+        g.drawText (modified.formatted ("%d %b %Y %H:%M") + (location.isNotEmpty() ? "   " + location : juce::String()), b, juce::Justification::centredLeft, true);
     }
 
     void resized() override
@@ -255,46 +265,25 @@ public:
         textRight = b.getRight();
     }
 
-    void mouseDown (const juce::MouseEvent&) override
-    {
-        longPressed = false;
-        startTimer (500);
-    }
-
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        if (e.getDistanceFromDragStart() > 8)
-            stopTimer();  // Scrolling the list
-    }
-
     void mouseUp (const juce::MouseEvent& e) override
     {
-        stopTimer();
-        if (! longPressed && e.getDistanceFromDragStart() <= 8)
+        if (e.getDistanceFromDragStart() <= 8)  // (not scrolling the list)
             owner.list.selectRow (row);
     }
 
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
-        stopTimer();
-        owner.loadSession (name);
+        owner.loadSession (file);
     }
 
 private:
-    void timerCallback() override
-    {
-        stopTimer();
-        longPressed = true;
-        owner.list.selectRow (row);
-        owner.renameSession (name);
-    }
-
     SetupPanel& owner;
     LedButton loadButton { "Load" }, deleteButton { "Delete", LedButton::Icon::deleteClip };
     int row = -1, textRight = 0;
-    juce::String name;
+    juce::String name, location;
+    juce::File file;
     juce::Time modified;
-    bool current = false, selected = false, longPressed = false;
+    bool current = false, selected = false;
 };
 
 juce::Component* SetupPanel::refreshComponentForRow (int row, bool selected, juce::Component* existing)
@@ -311,59 +300,93 @@ juce::Component* SetupPanel::refreshComponentForRow (int row, bool selected, juc
         sessionRow = new SessionRow (*this);
     }
     const auto& session = sessions[(size_t) row];
-    sessionRow->set (row, session, session.name == shownCurrent, selected);
+    sessionRow->set (row, session, session.file == shownCurrent, selected);
     return sessionRow;
-}
-
-juce::File SetupPanel::sessionFile (const juce::String& name) const
-{
-    return callbacks.getFolder ? callbacks.getFolder().getChildFile (name + ".xml") : juce::File();
 }
 
 void SetupPanel::saveAs()
 {
+    auto save = [safe = juce::Component::SafePointer<SetupPanel> (this)] (const juce::File& file)
+    {
+        if (safe == nullptr || file == juce::File())
+            return;
+        safe->callbacks.saveSession (file);
+        safe->list.deselectAllRows();
+        safe->refreshSessions();
+    };
     // A name not used yet, as a suggestion
+    const auto folder = callbacks.getSessionsFolder ? callbacks.getSessionsFolder() : juce::File();
     juce::String suggestion;
     for (int i = 1;; ++i)
     {
         suggestion = "Session " + juce::String (i);
-        if (std::none_of (sessions.begin(), sessions.end(), [&] (const auto& s) { return s.name == suggestion; }))
+        if (! folder.getChildFile (suggestion).exists())
             break;
     }
+   #if JUCE_IOS
+    // A name: in the sessions folder
     auto* window = new juce::AlertWindow ("Save session as", "The session's name:", juce::MessageBoxIconType::NoIcon);
     window->addTextEditor ("name", suggestion, "Name");
     window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window] (int result)
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, save] (int result)
     {
         if (safe == nullptr || result != 1)
             return;
         const auto name = juce::File::createLegalFileName (window->getTextEditorContents ("name").trim());
-        if (name.isEmpty())
+        if (name.isEmpty() || ! safe->callbacks.sessionFileFor)
             return;
-        const bool exists = std::any_of (safe->sessions.begin(), safe->sessions.end(), [&] (const auto& s) { return s.name == name; });
-        auto save = [safe, name]
-        {
-            if (safe == nullptr)
-                return;
-            safe->callbacks.saveSession (name);
-            safe->list.deselectAllRows();
-            safe->refreshSessions();
-        };
-        if (! exists)
-            return save();
+        const auto file = safe->callbacks.sessionFileFor (name);
+        if (! file.getParentDirectory().exists())
+            return save (file);
         juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Replace session")
                                           .withMessage ("A session named \"" + name + "\" already exists. Replace it?")
                                           .withButton ("Replace", 1).withButton ("Cancel", 0),
-                                      [save] (int replace) { if (replace == 1) save(); });
+                                      [save, file] (int replace) { if (replace == 1) save (file); });
     }), true);
+   #else
+    // Where and its name: the system's dialog (the session is a folder with that name)
+    folder.createDirectory();
+    fileChooser = std::make_unique<juce::FileChooser> ("Save session as", folder.getChildFile (suggestion));
+    fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safe = juce::Component::SafePointer<SetupPanel> (this), save] (const juce::FileChooser& chooser)
+    {
+        const auto result = chooser.getResult();
+        if (safe != nullptr && result != juce::File() && safe->callbacks.sessionFileFor)
+            save (safe->callbacks.sessionFileFor (result.getFullPathName()));
+    });
+   #endif
 }
 
-void SetupPanel::loadSession (const juce::String& name)
+void SetupPanel::open()
 {
-    if (name.isEmpty())
+    // A session's file (or its folder)
+    const auto folder = callbacks.getSessionsFolder ? callbacks.getSessionsFolder() : juce::File();
+    fileChooser = std::make_unique<juce::FileChooser> ("Open session", folder, "*.xml");
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe = juce::Component::SafePointer<SetupPanel> (this)] (const juce::FileChooser& chooser)
+    {
+        const auto result = chooser.getResult();
+        if (safe == nullptr || result == juce::File() || ! safe->callbacks.sessionFileFor)
+            return;
+        const auto file = safe->callbacks.sessionFileFor (result.getFullPathName());
+        if (! file.existsAsFile())
+        {
+            if (safe->notify)
+                safe->notify ("No session in " + result.getFullPathName());
+            return;
+        }
+        safe->loadSession (file);
+    });
+}
+
+void SetupPanel::loadSession (const juce::File& file)
+{
+    if (file == juce::File())
         return;
-    callbacks.loadSession (name);
+    callbacks.loadSession (file);
     refreshSessions();
     // Back to the session (after the tap that loaded it: closing deletes this panel and the row that was tapped)
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SetupPanel> (this)]
@@ -373,65 +396,29 @@ void SetupPanel::loadSession (const juce::String& name)
     });
 }
 
-void SetupPanel::deleteSession (const juce::String& name)
+void SetupPanel::deleteSession (const juce::File& file)
 {
-    if (name.isEmpty() || ! callbacks.getFolder)
+    if (file == juce::File())
         return;
+    const auto name = file.getFileNameWithoutExtension();
     juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Delete session")
-                                          .withMessage ("Delete the session \"" + name + "\"? Its file goes to the trash.")
+                                          .withMessage ("Delete the session \"" + name + "\"? Its folder (with its audio files and recordings) goes to the trash.")
                                           .withButton ("Delete", 1).withButton ("Cancel", 0),
-                                  [safe = juce::Component::SafePointer<SetupPanel> (this), name] (int result)
+                                  [safe = juce::Component::SafePointer<SetupPanel> (this), file, name] (int result)
     {
         if (safe == nullptr || result != 1)
             return;
-        auto file = safe->sessionFile (name);
-        if (! file.moveToTrash())
-            file.deleteFile();  // No trash (iOS)
+        // Its folder (a session in a folder of its own), else its file
+        auto toDelete = file.getParentDirectory().getFileName() == name ? file.getParentDirectory() : file;
+        if (! toDelete.moveToTrash())
+            toDelete.deleteRecursively();  // No trash (iOS)
+        if (safe->callbacks.forgetSession)
+            safe->callbacks.forgetSession (file);
         if (safe->notify)
             safe->notify ("Deleted session " + name);
         safe->list.deselectAllRows();
         safe->refreshSessions();
     });
-}
-
-void SetupPanel::renameSession (const juce::String& name)
-{
-    auto* window = new juce::AlertWindow ("Rename session", "The new name of \"" + name + "\":", juce::MessageBoxIconType::NoIcon);
-    window->addTextEditor ("name", name, "Name");
-    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this), window, name] (int result)
-    {
-        if (safe == nullptr || result != 1)
-            return;
-        const auto newName = juce::File::createLegalFileName (window->getTextEditorContents ("name").trim());
-        if (newName.isEmpty() || newName == name)
-            return;
-        const auto target = safe->sessionFile (newName);
-        if (target.exists())
-        {
-            if (safe->notify)
-                safe->notify ("There is already a session named " + newName);
-            return;
-        }
-        if (! safe->sessionFile (name).moveFileTo (target))
-        {
-            if (safe->notify)
-                safe->notify ("Could not rename the session");
-            return;
-        }
-        // The current session keeps being the same, with its new name
-        if (safe->callbacks.getCurrentSession && safe->callbacks.getCurrentSession() == name && safe->callbacks.setCurrentSession)
-            safe->callbacks.setCurrentSession (newName);
-        if (safe->notify)
-            safe->notify ("Renamed session " + name + " to " + newName);
-        safe->list.deselectAllRows();
-        safe->refreshSessions();
-        for (size_t i = 0; i < safe->sessions.size(); ++i)
-            if (safe->sessions[i].name == newName)
-                safe->list.selectRow ((int) i);
-        safe->update();
-    }), true);
 }
 
 void SetupPanel::paint (juce::Graphics& g)
@@ -441,12 +428,16 @@ void SetupPanel::paint (juce::Graphics& g)
     auto top = b.removeFromTop (34);
     g.setColour (ShepherdColours::white);
     g.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
-    const auto title = "Setup  -  " + (shownCurrent.isNotEmpty() ? "session " + shownCurrent : juce::String ("new session (not saved)"));
+    const auto title = "Setup  -  " + (shownCurrent != juce::File() ? "session " + shownCurrent.getFileNameWithoutExtension() : juce::String ("new session (not saved)"));
     g.drawText (title, top, juce::Justification::centredLeft, true);
 
     g.setColour (ShepherdColours::dimText);
     g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+   #if JUCE_IOS
     g.drawText ("SESSIONS", sessionsTitle, juce::Justification::centredLeft, false);
+   #else
+    g.drawText ("RECENT SESSIONS", sessionsTitle, juce::Justification::centredLeft, false);
+   #endif
     g.drawText ("HARDWARE DEVICES", devicesTitle, juce::Justification::centredLeft, false);
     g.drawText ("AUDIO", audioTitle, juce::Justification::centredLeft, false);
     g.drawText ("FREESOUND", freesoundTitle, juce::Justification::centredLeft, false);
@@ -491,8 +482,12 @@ void SetupPanel::resized()
 
     // Sessions: buttons on top, then the list
     auto buttons = sessionsArea.removeFromTop (44);
-    const int buttonWidth = juce::jmin (130, (buttons.getWidth() - 2 * 6) / 3);
-    for (auto* button : { &newButton, &saveButton, &saveAsButton })
+    std::vector<LedButton*> sessionButtons { &newButton, &saveButton, &saveAsButton };
+    if (openButton.isVisible())
+        sessionButtons.insert (sessionButtons.begin() + 1, &openButton);
+    const int numSessionButtons = (int) sessionButtons.size();
+    const int buttonWidth = juce::jmin (130, (buttons.getWidth() - (numSessionButtons - 1) * 6) / numSessionButtons);
+    for (auto* button : sessionButtons)
     {
         button->setBounds (buttons.removeFromLeft (buttonWidth));
         buttons.removeFromLeft (6);

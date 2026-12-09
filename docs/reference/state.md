@@ -31,7 +31,8 @@ that has never been set may be missing from its node (pyshepherd then has no att
 | --- | --- | --- |
 | `uuid` | `uuid` | |
 | `version` | `version` | Shepherd's version. |
-| `dataLocation` | `data_location` | The data folder (sessions, settings, recordings). |
+| `dataLocation` | `data_location` | The data folder (sessions, settings). |
+| `sessionFile` | `session_file` | The session's file (`<folder>/<name>.xml`; `""` if it was never saved). |
 | `notesMonitoringDeviceName` | `notes_monitoring_device_name` | |
 | `renderWithInternalSynth` | `render_with_internal_synth` | |
 
@@ -39,7 +40,8 @@ that has never been set may be missing from its node (pyshepherd then has no att
 
 | Property | Python | |
 | --- | --- | --- |
-| `uuid`, `name`, `version` | | |
+| `uuid`, `version` | | |
+| `name` | `name` | The session's name: its folder's (`""` if it was never saved). |
 | `bpm` | `bpm` | Tempo. |
 | `meter` | `meter` | Beats per bar. |
 | `playing` | `playing` | *Playback*: the transport plays. |

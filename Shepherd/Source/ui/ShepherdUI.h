@@ -244,8 +244,8 @@ private:
     /** The setup page (knobs) and the setup panel (sessions and settings). */
     void toggleSetup();
     bool isSetupOpen() const { return dynamic_cast<SetupPanel*> (sheet.get()) != nullptr; }
-    void saveSession (const juce::String& name);
-    void loadSession (const juce::String& name);
+    void saveSession (const juce::File& file);
+    void loadSession (const juce::File& file);
     bool isMixerOpen() const { return dynamic_cast<MixerPanel*> (sheet.get()) != nullptr; }
     void showSheet (std::unique_ptr<BottomSheet> newSheet);
     void closeSheet();

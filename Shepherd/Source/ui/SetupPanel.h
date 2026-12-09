@@ -6,13 +6,15 @@
     The setup panel (Setup button), sliding up from the bottom like the other
     panels:
 
-    - Sessions: the sessions saved in the data location (<name>.xml, the
-      Python controller's slots are named with their number), the most
-      recent first, the current one marked. New (an empty session), Save (the
-      current session, over its file) and Save as (a new name) on top; each
-      session has its Load and Delete (to the trash) buttons; double tap a
-      session to load it, long press it to rename it. The title shows the
-      current session.
+    - Sessions: on macOS (and Windows, Linux) the sessions opened or saved
+      last, the last one first; on iPad the sessions in the sessions folder
+      (in Shepherd's folder of the app's documents, also in the Files app),
+      the most recent first. The current one is marked. New (an empty
+      session), Open... (a session anywhere, with the system's dialog; not on
+      iPad), Save (the current session, in its folder) and Save as (with the
+      system's dialog, or a name on iPad) on top; each session has its Load
+      and Delete (its folder to the trash) buttons; double tap a session to
+      load it. A session is a folder with its name (see Sequencer.h).
     - Hardware devices: the MIDI devices of hardwareDevices.json, outputs
       (what tracks play: a MIDI port and channel, standard MIDI or MPE, and
       the audio inputs where its sound comes back, and its device definition:
@@ -49,11 +51,13 @@ class SetupPanel : public BottomSheet,
 public:
     struct Callbacks
     {
-        std::function<juce::File()> getFolder;                          // Where the sessions are
-        std::function<juce::String()> getCurrentSession;                // Empty: not saved yet
-        std::function<void (const juce::String&)> saveSession, loadSession;
+        std::function<juce::Array<juce::File>()> getSessions;          // The sessions' files to list
+        std::function<juce::File()> getSessionsFolder;                  // Where sessions are saved by name
+        std::function<juce::File()> getCurrentSession;                  // Its file (invalid: not saved yet)
+        std::function<juce::File (const juce::String& nameOrPath)> sessionFileFor;  // See Sequencer::sessionFileFor
+        std::function<void (const juce::File&)> saveSession, loadSession;
+        std::function<void (const juce::File&)> forgetSession;          // Deleted: not in the recent sessions
         std::function<void()> newSession;
-        std::function<void (const juce::String&)> setCurrentSession;    // After renaming the current session's file
         std::function<juce::var()> getHardwareDevices;                  // The array of hardwareDevices.json
         std::function<bool (const juce::var&, const std::map<juce::String, juce::String>& renamedShortNames)> setHardwareDevices;
         std::function<juce::ValueTree()> getAudioDeviceNode;            // The AUDIO_DEVICE node (invalid: no audio)
@@ -78,23 +82,24 @@ public:
 
     /** Reads the saved sessions again. */
     void refreshSessions();
+    /** Saves the current session with another name (asks where). */
+    void saveAs();
     /** Reads the hardware devices again. */
     void refreshDevices();
 
 private:
-    struct SessionFile { juce::String name; juce::Time modified; };
+    struct SessionFile { juce::File file; juce::String name; juce::Time modified; };
 
     class SessionRow;
     int getNumRows() override { return (int) sessions.size(); }
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override {}
     juce::Component* refreshComponentForRow (int row, bool selected, juce::Component* existing) override;
 
-    juce::String selectedSession() const;
-    void saveAs();
-    void loadSession (const juce::String& name);
-    void deleteSession (const juce::String& name);
-    void renameSession (const juce::String& name);
-    juce::File sessionFile (const juce::String& name) const;
+    juce::File selectedSession() const;
+    void open();
+    void loadSession (const juce::File& file);
+    void deleteSession (const juce::File& file);
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     // Hardware devices
     class DeviceRow;
@@ -112,12 +117,12 @@ private:
 
     Callbacks callbacks;
     std::vector<SessionFile> sessions;
-    juce::String shownCurrent;
+    juce::File shownCurrent;
     juce::ListBox list { "Sessions", this };
     juce::Array<juce::var> devices;  // The definitions (objects)
     DeviceList deviceListModel { *this };
     juce::ListBox deviceList { "Hardware devices", &deviceListModel };
-    LedButton closeButton { "Close" }, newButton { "New" }, saveButton { "Save" }, saveAsButton { "Save as..." },
+    LedButton closeButton { "Close" }, newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." },
               addOutputButton { "+ Output" }, addInputButton { "+ Input" }, bluetoothButton { "Bluetooth" };
     juce::MidiDeviceListConnection midiDeviceListConnection;  // The devices' dots follow the ports connected
     // Audio: the device's settings (see refreshAudio)

@@ -179,9 +179,11 @@ Sequencer::Sequencer()
     // Init WebSockets
     initializeWS();
     
-    // Load the last session loaded or saved (the first one, "0", the first time; if there is no such file, it will
-    // create an empty session)
-    loadSessionFromFile(readLastSessionName());
+    // The sessions made before session folders, in folders; the working folders of sessions not saved (when the app
+    // closed); then the last session opened or saved (a new session if there is none)
+    moveOldSessionsToSessionFolders();
+    getDataLocation().getChildFile(".unsaved").deleteRecursively();
+    loadSessionFromFile(readLastSessionFile());
 
     sequencerInitialized = true;
 }
@@ -206,20 +208,113 @@ void Sequencer::bindState()
 }
 
 juce::File Sequencer::getDataLocation() {
+    // (SHEPHERD_DEBUG_DATA_LOCATION: another folder, for testing)
+    static const auto debugLocation = juce::SystemStats::getEnvironmentVariable("SHEPHERD_DEBUG_DATA_LOCATION", {});
+    if (juce::File::isAbsolutePath(debugLocation))
+        return juce::File(debugLocation);
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(SHEPHERD_DATA_DIRECTORY_NAME);
 }
 
-void Sequencer::saveCurrentSessionToFile(juce::String filePath)
+namespace
 {
-    juce::File outputFile;
-    if (juce::File::isAbsolutePath(filePath)){
-        // File path is an absolute path to a file where to save the session
-        outputFile = juce::File(filePath);
-    } else {
-        // File path is the name of the file only, save it in the default location
-        outputFile = getDataLocation().getChildFile(filePath).withFileExtension("xml");
+    /** The names of the audio files that clips in a tree use (audio clips' and frozen clips'). */
+    void collectSessionAudioFiles (const juce::ValueTree& tree, std::set<juce::String>& audioClips, std::set<juce::String>& frozen)
+    {
+        if (tree.hasType (ShepherdIDs::CLIP))
+        {
+            if (const auto name = tree.getProperty (AudioClipIDs::audioFile).toString(); name.isNotEmpty())
+                audioClips.insert (name);
+            if (const auto name = tree.getProperty (ShepherdIDs::frozenAudioFile).toString(); name.isNotEmpty())
+                frozen.insert (name);
+            return;
+        }
+        for (const auto& child : tree)
+            collectSessionAudioFiles (child, audioClips, frozen);
     }
-    
+
+    /** Whether a session's file is in a folder of its own (named as the file), not one of the old sessions. */
+    bool isInSessionFolder (const juce::File& file)
+    {
+        return file.getParentDirectory().getFileName() == file.getFileNameWithoutExtension();
+    }
+
+    /** Copies a folder's files to another folder (not those it has already). */
+    void copyMissingFiles (const juce::File& from, const juce::File& to)
+    {
+        for (const auto& file : from.findChildFiles (juce::File::findFiles, false))
+            if (! file.getFileName().startsWithChar ('.') && ! to.getChildFile (file.getFileName()).exists()
+                && to.createDirectory())
+                file.copyFileTo (to.getChildFile (file.getFileName()));
+    }
+}
+
+juce::File Sequencer::getSessionFolder()
+{
+    if (sessionFile != juce::File())
+        return sessionFile.getParentDirectory();
+    if (workingFolder == juce::File())
+        workingFolder = getDataLocation().getChildFile(".unsaved").getChildFile(juce::Uuid().toString());
+    return workingFolder;
+}
+
+juce::File Sequencer::findSessionAudioFile (const juce::String& name, bool frozen)
+{
+    const auto file = (frozen ? getSessionFreezeFolder() : getSessionAudioClipsFolder()).getChildFile (name);
+    if (name.isEmpty() || file.existsAsFile())
+        return file;
+    const auto old = getDataLocation().getChildFile (frozen ? "frozen" : "audio").getChildFile (name);
+    return old.existsAsFile() ? old : file;
+}
+
+juce::File Sequencer::sessionFileFor (const juce::String& nameOrPath)
+{
+    if (! juce::File::isAbsolutePath (nameOrPath))
+    {
+        const auto name = juce::File::createLegalFileName (nameOrPath.trim());
+        return getSessionsFolder().getChildFile (name).getChildFile (name + ".xml");
+    }
+    const juce::File path (nameOrPath);
+    if (path.existsAsFile())
+        return path;
+    if (path.hasFileExtension ("xml"))
+        return isInSessionFolder (path) ? path : path.getSiblingFile (path.getFileNameWithoutExtension()).getChildFile (path.getFileName());
+    return path.getChildFile (path.getFileName() + ".xml");
+}
+
+bool Sequencer::saveSessionTo (const juce::File& file, juce::String& error)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto folder = file.getParentDirectory();
+    const auto name = file.getFileNameWithoutExtension();
+    if (name.isEmpty() || ! folder.createDirectory())
+    {
+        error = "Can't write in " + folder.getFullPathName();
+        return false;
+    }
+    // Saved in another folder: the files of the session go with it. The ones of sessions made before session
+    // folders (the "audio" and "frozen" folders of the data location) are copied to its folder too
+    const auto previousFolder = getSessionFolder();
+    if (previousFolder != folder)
+    {
+        copyMissingFiles (previousFolder.getChildFile ("audio_clips"), folder.getChildFile ("audio_clips"));
+        copyMissingFiles (previousFolder.getChildFile ("freeze"), folder.getChildFile ("freeze"));
+    }
+    {
+        std::set<juce::String> audioClips, frozen;
+        collectSessionAudioFiles (state.getChildWithName(ShepherdIDs::SESSION), audioClips, frozen);
+        for (const auto& [names, isFrozen] : { std::pair { &audioClips, false }, std::pair { &frozen, true } })
+            for (const auto& fileName : *names)
+            {
+                const auto destination = folder.getChildFile (isFrozen ? "freeze" : "audio_clips").getChildFile (fileName);
+                const auto source = getDataLocation().getChildFile (isFrozen ? "frozen" : "audio").getChildFile (fileName);
+                if (! destination.existsAsFile() && source.existsAsFile() && destination.getParentDirectory().createDirectory())
+                    source.copyFileTo (destination);
+            }
+    }
+    // The session's name is its folder's
+    state.getChildWithName(ShepherdIDs::SESSION).setProperty(ShepherdIDs::name, name, nullptr);
+    const auto outputFile = file;
+
     // Get the part of the state that corresponds to the session, remove things from it like playhead positions,
     // play/recording state and other things which are "voaltile"
     juce::ValueTree savedState = state.getChildWithName(ShepherdIDs::SESSION).createCopy();
@@ -252,16 +347,39 @@ void Sequencer::saveCurrentSessionToFile(juce::String filePath)
     // Update version
     savedState.setProperty (ShepherdIDs::version, ProjectInfo::versionString , nullptr);
     
-    if (auto xml = std::unique_ptr<juce::XmlElement> (savedState.createXml())) {
-        xml->writeTo(outputFile);
+    auto xml = std::unique_ptr<juce::XmlElement> (savedState.createXml());
+    if (xml == nullptr || ! xml->writeTo(outputFile)) {
+        error = "Could not write " + outputFile.getFullPathName();
+        return false;
     }
 
     // The session is not modified anymore (its history is kept)
     commitSessionEdit(true);
     savedSnapshot = currentSnapshot;
     sessionModified = false;
-    currentSessionName = juce::File::isAbsolutePath(filePath) ? outputFile.getFileNameWithoutExtension() : filePath;
-    storeLastSessionName();
+    setSessionFile(outputFile);
+    addRecentSession(sessionFile);
+    deleteUnusedSessionFiles();
+    return true;
+}
+
+void Sequencer::deleteUnusedSessionFiles()
+{
+    // The files in the session's folder that neither the session, its history (undo and redo) nor the copied clips
+    // use. Files changed in the last minutes are kept (freezing, recording or downloading may not have finished)
+    std::set<juce::String> audioClips, frozen;
+    collectSessionAudioFiles (state.getChildWithName(ShepherdIDs::SESSION), audioClips, frozen);
+    for (const auto* stack : { &undoStack, &redoStack })
+        for (const auto& snapshot : *stack)
+            collectSessionAudioFiles (snapshot, audioClips, frozen);
+    collectSessionAudioFiles (copiedClip.state, audioClips, frozen);
+    for (const auto& copied : copiedSceneClips)
+        collectSessionAudioFiles (copied.state, audioClips, frozen);
+    const auto recent = juce::Time::getCurrentTime() - juce::RelativeTime::minutes (2);
+    for (const auto& [folder, used] : { std::pair { getSessionAudioClipsFolder(), &audioClips }, std::pair { getSessionFreezeFolder(), &frozen } })
+        for (const auto& file : folder.findChildFiles (juce::File::findFiles, false))
+            if (used->count (file.getFileName()) == 0 && file.getLastModificationTime() < recent)
+                file.deleteFile();
 }
 
 bool Sequencer::validateAndUpdateStateToLoad(juce::ValueTree& stateToCheck)
@@ -387,35 +505,156 @@ void Sequencer::loadSession(juce::ValueTree& stateToLoad)
 
 void Sequencer::loadNewEmptySession(int numTracks, int numScenes)
 {
-    currentSessionName = {};
+    deleteWorkingFolder();
+    setSessionFile(juce::File());
     DBG("Loading new empty state with " << numTracks << " tracks and " << numScenes << " scenes");
     juce::ValueTree stateToLoad = ShepherdHelpers::createDefaultSession(hardwareDevices->getAvailableOutputHardwareDeviceNames(), numTracks, numScenes);
+    stateToLoad.setProperty(ShepherdIDs::name, "", nullptr);  // It gets its name when it is saved
     loadSession(stateToLoad);
 }
 
-void Sequencer::loadSessionFromFile(juce::String filePath)
+void Sequencer::loadSessionFromFile(const juce::File& file)
 {
-    bool stateLoadedFromFileSuccessfully = false;
-    juce::File sessionFile;
-    if (juce::File::isAbsolutePath(filePath)){
-        // File path is an absolute path to a file where to save the session
-        sessionFile = juce::File(filePath);
-    } else {
-        // File path is the name of the file only, save it in the default location
-        sessionFile = getDataLocation().getChildFile(filePath).withFileExtension("xml");
-    }
     juce::ValueTree stateToLoad;
-    currentSessionName = juce::File::isAbsolutePath(filePath) ? sessionFile.getFileNameWithoutExtension() : filePath;
-    storeLastSessionName();
-    if (sessionFile.existsAsFile()){
-        if (auto xml = std::unique_ptr<juce::XmlElement> (juce::XmlDocument::parse (sessionFile))){
-            DBG("Loading session from: " << sessionFile.getFullPathName());
-            juce::ValueTree loadedState = juce::ValueTree::fromXml (*xml);  // Load new state into VT
-            stateToLoad = loadedState; // Then set the new state
-            stateLoadedFromFileSuccessfully = true;
+    if (file.existsAsFile()){
+        if (auto xml = std::unique_ptr<juce::XmlElement> (juce::XmlDocument::parse (file))){
+            DBG("Loading session from: " << file.getFullPathName());
+            stateToLoad = juce::ValueTree::fromXml (*xml);
         }
     }
+    if (! stateToLoad.isValid()){
+        loadNewEmptySession(DEFAULT_NUM_TRACKS, DEFAULT_NUM_SCENES);
+        return;
+    }
+    deleteWorkingFolder();
+    // A session in its folder has the folder's name. A file of a session made before session folders is loaded as a
+    // new session (its audio files are found where they were), which saving puts in a folder
+    setSessionFile(isInSessionFolder(file) ? file : juce::File());
+    stateToLoad.setProperty(ShepherdIDs::name, file.getFileNameWithoutExtension(), nullptr);
+    if (sessionFile != juce::File())
+        addRecentSession(sessionFile);
     loadSession(stateToLoad);
+}
+
+void Sequencer::setSessionFile (const juce::File& file)
+{
+    sessionFile = file;
+    state.setProperty(ShepherdIDs::sessionFile, file.getFullPathName(), nullptr);
+    if (onSessionFileChanged)
+        onSessionFileChanged();
+}
+
+void Sequencer::deleteWorkingFolder()
+{
+    if (workingFolder != juce::File())
+        workingFolder.deleteRecursively();
+    workingFolder = juce::File();
+}
+
+namespace
+{
+    // Session files in the settings file: paths in the data location are kept relative to it (on iOS, the app's
+    // folder changes when it is installed again)
+    juce::String settingsPathFor (const juce::File& file, const juce::File& dataLocation)
+    {
+        return file.isAChildOf (dataLocation) ? file.getRelativePathFrom (dataLocation).replaceCharacter ('\\', '/') : file.getFullPathName();
+    }
+
+    juce::File fileFromSettingsPath (const juce::String& path, const juce::File& dataLocation)
+    {
+        return juce::File::isAbsolutePath (path) ? juce::File (path) : dataLocation.getChildFile (path);
+    }
+}
+
+juce::Array<juce::File> Sequencer::getRecentSessions()
+{
+    juce::Array<juce::File> files;
+    for (const auto& path : getListStringPropertyFromSettingsFile("recentSessions")){
+        const auto file = fileFromSettingsPath(path, getDataLocation());
+        if (file.existsAsFile())
+            files.addIfNotAlreadyThere(file);
+    }
+    return files;
+}
+
+void Sequencer::addRecentSession (const juce::File& file)
+{
+    juce::Array<juce::var> paths { settingsPathFor(file, getDataLocation()) };
+    for (const auto& other : getRecentSessions())
+        if (other != file && paths.size() < maxRecentSessions)
+            paths.add(settingsPathFor(other, getDataLocation()));
+    setSettingsFileProperty("recentSessions", paths);
+}
+
+void Sequencer::forgetRecentSession (const juce::File& file)
+{
+    juce::Array<juce::var> paths;
+    for (const auto& other : getRecentSessions())
+        if (other != file)
+            paths.add(settingsPathFor(other, getDataLocation()));
+    setSettingsFileProperty("recentSessions", paths);
+}
+
+juce::File Sequencer::readLastSessionFile()
+{
+    const auto recent = getRecentSessions();
+    return recent.isEmpty() ? juce::File() : recent.getFirst();
+}
+
+void Sequencer::moveOldSessionsToSessionFolders()
+{
+    // Sessions made before session folders ("<name>.xml" in the data location, their audio files in its "audio" and
+    // "frozen" folders): each to "sessions/<name>/<name>.xml" with the files it uses. The old files are moved to
+    // "old sessions" (the audio folders are left as they are)
+    const auto location = getDataLocation();
+    std::vector<juce::File> moved;
+    auto oldSessions = location.findChildFiles (juce::File::findFiles, false, "*.xml");
+    std::sort (oldSessions.begin(), oldSessions.end(), [] (const auto& a, const auto& b) { return a.getLastModificationTime() < b.getLastModificationTime(); });
+    for (const auto& file : oldSessions){
+        auto xml = juce::XmlDocument::parse (file);
+        if (xml == nullptr || ! xml->hasTagName (ShepherdIDs::SESSION.toString()))
+            continue;  // Not a session (e.g. the audio device's settings)
+        auto name = juce::File::createLegalFileName (file.getFileNameWithoutExtension());
+        auto folder = getSessionsFolder().getChildFile (name);
+        for (int n = 2; folder.exists(); ++n)
+            folder = getSessionsFolder().getChildFile (name + " " + juce::String (n));
+        name = folder.getFileName();
+        if (! folder.createDirectory())
+            continue;
+        auto session = juce::ValueTree::fromXml (*xml);
+        session.setProperty (ShepherdIDs::name, name, nullptr);
+        std::set<juce::String> audioClips, frozen;
+        collectSessionAudioFiles (session, audioClips, frozen);
+        for (const auto& [names, isFrozen] : { std::pair { &audioClips, false }, std::pair { &frozen, true } })
+            for (const auto& fileName : *names){
+                const auto source = location.getChildFile (isFrozen ? "frozen" : "audio").getChildFile (fileName);
+                const auto destination = folder.getChildFile (isFrozen ? "freeze" : "audio_clips").getChildFile (fileName);
+                if (source.existsAsFile() && destination.getParentDirectory().createDirectory())
+                    source.copyFileTo (destination);
+            }
+        const auto newFile = folder.getChildFile (name + ".xml");
+        auto newXml = session.createXml();
+        if (newXml == nullptr || ! newXml->writeTo (newFile)){
+            folder.deleteRecursively();
+            continue;
+        }
+        newFile.setLastModificationTime (file.getLastModificationTime());
+        const auto backup = location.getChildFile ("old sessions");
+        if (backup.createDirectory())
+            file.moveFileTo (backup.getNonexistentChildFile (file.getFileNameWithoutExtension(), ".xml", false));
+        moved.push_back (newFile);
+        DBG("Moved session " << file.getFullPathName() << " to " << newFile.getFullPathName());
+    }
+    if (moved.empty())
+        return;
+    // In the recent sessions (the last one opened, from the old "lastSession.txt", first)
+    for (const auto& file : moved)
+        addRecentSession (file);
+    const auto lastSession = location.getChildFile ("lastSession.txt");
+    const auto lastName = lastSession.loadFileAsString().trim();
+    for (const auto& file : moved)
+        if (lastName.isNotEmpty() && juce::File::createLegalFileName (lastName) == file.getFileNameWithoutExtension())
+            addRecentSession (file);
 }
 
 juce::String Sequencer::getStringPropertyFromSettingsFile(juce::String propertyName)
@@ -612,6 +851,7 @@ Sequencer::CopiedClip Sequencer::copyOfClip (int trackIndex, int clipIndex)
         copied.state = clip->state.createCopy();
         copied.trackUuid = tracks->objects[trackIndex]->getUUID();
         copied.fromAudioTrack = tracks->objects[trackIndex]->isAudioTrack();
+        copied.sessionFolder = getSessionFolder();
     }
     return copied;
 }
@@ -633,10 +873,12 @@ ActionResult Sequencer::pasteClipCopy (const CopiedClip& copied, int trackIndex,
     {
         // A frozen note clip: its frozen audio as an audio clip (the file copied to the audio folder), else nothing
         const auto frozenName = copied.state.getProperty (ShepherdIDs::frozenAudioFile).toString();
-        const auto frozenFile = getDataLocation().getChildFile ("frozen").getChildFile (frozenName);
+        auto frozenFile = copied.sessionFolder.getChildFile ("freeze").getChildFile (frozenName);
+        if (! frozenFile.existsAsFile())
+            frozenFile = findSessionAudioFile (frozenName, true);
         if (frozenName.isEmpty() || ! frozenFile.existsAsFile())
             return ActionResult::fail ("Note clips can't be copied to audio clips");
-        const auto audioFile = getDataLocation().getChildFile ("audio").getChildFile (frozenName);
+        const auto audioFile = getSessionAudioClipsFolder().getChildFile (frozenName);
         if (! audioFile.existsAsFile() && ! (audioFile.getParentDirectory().createDirectory() && frozenFile.copyFileTo (audioFile)))
             return ActionResult::fail ("Couldn't copy the frozen audio");
         const double multiplier = copied.state.getProperty (ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier);
@@ -648,6 +890,19 @@ ActionResult Sequencer::pasteClipCopy (const CopiedClip& copied, int trackIndex,
         state.setProperty (AudioClipIDs::audioFile, frozenName, nullptr);
         state.setProperty (AudioClipIDs::audioBpm, std::round (bpm * 100.0) / 100.0, nullptr);
         state.setProperty (AudioClipIDs::audioFollowTempo, true, nullptr);
+    }
+    // Copied from another session: the audio files it uses are copied to this session's folder
+    if (copied.sessionFolder != juce::File() && copied.sessionFolder != getSessionFolder())
+    {
+        for (const auto& [id, subfolder] : { std::pair { AudioClipIDs::audioFile, "audio_clips" }, std::pair { ShepherdIDs::frozenAudioFile, "freeze" } })
+        {
+            const auto name = state.getProperty (id).toString();
+            const auto source = copied.sessionFolder.getChildFile (subfolder).getChildFile (name);
+            const auto destination = getSessionFolder().getChildFile (subfolder).getChildFile (name);
+            if (name.isNotEmpty() && source.existsAsFile() && ! destination.existsAsFile()
+                && ! (destination.getParentDirectory().createDirectory() && source.copyFileTo (destination)))
+                return ActionResult::fail ("Couldn't copy the clip's audio");
+        }
     }
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
     clip->pasteFromClipState (state, copied.trackUuid == tracks->objects[trackIndex]->getUUID());
@@ -1976,20 +2231,6 @@ void Sequencer::restoreSessionSnapshot (const juce::ValueTree& snapshot)
         onSessionRestored();
 }
 
-void Sequencer::storeLastSessionName()
-{
-    if (currentSessionName.isNotEmpty())
-        getDataLocation().getChildFile("lastSession.txt").replaceWithText(currentSessionName);
-}
-
-juce::String Sequencer::readLastSessionName()
-{
-    const auto name = getDataLocation().getChildFile("lastSession.txt").loadFileAsString().trim();
-    if (name.isNotEmpty() && getDataLocation().getChildFile(name).withFileExtension("xml").existsAsFile())
-        return name;
-    return "0";
-}
-
 //==============================================================================
 void Sequencer::playScene(int sceneN)
 {
@@ -2624,17 +2865,16 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
 {
     auto sessionResult = [this] { return ActionResult::ok(ActionResult::object("session", state.getChildWithName(ShepherdIDs::SESSION)[ShepherdIDs::uuid])); };
     if (action == ACTION_ADDRESS_SESSION_LOAD) {
-        if (parameters.size() < 1) return ActionResult::fail("Missing the session's name");
-        juce::String filePath = parameters[0];
-        auto sessionFile = juce::File::isAbsolutePath(filePath) ? juce::File(filePath) : getDataLocation().getChildFile(filePath).withFileExtension("xml");
-        if (!sessionFile.existsAsFile()) return ActionResult::fail("No session named " + filePath);
-        loadSessionFromFile(filePath);
+        if (parameters.size() < 1 || parameters[0].trim().isEmpty()) return ActionResult::fail("Missing the session's name");
+        const auto file = sessionFileFor(parameters[0]);
+        if (!file.existsAsFile()) return ActionResult::fail("No session named " + parameters[0]);
+        loadSessionFromFile(file);
         return sessionResult();
     } else if (action == ACTION_ADDRESS_SESSION_SAVE){
-        if (parameters.size() < 1) return ActionResult::fail("Missing the session's name");
-        juce::String filePath = parameters[0];
-        saveCurrentSessionToFile(filePath);
-        return ActionResult::ok();
+        if (parameters.size() < 1 || parameters[0].trim().isEmpty()) return ActionResult::fail("Missing the session's name");
+        juce::String error;
+        if (! saveSessionTo(sessionFileFor(parameters[0]), error)) return ActionResult::fail(error);
+        return ActionResult::ok(ActionResult::object("file", sessionFile.getFullPathName()));
     } else if (action == ACTION_ADDRESS_SESSION_NEW){
         if (parameters.size() < 2) return ActionResult::fail("Missing the number of tracks and scenes");
         int numTracks = parameters[0].getIntValue();
@@ -2647,10 +2887,6 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
     } else if (action == ACTION_ADDRESS_SESSION_UNDO || action == ACTION_ADDRESS_SESSION_REDO){
         const bool done = action == ACTION_ADDRESS_SESSION_UNDO ? undo() : redo();
         return ActionResult::ok(ActionResult::object("done", done));
-    } else if (action == ACTION_ADDRESS_SESSION_SET_NAME){
-        if (parameters.size() < 1) return ActionResult::fail("Missing the name");
-        state.getChildWithName(ShepherdIDs::SESSION).setProperty(ShepherdIDs::name, parameters[0].trim(), nullptr);
-        return ActionResult::ok();
     }
     return ActionResult::fail("Unknown action: " + action);
 }

@@ -115,7 +115,7 @@ STATE (settings)
 - Session recording (`Source/SessionRecorder.h`, owned by `TrackAudioEngine`): armed with `/recording/arm`, it records
   each time the transport plays (not counting in) until it stops, the mix after the master volume (no metronome or
   preview) and, with `/recording/setMultitrack`, each track after its gain and pan (not saved if completely silent), to 24-bit stereo WAV files in
-  `/recording/setFolder` (default `recordings` in the data location; both kept in `backendSettings.json`). Writers are
+  `/recording/setFolder` (default `recordings` in the session's folder; both kept in `backendSettings.json`). Writers are
   made ready (hidden temporary files) while armed, so the audio thread starts at the first block; `ThreadedWriter`s
   write to the disk in the background, so memory stays flat. The files get their names when a recording ends
   (`YYYYMMDD-HHMM <session name>[-n].wav`, `...-<track name>.wav`). The RECORDING node has its status, folder,
@@ -135,7 +135,17 @@ STATE (settings)
 - Note expression (`Expression.h`): `pressure`, `slide` and `glide` curves on notes as `time:value` points; lanes are
   type 2 events with a `controller` (`cc<n>`, `pitchBend`, `channelPressure`) and `points`.
 - Plugin states are stored in the session when it is saved.
-- Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): sessions, `hardwareDevices.json`,
+- Session files (`Sequencer.h`, "Session files"): a session is a folder with its name, `<name>/<name>.xml` (the SESSION
+  `name` is the folder's; Save as is the only way to rename), with `freeze`, `audio_clips` and `recordings` (the
+  default of the session recording). The session refers to its audio files by name (`Sequencer::findSessionAudioFile`,
+  which also finds them in the old shared `audio` and `frozen` folders). A session not saved yet uses a working folder
+  (`.unsaved/<id>` in the data location; its recordings go to `recordings` in the data location); saving in another
+  folder copies the audio files. Saving deletes the files the session, its undo history and the copied clips don't use
+  (not those changed in the last 2 minutes). Pasting a clip from another session copies its files. The STATE property
+  `sessionFile` is the session's file. Recent sessions (macOS list) are `recentSessions` in `backendSettings.json`;
+  on iPad the list is the `sessions` folder. At start, old sessions (`<name>.xml` in the data location) are moved to
+  `sessions/<name>/` (`Sequencer::moveOldSessionsToSessionFolders`; the old files go to `old sessions`).
+- Data location: `~/Documents/Shepherd` (macOS), the app's Documents folder (iPad): `sessions`, `hardwareDevices.json`,
   `backendSettings.json`, `device_definitions/<name>.json`, `deviceDefinitionAssignments.json`, `freesound.json`,
   `audioDeviceSettings.xml` (the audio device chosen last, with `/audio/setDevice`).
 
@@ -159,6 +169,8 @@ in step when the state or the actions change.
 
 Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 
+- `SHEPHERD_DEBUG_DATA_LOCATION=<folder>`: uses that folder as the data location (sessions, settings), e.g. a copy of
+  `~/Documents/Shepherd` to try changes that move or delete session files.
 - `SHEPHERD_DEBUG_DEMO=1`: fills some clips with notes, plays scene 1 and starts the transport.
 - `SHEPHERD_DEBUG_SNAPSHOT=<png>`: renders the UI to a PNG and quits, after `SHEPHERD_DEBUG_SNAPSHOT_DELAY` ms (default
   3000), at `SHEPHERD_DEBUG_SNAPSHOT_SCALE` (default 1). The Push 2 display is saved too, as `<name>-push2.png`. This

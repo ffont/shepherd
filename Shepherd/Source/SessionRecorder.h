@@ -45,14 +45,14 @@ public:
     bool isArmed() const { return armed; }
     Status getStatus() const;
     void setFolder (const juce::File& newFolder);  // An invalid file: the default folder
-    juce::File getFolder() const { return folder != juce::File() ? folder : defaultFolder; }
+    juce::File getFolder() const { return folder != juce::File() ? folder : getDefaultFolder ? getDefaultFolder() : juce::File(); }
     bool usesDefaultFolder() const { return folder == juce::File(); }
-    void setDefaultFolder (const juce::File& newDefaultFolder) { defaultFolder = newDefaultFolder; }
     void setMultitrack (bool shouldRecordTracks);
     bool isMultitrack() const { return multitrack; }
     /** The files of the last recording that ended (the mix first). */
     juce::Array<juce::File> getLastFiles() const { return lastFiles; }
 
+    std::function<juce::File()> getDefaultFolder;          // When no folder was set
     std::function<juce::String()> getSessionName;
     std::function<juce::StringArray()> getTrackNames;     // Of the session's tracks, in order
     std::function<void (const juce::String&)> onMessage;  // A recording saved, or an error
@@ -89,7 +89,7 @@ private:
     void finishTake (std::unique_ptr<Take> take);
     void notifyStatus();
 
-    juce::File folder, defaultFolder;
+    juce::File folder;
     bool armed = false, multitrack = false;
     juce::Array<juce::File> lastFiles;
     juce::TimeSliceThread writerThread { "Session recorder" };

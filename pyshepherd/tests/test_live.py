@@ -504,3 +504,33 @@ def test_read_only_nodes_and_device_errors(connected):
         state.set_audio_device(type='No such type')
     with pytest.raises(ps.ShepherdActionError, match='No hardware device'):
         state.set_device_definition('No such device', '-')
+
+
+@pytest.mark.skipif(os.environ.get('SHEPHERD_LIVE_SESSION_FILES') != '1',
+                    reason='loads the session again (unsaved changes are lost); SHEPHERD_LIVE_SESSION_FILES=1 runs it')
+def test_session_folders(connected, tmp_path):
+    # Saved in a folder with its name, with the audio files it uses; loaded from its folder or its file
+    import glob
+    from pyshepherd import pyshepherd as ps
+    state = connected.state
+    original = state.session_file
+    folder = tmp_path / 'Live test'
+    try:
+        result = connected.session.save(str(folder))
+        assert result['file'] == str(folder / 'Live test.xml') and (folder / 'Live test.xml').is_file()
+        end = time.time() + TIMEOUT
+        while not (connected.state.session_file == result['file'] and connected.session.name == 'Live test'):
+            assert time.time() < end, 'Timed out waiting for the session file'
+            time.sleep(0.05)
+        for subfolder in ('freeze', 'audio_clips'):
+            for f in glob.glob(str(folder / subfolder / '*')):
+                assert os.path.getsize(f) > 0
+        session = connected.session.load(str(folder))
+        assert session.name == 'Live test' and connected.state.session_file == result['file']
+        with pytest.raises(ps.ShepherdActionError):
+            session.load(str(tmp_path / 'Nothing here'))
+    finally:
+        if original:
+            connected.session.load(original)
+        else:
+            connected.session.new(8, 8)

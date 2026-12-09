@@ -25,9 +25,8 @@ action. Actions marked *long* reply `started` before they finish.
 | Address | Parameters | pyshepherd |
 | --- | --- | --- |
 | `/session/new` | number of tracks (up to 16), number of scenes; result `{"session": uuid}` | `Session.new` |
-| `/session/load` | name in the data folder, or an absolute path; result `{"session": uuid}` | `Session.load` |
-| `/session/save` | name in the data folder, or an absolute path | `Session.save` |
-| `/session/setName` | name | `Session.set_name` |
+| `/session/load` | name of a session in the sessions folder, or the absolute path of its folder or its file; result `{"session": uuid}` | `Session.load` |
+| `/session/save` | name (in the sessions folder), or the absolute path of its folder; result `{"file": path}` | `Session.save` |
 | `/session/undo` | result `{"done": bool}` (false if there was nothing to undo) | `Session.undo` |
 | `/session/redo` | result `{"done": bool}` | `Session.redo` |
 | `/session/setMasterGain` | dB | `Session.set_master_gain` |

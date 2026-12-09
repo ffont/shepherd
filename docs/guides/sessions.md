@@ -54,15 +54,28 @@ session.scene_set_length(0, 0)                  # Plays until another scene play
 
 ## Saving and loading
 
-Sessions are saved in Shepherd's data folder (`~/Documents/Shepherd` on macOS, the app's Documents folder on the
-iPad).
+A session is a folder with its name. It has the session (`My song/My song.xml`) and the audio files it uses: those of
+its frozen clips (`freeze`), of its audio clips (imported, downloaded from Freesound or recorded; `audio_clips`), and
+its session recordings (`recordings`). The session's name is its folder's: saving it with another name (Save as) makes
+a new folder, with copies of its audio files. Saving also deletes the audio files in its folder that the session doesn't
+use anymore (unless undo or a copied clip still needs them).
+
+Sessions saved by name go to the `sessions` folder of Shepherd's data folder (`~/Documents/Shepherd` on macOS, the
+app's Documents folder on the iPad, also in the Files app). On macOS they can be anywhere (Open... and Save as... in
+Setup), and Setup lists the ones opened last; on the iPad Setup lists the sessions in the `sessions` folder (to open a
+session made on a Mac, copy its folder there).
 
 ```python
-session.set_name('My song')
-session.save('My song')                 # A name in the data folder, or an absolute path
-session = session.load('Another song')  # Returns the new session
-session = session.new(8, 8)             # 8 tracks, 8 scenes
+session.save('My song')                         # In the sessions folder: sessions/My song/My song.xml
+session.save('/Users/me/Music/My song')         # Or an absolute path: that folder (or its .xml file)
+state.session_file                              # '/Users/me/Music/My song/My song.xml' ('' if never saved)
+session = session.load('Another song')          # A name, or a path (its folder or its .xml); returns the new session
+session = session.new(8, 8)                     # 8 tracks, 8 scenes
 ```
+
+A new session saves its audio files in a working folder until it is saved (deleted if it isn't). Sessions saved by
+older versions of Shepherd (`<name>.xml` in the data folder) are moved to the sessions folder the first time Shepherd
+starts, with the audio files they use (the old files are kept in `old sessions`).
 
 After `load` and `new`, the objects of the previous session are stale: take them again from the session returned (see
 [the state](state.md#loading-another-session)).
@@ -94,7 +107,7 @@ records each time the transport plays, until it stops, in a new file named with 
 
 ```python
 state = app.state
-state.set_session_recording_folder('/Users/me/Recordings')  # '' for the default: recordings in the data folder
+state.set_session_recording_folder('/Users/me/Recordings')  # '' for the default: the session's recordings folder
 state.set_session_recording_multitrack(True)
 state.set_session_recording_armed(True)
 session.play()

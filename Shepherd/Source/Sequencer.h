@@ -285,9 +285,33 @@ public:
     bool redo();
     /** Whether the session has changed since it was loaded or saved. */
     bool isSessionModified() const { return sessionModified; }
-    /** The name of the session's file ("" for a new session that was never saved). */
-    juce::String getCurrentSessionName() const { return currentSessionName; }
-    void setCurrentSessionName (const juce::String& newName) { currentSessionName = newName; storeLastSessionName(); }
+    // Session files (message thread). A saved session is a folder with the session's name, which has the session
+    // ("<name>.xml"), the audio of its frozen clips ("freeze"), of its audio clips ("audio_clips") and its session
+    // recordings ("recordings"). The session's files are named by their file names only, so the folder can be moved.
+    // A session not saved yet has a working folder (in ".unsaved" in the data location, deleted when another session
+    // is loaded and at the next start). Saving in another folder (Save as, or the first time) copies the files to it.
+    /** The name of the session (its folder's name; "" for a new session that was never saved). */
+    juce::String getCurrentSessionName() const { return sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String(); }
+    /** The session's file ("<folder>/<name>.xml"), or an invalid file if it was never saved. */
+    juce::File getSessionFile() const { return sessionFile; }
+    /** The session's folder (its working folder if it was never saved). */
+    juce::File getSessionFolder();
+    juce::File getSessionAudioClipsFolder() { return getSessionFolder().getChildFile ("audio_clips"); }
+    juce::File getSessionFreezeFolder() { return getSessionFolder().getChildFile ("freeze"); }
+    juce::File getSessionRecordingsFolder() { return getSessionFolder().getChildFile ("recordings"); }
+    /** Where a file of the session is (an audio clip's or a frozen clip's): in the session's folder, else where sessions
+        made before session folders kept them ("audio" and "frozen" in the data location). */
+    juce::File findSessionAudioFile (const juce::String& name, bool frozen);
+    /** Where sessions are saved by name ("sessions" in the data location). */
+    juce::File getSessionsFolder() { return getDataLocation().getChildFile ("sessions"); }
+    /** A session's file from a name (a session in the sessions folder) or an absolute path (of its folder or its
+        file; a folder that doesn't exist yet when saving). */
+    juce::File sessionFileFor (const juce::String& nameOrPath);
+    /** The sessions opened or saved last (their files, the last one first). */
+    juce::Array<juce::File> getRecentSessions();
+    void forgetRecentSession (const juce::File& file);
+    /** Called when the session's file changes (loaded, saved somewhere else, a new session). */
+    std::function<void()> onSessionFileChanged;
     /** Called after undo/redo restored parts of the session (e.g. for the audio engine to apply its settings). */
     std::function<void()> onSessionRestored;
 
@@ -330,9 +354,8 @@ private:
     // Save/load
     void loadSession(juce::ValueTree& stateToLoad);
     void loadNewEmptySession(int numTracks, int numScenes);
-    void loadSessionFromFile(juce::String filePath);
+    void loadSessionFromFile(const juce::File& file);
     bool validateAndUpdateStateToLoad(juce::ValueTree& state);
-    void saveCurrentSessionToFile(juce::String filePath);
 
     // Settings file
     std::vector<juce::String> getListStringPropertyFromSettingsFile(juce::String propertyName);
@@ -445,13 +468,18 @@ private:
     bool sessionEditPending = false, restoringSession = false, sessionModified = false;
     double lastSessionEditTime = 0.0;
     juce::String lastActionKey;  // The last action and its target (see performAction)
-    static constexpr int maxUndoSteps = 100;
-    juce::String currentSessionName;
-    void storeLastSessionName();
-    juce::String readLastSessionName();
+    static constexpr int maxUndoSteps = 100, maxRecentSessions = 20;
+    juce::File sessionFile, workingFolder;
+    void addRecentSession (const juce::File& file);
+    juce::File readLastSessionFile();
+    void deleteWorkingFolder();
+    void setSessionFile (const juce::File& file);
+    void moveOldSessionsToSessionFolders();
+    bool saveSessionTo (const juce::File& file, juce::String& error);
+    void deleteUnusedSessionFiles();
 
     // Copied clips (see copyClip)
-    struct CopiedClip { juce::ValueTree state; juce::String trackUuid; bool fromAudioTrack = false; };
+    struct CopiedClip { juce::ValueTree state; juce::String trackUuid; bool fromAudioTrack = false; juce::File sessionFolder; };
     CopiedClip copiedClip;
     std::vector<CopiedClip> copiedSceneClips;  // By track index
     CopiedClip copyOfClip (int trackIndex, int clipIndex);

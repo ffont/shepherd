@@ -92,7 +92,6 @@ def create_session(app):
     # A new session with 5 tracks and 8 scenes. It returns the new Session: objects of the old one are stale now.
     session = app.session.new(num_tracks=5, num_scenes=8)
 
-    session.set_name('API demo')
     session.set_bpm(118)
     session.set_meter(4)
     session.set_master_gain(-3.0)

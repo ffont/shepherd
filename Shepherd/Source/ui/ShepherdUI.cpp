@@ -479,16 +479,17 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     redoButton.onTap = [this] { redo(); };
     saveButton.onTap = [this]
     {
-        const auto name = sequencer.getCurrentSessionName();
-        if (name.isEmpty())
+        const auto file = sequencer.getSessionFile();
+        if (file == juce::File())
         {
-            // A new session: the setup panel, to save it in a slot
+            // A new session: Save as, in the setup panel
             if (! isSetupOpen())
                 toggleSetup();
-            notify ("Choose where to save the session");
+            if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
+                setup->saveAs();
             return;
         }
-        saveSession (name);
+        saveSession (file);
     };
     // Session recording: a tap arms it (or disarms it, which stops a recording); the menu has its folder and multitrack
     sessionRecordButton.onTap = [this]
@@ -1958,9 +1959,9 @@ void ShepherdUI::knobTapped (int knob)
     if (page != Page::setup)
         return;
     if (knob == 6)
-        saveSession (juce::String (saveSlot));
+        saveSession (sequencer.sessionFileFor (juce::String (saveSlot)));  // The numbered sessions, in the sessions folder
     else if (knob == 7)
-        loadSession (juce::String (loadSlot));
+        loadSession (sequencer.sessionFileFor (juce::String (loadSlot)));
     if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
         setup->refreshSessions();
 }
@@ -2082,33 +2083,31 @@ void ShepherdUI::redo()
 
 juce::String ShepherdUI::sessionTitle() const
 {
-    // Its number (or the name of its file) and its name, with a dot if it was modified since it was loaded or saved
-    const auto file = sequencer.getCurrentSessionName();
-    auto title = file.isEmpty() ? juce::String ("New") : file.containsOnly ("0123456789") ? "#" + file : file;
+    // Its name (its folder's; a session not saved yet: "New", or the name of the old session's file it was loaded from),
+    // with a dot if it was modified since it was loaded or saved
     const auto name = session().getProperty (ShepherdIDs::name).toString();
-    if (name.isNotEmpty() && name != file)
-        title << "\n" << name;
+    auto title = sequencer.getCurrentSessionName().isNotEmpty() ? sequencer.getCurrentSessionName() : name.isNotEmpty() ? name : juce::String ("New");
     if (sequencer.isSessionModified())
         title = juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x8f ")) + title;
     return title;
 }
 
-void ShepherdUI::saveSession (const juce::String& name)
+void ShepherdUI::saveSession (const juce::File& file)
 {
     if (audioEngine != nullptr)
         audioEngine->storePluginStates();
-    if (action (ACTION_ADDRESS_SESSION_SAVE, { name }).isOk())
-        notify ("Saved session " + name);
+    if (action (ACTION_ADDRESS_SESSION_SAVE, { file.getFullPathName() }).isOk())
+        notify ("Saved session " + file.getFileNameWithoutExtension());
 }
 
-void ShepherdUI::loadSession (const juce::String& name)
+void ShepherdUI::loadSession (const juce::File& file)
 {
-    auto load = [safe = juce::Component::SafePointer<ShepherdUI> (this), name]
+    auto load = [safe = juce::Component::SafePointer<ShepherdUI> (this), file]
     {
         if (safe == nullptr)
             return;
-        if (safe->action (ACTION_ADDRESS_SESSION_LOAD, { name }).isOk())
-            safe->notify ("Loaded session " + name);
+        if (safe->action (ACTION_ADDRESS_SESSION_LOAD, { file.getFullPathName() }).isOk())
+            safe->notify ("Loaded session " + file.getFileNameWithoutExtension());
     };
     // Stop the current session first (as the Stop button), and load once the audio thread has stopped its clips and
     // sent their note offs (the instruments' releases fade during the wait)
@@ -2130,11 +2129,25 @@ void ShepherdUI::toggleSetup()
         return;
     }
     SetupPanel::Callbacks callbacks;
-    callbacks.getFolder = [this] { return sequencer.getDataLocation(); };
-    callbacks.getCurrentSession = [this] { return sequencer.getCurrentSessionName(); };
-    callbacks.saveSession = [this] (const juce::String& name) { saveSession (name); };
-    callbacks.loadSession = [this] (const juce::String& name) { loadSession (name); };
-    callbacks.setCurrentSession = [this] (const juce::String& name) { sequencer.setCurrentSessionName (name); };
+    callbacks.getSessions = [this]
+    {
+       #if JUCE_IOS
+        // All the sessions in the sessions folder ("<name>/<name>.xml")
+        juce::Array<juce::File> files;
+        for (const auto& folder : sequencer.getSessionsFolder().findChildFiles (juce::File::findDirectories, false))
+            if (const auto file = folder.getChildFile (folder.getFileName() + ".xml"); file.existsAsFile())
+                files.add (file);
+        return files;
+       #else
+        return sequencer.getRecentSessions();
+       #endif
+    };
+    callbacks.getSessionsFolder = [this] { return sequencer.getSessionsFolder(); };
+    callbacks.getCurrentSession = [this] { return sequencer.getSessionFile(); };
+    callbacks.sessionFileFor = [this] (const juce::String& nameOrPath) { return sequencer.sessionFileFor (nameOrPath); };
+    callbacks.saveSession = [this] (const juce::File& file) { saveSession (file); };
+    callbacks.loadSession = [this] (const juce::File& file) { loadSession (file); };
+    callbacks.forgetSession = [this] (const juce::File& file) { sequencer.forgetRecentSession (file); };
     callbacks.newSession = [this]
     {
         // As many tracks as the current one, and the default scenes
@@ -3529,6 +3542,7 @@ void ShepherdUI::debugStressStep (juce::Random& random)
 void ShepherdUI::setUpDebugHooks()
 {
     // Debug hooks (environment variables, for development on the Mac):
+    //  SHEPHERD_DEBUG_DATA_LOCATION=<folder>  another data folder (sessions, settings), e.g. a copy (Sequencer)
     //  SHEPHERD_DEBUG_DEMO=1           fills some clips with notes, plays scene 1 and starts the transport
     //  SHEPHERD_DEBUG_PAGE=setup       shows the setup page
     //  SHEPHERD_DEBUG_SNAPSHOT=<png>   saves a snapshot of the UI after SHEPHERD_DEBUG_SNAPSHOT_DELAY ms (default 3000)

@@ -49,6 +49,7 @@ parameters_data = {
     'currentquantizationstep': (float, "current_quantization_step"),
     'cyclelengthinbeats': (float, "cycle_length_in_beats"),  # Polymeter (read-only): when all rows line up again
     'datalocation': (str, "data_location"),
+    'sessionfile': (str, "session_file"),  # The current session's file ("" if it was never saved)
     'doingcountin': (bool, "doing_count_in"),
     'duration': (float, "duration"),
     'editorview': (str, "editor_view"),
@@ -278,6 +279,7 @@ class State(BaseShepherdClass):
     info_nodes: dict = {}  # The read-only nodes (InfoNode) by type
 
     data_location: str
+    session_file: str
     notes_monitoring_device_name: str
     render_with_internal_synth: str
     version: str
@@ -384,7 +386,8 @@ class State(BaseShepherdClass):
         return self._send_msg_to_app('/recording/arm', [1 if armed else 0], wait=wait)
 
     def set_session_recording_folder(self, folder='', wait=True):
-        """Where the recordings go (an absolute path; '' for the default, "recordings" in the data location)."""
+        """Where the recordings go (an absolute path; '' for the default: "recordings" in the session's folder, or in
+        the data location for a session not saved yet)."""
         return self._send_msg_to_app('/recording/setFolder', [folder], wait=wait)
 
     def set_session_recording_multitrack(self, multitrack=True, wait=True):
@@ -536,12 +539,14 @@ class Session(BaseShepherdClass):
         return None
 
     def save(self, save_session_name, wait=True):
-        """Saves the session in Shepherd's data location with that name (or at that absolute path)."""
+        """Saves the session in a folder with its name, in Shepherd's sessions folder (or that absolute path of its
+        folder), with the audio files it uses; the session takes that name. Returns {'file': path of its .xml}."""
         return self._send_msg_to_app('/session/save', [save_session_name], wait=wait)
 
     def load(self, load_session_name, wait=True) -> Optional[Session]:
-        """Loads a saved session and returns it (None with wait=False). This session's objects become stale (their
-        methods raise StaleObjectError)."""
+        """Loads a saved session (its name in the sessions folder, or the absolute path of its folder or its .xml)
+        and returns it (None with wait=False). This session's objects become stale (their methods raise
+        StaleObjectError)."""
         result = self._send_msg_to_app('/session/load', [load_session_name], wait=wait)
         return self.shepherd_backend_interface.wait_for_session(result)
 
@@ -637,10 +642,6 @@ class Session(BaseShepherdClass):
         """Redoes the last undone edit of the session; returns whether there was one (None with wait=False)."""
         result = self._send_msg_to_app('/session/redo', [], wait=wait)
         return None if result is None else bool(result.get('done'))
-
-    def set_name(self, name, wait=True):
-        """The session's name (shown below its file name; saved with it)."""
-        return self._send_msg_to_app('/session/setName', [name], wait=wait)
 
     def get_scene_names(self) -> List[str]:
         """The names of the scenes ('' for one with the default name, "Scene <n>"); the list may be shorter than the

@@ -611,8 +611,13 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
 
 void TrackAudioEngine::setUpSessionRecorder()
 {
-    // Its folder (default: "recordings" in the data location) and multitrack, from the settings file
-    sessionRecorder.setDefaultFolder (sequencer.getDataLocation().getChildFile ("recordings"));
+    // Its folder (default: "recordings" in the session's folder, or in the data location for a session not saved yet)
+    // and multitrack, from the settings file
+    sessionRecorder.getDefaultFolder = [this]
+    {
+        return sequencer.getSessionFile() != juce::File() ? sequencer.getSessionRecordingsFolder()
+                                                          : sequencer.getDataLocation().getChildFile ("recordings");
+    };
     const auto folder = sequencer.getStringPropertyFromSettingsFile ("sessionRecordingFolder");
     if (folder.isNotEmpty() && juce::File::isAbsolutePath (folder))
         sessionRecorder.setFolder (juce::File (folder));
@@ -636,6 +641,7 @@ void TrackAudioEngine::setUpSessionRecorder()
             onMessage (message);
     };
     sessionRecorder.onStatusChanged = [this] { updateRecordingNode(); };
+    sequencer.onSessionFileChanged = [this] { updateRecordingNode(); };  // Its default folder is the session's
     updateRecordingNode();
 }
 
@@ -663,6 +669,7 @@ TrackAudioEngine::~TrackAudioEngine()
     audioLoader.removeAllJobs (true, 10000);
     state.removeListener (this);
     sequencer.onSessionRestored = nullptr;
+    sequencer.onSessionFileChanged = nullptr;
     std::vector<std::shared_ptr<TrackRender>> old;
     {
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
@@ -1081,7 +1088,7 @@ void TrackAudioEngine::addFrozenAudio (const juce::AudioBuffer<float>& audio, ju
 
 juce::File TrackAudioEngine::getFrozenAudioFolder()
 {
-    return sequencer.getDataLocation().getChildFile ("frozen");
+    return sequencer.getSessionFreezeFolder();
 }
 
 bool TrackAudioEngine::freezeClip (int trackIndex, int clipIndex)
@@ -1215,7 +1222,7 @@ void TrackAudioEngine::updateFreezing()
             if (onMessage) onMessage ("Could not save the frozen audio");
             continue;
         }
-        frozenAudioCache[name] = audio;
+        frozenAudioCache[folder.getChildFile (name).getFullPathName()] = audio;
         // The clip's tempo when it was recorded (its audio is stretched to the clip's tempo when that changes)
         job->clipState.setProperty (ShepherdIDs::frozenBpm, std::round (job->bpm * 1000.0) / 1000.0, nullptr);
         job->clipState.setProperty (ShepherdIDs::frozenAudioFile, name, nullptr);
@@ -1244,7 +1251,9 @@ void TrackAudioEngine::updateFreezing()
             if (clip == nullptr)
                 break;
             trackExists = true;
-            const auto name = clip->state.getProperty (ShepherdIDs::frozenAudioFile).toString();
+            // (by the file's path: files of different sessions can have the same name)
+            const auto frozenName = clip->state.getProperty (ShepherdIDs::frozenAudioFile).toString();
+            const auto name = frozenName.isEmpty() ? juce::String() : sequencer.findSessionAudioFile (frozenName, true).getFullPathName();
             const double frozenBpm = clip->state.getProperty (ShepherdIDs::frozenBpm, 0.0);
             const double stretch = name.isNotEmpty() && frozenBpm > 0.0 ? roundedStretch (frozenBpm / getSettledClipBpm (*clip)) : 1.0;
             const auto stretchKey = name + "|" + juce::String (stretch, 3);
@@ -1262,7 +1271,7 @@ void TrackAudioEngine::updateFreezing()
                 else
                 {
                     juce::WavAudioFormat wav;
-                    if (auto* stream = getFrozenAudioFolder().getChildFile (name).createInputStream().release())
+                    if (auto* stream = juce::File (name).createInputStream().release())
                     {
                         std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (stream, true));
                         if (reader != nullptr && reader->lengthInSamples > 1)
@@ -1322,7 +1331,7 @@ void TrackAudioEngine::updateFreezing()
 
 juce::File TrackAudioEngine::getAudioFolder()
 {
-    return sequencer.getDataLocation().getChildFile ("audio");
+    return sequencer.getSessionAudioClipsFolder();
 }
 
 bool TrackAudioEngine::isAudioTrack (int trackIndex) const
@@ -1396,7 +1405,7 @@ bool TrackAudioEngine::isClipAudioLoading (const Clip* clip) const
     const auto file = clip->state.getProperty (AudioClipIDs::audioFile).toString();
     if (file.isEmpty())
         return false;
-    const auto key = AudioClipSource::keyFor (file, (float) getAudioClipStretch (*const_cast<Clip*> (clip)),
+    const auto key = AudioClipSource::keyFor (sequencer.findSessionAudioFile (file, false).getFullPathName(), (float) getAudioClipStretch (*const_cast<Clip*> (clip)),
                                               juce::jlimit (-24.0f, 24.0f, (float) clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f)));
     return audioLoading.count (key) > 0;
 }
@@ -1496,7 +1505,8 @@ void TrackAudioEngine::updateAudioClips()
             clip->hasAudio.store (file.isNotEmpty() || withTakes.count (clip) > 0);
             const float stretch = (float) getAudioClipStretch (*clip);  // With the tempo, if it follows it
             const float pitch = juce::jlimit (-24.0f, 24.0f, (float) clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f));
-            const auto key = AudioClipSource::keyFor (file, stretch, pitch);
+            const auto path = file.isEmpty() ? juce::File() : sequencer.findSessionAudioFile (file, false);  // (by its path, see updateFreezing)
+            const auto key = AudioClipSource::keyFor (path.getFullPathName(), stretch, pitch);
             const double start = juce::jmax (0.0, (double) clip->state.getProperty (AudioClipIDs::audioStart, 0.0));
             const double speed = juce::jlimit (0.25, 4.0, (double) clip->state.getProperty (AudioClipIDs::audioSpeed, 1.0));
             const float gainDb = clip->state.getProperty (AudioClipIDs::audioGain, 0.0f);
@@ -1519,7 +1529,6 @@ void TrackAudioEngine::updateAudioClips()
                     // Loaded in the background (the clip keeps what it plays until then)
                     if (audioLoading.insert (key).second)
                     {
-                        const auto path = getAudioFolder().getChildFile (file);
                         audioLoader.addJob ([loads = audioLoads, path, stretch, pitch, key]
                         {
                             auto made = AudioClipSource::make (path, stretch, pitch);

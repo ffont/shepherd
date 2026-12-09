@@ -78,7 +78,7 @@ void SessionRecorder::setArmed (bool shouldBeArmed)
 
 void SessionRecorder::setFolder (const juce::File& newFolder)
 {
-    folder = newFolder == defaultFolder ? juce::File() : newFolder;
+    folder = getDefaultFolder && newFolder == getDefaultFolder() ? juce::File() : newFolder;
     timerCallback();  // The writers ready in the new folder (not a recording, which ends where it started)
 }
 
