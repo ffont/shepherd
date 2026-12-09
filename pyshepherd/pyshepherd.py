@@ -870,11 +870,14 @@ class Clip(BaseShepherdClass):
         return self._clip_action('/clip/setProperty', [name, value], wait=wait)
 
     def set_audio_bpm(self, bpm, wait=True):
-        """Audio clips: the tempo of their audio (see set_audio_follow_tempo)."""
+        """Audio clips: the tempo of their audio (see set_audio_follow_tempo). While the clip follows the tempo, its
+        length changes so that it plays the same part of the audio."""
         return self.set_property('audioBpm', bpm, wait=wait)
 
     def set_audio_follow_tempo(self, follow, wait=True):
-        """Audio clips: their audio is stretched by audio_bpm / the clip's tempo (True), so that it follows the tempo."""
+        """Audio clips: their audio is stretched by audio_bpm / the clip's tempo (True), so that it follows the tempo
+        (a bar of a loop stays a bar at any tempo). The clip's length changes so that it plays the same part of the
+        audio."""
         return self.set_property('audioFollowTempo', bool(follow), wait=wait)
 
     def set_step_view(self, steps, wait=True):

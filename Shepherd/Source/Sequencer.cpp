@@ -10,6 +10,7 @@
 
 #include "Sequencer.h"
 #include "DeviceDefinitions.h"
+#include "AudioClip.h"
 
 namespace
 {
@@ -2419,7 +2420,24 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         if (!needs(4)) return ActionResult::fail("Missing the property and its value");
         auto value = clipPropertyValue(parameters[2], parameters[3]);
         if (!value) return ActionResult::fail("Can't set " + parameters[2] + " to " + parameters[3] + " (" + juce::StringArray(clipPropertiesAllowed).joinIntoString(", ") + ")");
+        // An audio clip whose audio starts or stops following the tempo, or gets another tempo: its length changes, so
+        // that it plays the same part of the audio (a bar of a loop is still a bar, at any tempo)
+        const bool tempoOfAudio = parameters[2] == "audioFollowTempo" || parameters[2] == "audioBpm";
+        const double tempo = clip->getClipBpm();
+        auto beatsPerSecond = [&clip, tempo] {
+            const double audioBpm = clip->state.getProperty(AudioClipIDs::audioBpm, 0.0);
+            const bool follows = clip->state.getProperty(AudioClipIDs::audioFollowTempo, false);
+            return (follows && audioBpm > 0.0 ? audioBpm : tempo) / 60.0;
+        };
+        const double before = beatsPerSecond();
         clip->state.setProperty(juce::Identifier(parameters[2]), *value, nullptr);
+        const double length = clip->getLengthInBeats();
+        if (tempoOfAudio && clip->state.getProperty(AudioClipIDs::audioFile).toString().isNotEmpty() && length > 0.0 && before > 0.0){
+            const double newLength = juce::jmax(1.0, std::round(length / before * beatsPerSecond()));  // Whole beats
+            if (newLength != length){
+                clip->setClipLength(newLength);
+            }
+        }
     } else if (action == ACTION_ADDRESS_CLIP_COPY){
         copyClip(getTrackIndexWithUUID(trackUUID), getClipIndexWithUUID(getTrackIndexWithUUID(trackUUID), clipUUID));
     } else if (action == ACTION_ADDRESS_CLIP_PASTE){

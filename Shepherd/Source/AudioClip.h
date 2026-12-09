@@ -17,7 +17,10 @@
     - audioBpm: the tempo of the audio (the clip's tempo when the file was
       loaded or recorded, or the tempo Freesound gives for the sound)
     - audioFollowTempo: the audio is stretched by audioBpm / the clip's tempo
-      (as well as by audioStretch), so that it follows the tempo
+      (as well as by audioStretch), so that it follows the tempo: its length
+      in beats stays the same at any tempo. Changing audioFollowTempo or
+      audioBpm changes the clip's length (whole beats) so that it plays the
+      same part of the audio (see Sequencer::processClipAction)
 
     The stretched (or pitch shifted) audio is computed in the background
     (Signalsmith Stretch, as SOURCE does), and the clip plays it.
