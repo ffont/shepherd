@@ -11,8 +11,10 @@
     clip grid (as the other panels). Three layouts (the Layout button), and
     the panel is as tall as the layout needs:
 
-    - Keys: a piano keyboard; the velocity follows where the key is touched
-      (stronger towards the bottom). Octave -/+ move it by octaves.
+    - Keys: a piano keyboard (wider keys on an iPad); the velocity follows
+      where the key is touched (stronger towards the bottom), and dragging a
+      key up gives pressure (polyphonic aftertouch, also without MPE: half
+      the key's length is full pressure). Octave -/+ move it by octaves.
     - 4x4 pads: drum pads (as the Push 2 rhythmic mode: 36..51 from the bottom
       left); Octave -/+ move them by banks of 16.
     - Melodic pads: 8 rows of square pads, as many columns as fit (8 to 16) (as the Push 2 melodic mode: rows a fourth apart from
@@ -25,7 +27,7 @@
     (see NoteExpression; the track's device or plugin gets it as MPE if it
     takes MPE, otherwise only the pressure, as polyphonic aftertouch):
 
-    - Keys: drag a key up for pressure; drag left or right to bend the note
+    - Keys: drag left or right to bend the note
       (to the pitch of the key the finger is on: dragging to the key on the
       left bends to that note).
     - 4x4: where the pad is touched (and the finger moves) sets the slide

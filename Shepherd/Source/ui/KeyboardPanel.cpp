@@ -26,11 +26,10 @@ public:
 
     std::bitset<128> playing;
 
-    // MPE: each touch plays the key where it started; dragging it up gives pressure, left or right bends it
+    // Each touch plays the key where it started; dragging it up gives pressure (polyphonic aftertouch), and with MPE
+    // dragging it left or right bends it
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (! owner.mpe)
-            return juce::MidiKeyboardComponent::mouseDown (e);
         const auto noteAndVelocity = getNoteAndVelocityAtPosition (e.position);
         if (noteAndVelocity.note < 0)
             return;
@@ -41,17 +40,15 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (! owner.mpe)
-            return juce::MidiKeyboardComponent::mouseDrag (e);
         const auto it = touches.find (e.source.getIndex());
         if (it == touches.end())
             return;
         const auto& touch = it->second;
-        // Bend: to the pitch of the key under the finger (after a few pixels, so that a press doesn't bend)
+        // Bend (MPE): to the pitch of the key under the finger (after a few pixels, so that a press doesn't bend)
         const float dx = e.position.x - touch.start.x;
         const float deadZone = 8.0f;
         double semitones = 0.0;
-        if (std::abs (dx) > deadZone)
+        if (owner.mpe && std::abs (dx) > deadZone)
         {
             const float x = touch.start.x + (dx > 0 ? dx - deadZone : dx + deadZone);
             semitones = continuousNoteAt (x) - continuousNoteAt (touch.start.x);
@@ -59,13 +56,11 @@ public:
         // Pressure: dragging up (half the key's length up is full pressure)
         const float up = touch.start.y - e.position.y;
         const int pressure = juce::jlimit (0, 127, juce::roundToInt (up / ((float) getHeight() * 0.5f) * 127.0f));
-        owner.sendExpression (touch.note, NoteExpression::pitchBendForSemitones (semitones), pressure, -1);
+        owner.sendExpression (touch.note, owner.mpe ? NoteExpression::pitchBendForSemitones (semitones) : -1, pressure, -1);
     }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (! owner.mpe)
-            return juce::MidiKeyboardComponent::mouseUp (e);
         const auto it = touches.find (e.source.getIndex());
         if (it == touches.end())
             return;
@@ -551,9 +546,13 @@ void KeyboardPanel::resized()
     }
     mpeButton.setBounds (controls.removeFromTop (buttonHeight));
 
-    // About two and a half octaves on an iPad, from the lowest C
+    // About two and a half octaves on a Mac, two on an iPad (wider keys, for fingers), from the lowest C
     keyboard->setBounds (b);
+   #if JUCE_IOS
+    keyboard->setKeyWidth (juce::jlimit (44.0f, 84.0f, (float) b.getWidth() / 14.0f));
+   #else
     keyboard->setKeyWidth (juce::jlimit (30.0f, 64.0f, (float) b.getWidth() / 17.0f));
+   #endif
     pads->setBounds (b);
     if (melodic)
     {
