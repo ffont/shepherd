@@ -224,16 +224,16 @@ void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
 
 void Push2DisplayRenderer::drawTrackLabels (juce::Graphics& g)
 {
-    // The output device of each track ("+" if it monitors its input), the selected track with the colours inverted
+    // The name of each track ("+" if it monitors its input), the selected track with the colours inverted
     const float labelHeight = 20.0f;
     const auto tracks = ShepherdModel::getTracks (state);
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
     {
         const auto trackColour = ShepherdColours::trackColour (t);
         const bool selected = t == selectedTrack;
-        auto name = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+        auto name = tracks[(size_t) t].getProperty (ShepherdIDs::name).toString();
         if (name.isEmpty())
-            name = "-";
+            name = "Track " + juce::String (t + 1);
         if ((bool) tracks[(size_t) t].getProperty (ShepherdIDs::inputMonitoring, false))
             name = "+" + name;
         showText (g, t, (float) height - labelHeight, name, labelHeight, selected ? ShepherdColours::black : trackColour,

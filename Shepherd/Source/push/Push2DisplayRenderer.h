@@ -14,8 +14,8 @@
       for each of the 8 encoders, with a bar for the values that have a
       position, and at the top what the upper row buttons do (if anything).
     - Note modes (pads playing notes): the layout, its range and scale.
-    - Track labels at the bottom (TrackSelectionMode): the output device of
-      each track, "+" if it monitors its input; the selected track inverted.
+    - Track labels at the bottom (TrackSelectionMode): the name of each
+      track, "+" if it monitors its input; the selected track inverted.
     - Notifications (e.g. "Tempo: 120 bpm"), fading out in 3 seconds.
 
     It can render more often than the state changes (the clips' playheads
