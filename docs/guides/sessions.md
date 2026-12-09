@@ -90,7 +90,7 @@ session.set_master_gain(-3.0)              # The master volume (dB)
 Shepherd can record what the session plays to WAV files: the main mix and, with multitrack, each track. Armed, it
 records each time the transport plays, until it stops, in a new file named with the date, time and session name
 (`20261209-1304 My song.wav`; `-2`, `-3`... for another in the same minute). The tracks' files add the track's name
-(`20261209-1304 My song-Bass.wav`).
+(`20261209-1304 My song-Bass.wav`); tracks that were completely silent are not saved.
 
 ```python
 state = app.state

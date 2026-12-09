@@ -388,7 +388,8 @@ class State(BaseShepherdClass):
         return self._send_msg_to_app('/recording/setFolder', [folder], wait=wait)
 
     def set_session_recording_multitrack(self, multitrack=True, wait=True):
-        """With multitrack, each track is recorded too ("<name>-<track name>.wav")."""
+        """With multitrack, each track is recorded too ("<name>-<track name>.wav"), except tracks that were completely
+        silent."""
         return self._send_msg_to_app('/recording/setMultitrack', [1 if multitrack else 0], wait=wait)
 
     def _add_hardware_device(self, hardware_device: HardwareDevice, position=None):

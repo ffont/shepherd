@@ -128,6 +128,7 @@ void SessionRecorder::addTrack (int trackIndex, const juce::AudioBuffer<float>& 
     auto& writer = take->tracks[(size_t) trackIndex];
     if (writer.writer != nullptr && ! writer.writer->write (audio.getArrayOfReadPointers(), numSamples))
         droppedBlocks++;
+    writer.peak = juce::jmax (writer.peak, audio.getMagnitude (0, 0, numSamples), audio.getMagnitude (1, 0, numSamples));
     tracksWritten[(size_t) trackIndex] = true;
 }
 
@@ -288,11 +289,18 @@ void SessionRecorder::finishTake (std::unique_ptr<Take> ended)
     if (ended->mix.file.moveFileTo (mixFile))
         lastFiles.add (mixFile);
     const auto trackNames = getTrackNames ? getTrackNames() : juce::StringArray();
+    int numTracksSaved = 0;
     for (size_t t = 0; t < ended->tracks.size(); ++t)
     {
         const auto& track = ended->tracks[t];
         if (! track.file.existsAsFile())
             continue;
+        // A completely silent track (below the smallest 24-bit value: its file is all zeros) is not saved
+        if (track.peak < 1.0f / 8388608.0f)
+        {
+            track.file.deleteFile();
+            continue;
+        }
         auto trackName = juce::File::createLegalFileName (trackNames[(int) t].trim());
         if (trackName.isEmpty())
             trackName = "Track " + juce::String ((int) t + 1);
@@ -300,9 +308,12 @@ void SessionRecorder::finishTake (std::unique_ptr<Take> ended)
         if (file.exists())
             file = file.getNonexistentSibling (false);
         if (track.file.moveFileTo (file))
+        {
             lastFiles.add (file);
+            numTracksSaved++;
+        }
     }
     if (onMessage)
-        onMessage ("Recorded " + mixFile.getFileName() + (ended->tracks.empty() ? juce::String()
-                                                          : " and " + juce::String ((int) ended->tracks.size()) + " tracks"));
+        onMessage ("Recorded " + mixFile.getFileName()
+                   + (numTracksSaved > 0 ? " and " + juce::String (numTracksSaved) + (numTracksSaved == 1 ? " track" : " tracks") : juce::String()));
 }

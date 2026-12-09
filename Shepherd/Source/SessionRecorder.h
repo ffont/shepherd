@@ -8,7 +8,8 @@
     (in a new file) each time it plays, until it is disarmed (which stops a
     recording too). It records the main mix (the tracks with the master
     volume, without the metronome or previews) and, with multitrack, each
-    track (after its gain and pan), all in stereo.
+    track (after its gain and pan), all in stereo. Tracks that were completely
+    silent (every sample would be 0 in the file) are not saved.
 
     The files are named "<YYYYMMDD-HHMM> <session name>.wav" (when the
     recording started), with "-2", "-3"... if that name is taken, and the
@@ -70,6 +71,7 @@ private:
     {
         juce::File file;
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+        float peak = 0.0f;  // The loudest sample written (audio thread; read when the take ends)
     };
     struct Take
     {

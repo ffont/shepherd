@@ -206,11 +206,15 @@ def test_polymeter(live):
         clip.set_step_row_length(36, 3)
         live.wait_for(lambda: clip.get_step_row_length(36) == 3, what='the row length')
         assert [row.note for row in clip.step_row_lengths] == [36]
+        had_max = getattr(clip, 'max_clip_length_in_beats', 0) > 0  # Left by an earlier run (it can't be removed)
+        if had_max:
+            clip.set_max_clip_length(1000)
         clip.set_polymeter(True)
         live.wait_for(lambda: getattr(clip, 'polymeter', False) and getattr(clip, 'polymeter_length_in_beats', 0) == 12.0,
                       what='the polymeter length')
         assert clip.polymeter is True and clip.cycle_length_in_beats == 12.0 and clip.get_length_played() == 12.0
-        assert clip.max_clip_length_in_beats == 64 * live.session.meter  # Always on: 64 bars by default
+        if not had_max:
+            assert clip.max_clip_length_in_beats == 64 * live.session.meter  # Always on: 64 bars by default
         clip.set_max_clip_length(8)
         live.wait_for(lambda: clip.polymeter_length_in_beats == 8.0, what='the maximum length')
         assert clip.cycle_length_in_beats == 12.0
@@ -317,14 +321,26 @@ def test_last_scene_stops(live):
 
 
 def test_session_recording(live, tmp_path):
-    # Armed, in a temporary folder with multitrack: playing records the mix and each track; stopping saves them
+    # Armed, in a temporary folder with multitrack: playing records the mix and each track that makes a sound (a note
+    # on the test synth); stopping saves them, and silent tracks are not saved
+    import wave
     state, session = live.state, live.session
     before = state.get_session_recording()
     was_playing = session.playing
+    clip = find_empty_midi_clip(live)
+    track = clip.track
+    old_source = track.audio.source
+    length = clip.clip_length_in_beats
     try:
         if was_playing:
             session.stop()
             live.wait_for(lambda: not session.playing, what='stopped')
+        track.set_source('synth')
+        clip.set_length(4)  # An empty clip has no length (it wouldn't play)
+        clip.add_sequence_note_event(60, 1.0, 0.0, 3.5)
+        live.wait_for(lambda: track.audio.source == 'synth' and len(clip.sequence_events) == 1 and clip.clip_length_in_beats == 4,
+                      what='the synth and the note')
+        clip.play()
         state.set_session_recording_folder(str(tmp_path))
         state.set_session_recording_multitrack(True)
         state.set_session_recording_armed(True)
@@ -338,10 +354,17 @@ def test_session_recording(live, tmp_path):
         live.wait_for(lambda: state.get_session_recording()['last_files'] != before['last_files'], timeout=10,
                       what='the files')
         files = state.get_session_recording()['last_files']
-        assert len(files) == 1 + len(session.tracks)
         for f in files:
             assert os.path.dirname(f) == str(tmp_path) and f.endswith('.wav') and os.path.getsize(f) > 1000, (f, str(tmp_path))
-        assert os.path.basename(files[1]).startswith(os.path.basename(files[0])[:-4] + '-')
+        mix_name = os.path.basename(files[0])[:-4]
+        track_files = files[1:]
+        assert any(os.path.basename(f) == '{}-{}.wav'.format(mix_name, track.name) for f in track_files), track_files
+        assert len(track_files) <= len(session.tracks)
+
+        def silent(path):
+            with wave.open(path) as w:
+                return not any(w.readframes(w.getnframes()))
+        assert not any(silent(f) for f in track_files), 'a silent track was saved'
         # Disarmed: the files made ready for the next recording are gone
         state.set_session_recording_armed(False)
         live.wait_for(lambda: state.get_session_recording()['status'] == 'off', what='off')
@@ -350,6 +373,13 @@ def test_session_recording(live, tmp_path):
         state.set_session_recording_armed(False)
         state.set_session_recording_multitrack(before['multitrack'])
         state.set_session_recording_folder(before['folder'])
+        clip.stop()
+        if clip.sequence_events:
+            clip.remove_sequence_events([event.uuid for event in clip.sequence_events])
+        clip.set_length(length)
+        track.set_source(old_source)
+        live.wait_for(lambda: not clip.sequence_events and track.audio.source == old_source and clip.clip_length_in_beats == length,
+                      what='the track as it was')
         if was_playing:
             session.play()
 

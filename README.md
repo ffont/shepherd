@@ -35,7 +35,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
 - **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer, and freezing clips to
   audio (stretched when the tempo changes).
-- **Session recording** to WAV files while the session plays: the main mix and, optionally, each track.
+- **Session recording** to WAV files while the session plays: the main mix and, optionally, each track (except
+  the silent ones).
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
 - **Ableton Push 2** as a controller (work in progress, see below).
