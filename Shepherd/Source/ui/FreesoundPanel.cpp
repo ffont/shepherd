@@ -24,6 +24,44 @@ namespace
         editor.setIndents (8, 6);
     }
 
+    /** A filter's name as shown: "ac_loudness" is "Ac loudness". */
+    juce::String filterDisplayName (const juce::String& name)
+    {
+        const auto words = name.replaceCharacter ('_', ' ');
+        return words.substring (0, 1).toUpperCase() + words.substring (1);
+    }
+
+    /** The values of the text filters that take one of a few (in sections; Freesound writes keys and notes with
+        sharps), or nothing for the others. */
+    std::vector<std::pair<juce::String, juce::StringArray>> fixedFilterValues (const juce::String& name)
+    {
+        static const juce::StringArray notes { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        if (name == "type")
+            return { { {}, { "wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a" } } };
+        if (name == "tonality")
+        {
+            std::vector<std::pair<juce::String, juce::StringArray>> keys { { "Major", {} }, { "Minor", {} } };
+            for (const auto& note : notes)
+            {
+                keys[0].second.add (note + " major");
+                keys[1].second.add (note + " minor");
+            }
+            return keys;
+        }
+        if (name == "note_name")
+        {
+            std::vector<std::pair<juce::String, juce::StringArray>> octaves;
+            for (int octave = 0; octave <= 8; ++octave)
+            {
+                octaves.push_back ({ "Octave " + juce::String (octave), {} });
+                for (const auto& note : notes)
+                    octaves.back().second.add (note + juce::String (octave));
+            }
+            return octaves;
+        }
+        return {};
+    }
+
     juce::String durationText (double seconds)
     {
         if (seconds < 60.0)
@@ -35,7 +73,8 @@ namespace
 
 //==============================================================================
 /** A filter on any Freesound field: the field (with its description in the list), Range or Value for numeric fields,
-    and min/max or a value (yes/no for booleans; the Broad Sound Taxonomy for the categories). "?": its description. */
+    and min/max or a value (a list for the fields with a few values: yes/no for booleans, the Broad Sound Taxonomy for
+    the categories, the file types, keys and notes). "?": its description. */
 class FreesoundPanel::FilterRow : public juce::Component
 {
 public:
@@ -51,7 +90,7 @@ public:
                 lastGroup = definitions[i].group;
                 fieldBox.addSectionHeading (lastGroup);
             }
-            fieldBox.addItem (definitions[i].name, (int) i + 1);
+            fieldBox.addItem (filterDisplayName (definitions[i].name), (int) i + 1);
         }
         // Each field's description next to its name in the list
         if (auto* menu = fieldBox.getRootMenu())
@@ -144,7 +183,8 @@ private:
     static bool usesChoices (const FreesoundFilterDefinition& definition)
     {
         using Type = FreesoundFilterDefinition::Type;
-        return definition.type == Type::boolean || definition.type == Type::category || definition.type == Type::subcategory;
+        return definition.type == Type::boolean || definition.type == Type::category || definition.type == Type::subcategory
+            || ! fixedFilterValues (definition.name).empty();
     }
 
     void fieldChanged()
@@ -179,7 +219,19 @@ private:
                     choiceBox.addItem (entry.subcategory, id++);
                 }
             }
-            choiceBox.setSelectedId (1, juce::dontSendNotification);
+            else
+            {
+                const auto sections = fixedFilterValues (definition->name);
+                int id = 1;
+                for (const auto& [heading, values] : sections)
+                {
+                    if (heading.isNotEmpty())
+                        choiceBox.addSectionHeading (heading);
+                    for (const auto& value : values)
+                        choiceBox.addItem (value, id++);
+                }
+            }
+            choiceBox.setSelectedId (definition->name == "note_name" ? 4 * 12 + 10 : 1, juce::dontSendNotification);  // A4
             const bool hasRange = ! std::isnan (definition->min) && ! std::isnan (definition->max);
             minEditor.setTextToShowWhenEmpty (hasRange ? juce::String (definition->min) : juce::String ("min"), ShepherdColours::dimText);
             maxEditor.setTextToShowWhenEmpty (hasRange ? juce::String (definition->max) : juce::String ("max"), ShepherdColours::dimText);
@@ -210,7 +262,7 @@ private:
         if (definition == nullptr)
             return;
         auto text = std::make_unique<juce::Label>();
-        juce::String help = juce::String (definition->name) + "\n" + definition->description;
+        juce::String help = filterDisplayName (definition->name) + " (" + definition->name + ")\n" + definition->description;
         if (! std::isnan (definition->min) && ! std::isnan (definition->max))
             help << "\nRange: " << juce::String (definition->min) << " to " << juce::String (definition->max);
         text->setText (help, juce::dontSendNotification);
@@ -222,7 +274,8 @@ private:
             juce::CallOutBox::launchAsynchronously (std::move (text), top->getLocalArea (&helpButton, helpButton.getLocalBounds()), top);
     }
 
-    juce::ComboBox fieldBox, modeBox, choiceBox;
+    TypeAheadComboBox fieldBox, choiceBox;
+    juce::ComboBox modeBox;
     juce::TextEditor valueEditor, minEditor, maxEditor;
     LedButton helpButton { "?" }, removeButton { "x" };
     juce::Rectangle<int> toArea;
