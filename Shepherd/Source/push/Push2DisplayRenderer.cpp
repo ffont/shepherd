@@ -129,7 +129,8 @@ void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
         if (clipIndex < 0)
             continue;
         const auto clipState = ShepherdModel::getClips (tracks[(size_t) t])[(size_t) clipIndex];
-        const auto clip = ClipInfo::fromState (clipState);
+        auto clip = ClipInfo::fromState (clipState);
+        clip.playhead = movingPlayhead (t, clip);
         const auto trackColour = ShepherdColours::trackColour (t);
         const auto fontColour = ShepherdColours::darker1 (trackColour);
         const float barHeight = (float) height - 20.0f;
@@ -145,6 +146,38 @@ void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
             drawClip (g, clip, ClipInfo::getNotes (clipState),
                       { partWidth * (float) t, 0.0f, partWidth, (float) height * 0.87f }, ShepherdColours::darker1 (trackColour), ShepherdColours::white);
     }
+}
+
+bool Push2DisplayRenderer::isAnimating() const
+{
+    if (notificationText.isNotEmpty())
+        return true;
+    if (! showClips)
+        return false;
+    for (const auto& track : ShepherdModel::getTracks (state))
+    {
+        const int clipIndex = ShepherdModel::getPlayingOrCuedClipIndex (track);
+        if (clipIndex >= 0 && ClipInfo::fromState (ShepherdModel::getClips (track)[(size_t) clipIndex]).playing)
+            return true;
+    }
+    return false;
+}
+
+double Push2DisplayRenderer::movingPlayhead (int track, const ClipInfo& clip)
+{
+    auto& playhead = playheads[(size_t) track];
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (clip.playhead != playhead.value)
+    {
+        playhead.value = clip.playhead;
+        playhead.time = now;
+    }
+    const double loop = clip.playLength > 0.0 ? clip.playLength : clip.length;
+    if (! clip.playing || loop <= 0.0)
+        return clip.playhead;
+    // At most 100 ms ahead (the state changes every 50 ms while it plays)
+    const double bpm = ShepherdModel::getSession (state).getProperty (ShepherdIDs::bpm, 120.0);
+    return std::fmod (clip.playhead + juce::jmin (0.1, now - playhead.time) * bpm / 60.0, loop);
 }
 
 void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)

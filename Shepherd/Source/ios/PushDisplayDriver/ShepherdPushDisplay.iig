@@ -1,0 +1,36 @@
+/*
+  ==============================================================================
+
+    ShepherdPushDisplay.iig
+
+    The driver of the display of a Push 2 or Push 3 on iPad (a DriverKit
+    extension in the app, ShepherdPushDisplay.dext): it matches interface 0 of
+    the Push (Info.plist), opens it and sends the frames the app gives it
+    (through ShepherdPushDisplayUserClient) to its bulk endpoint 0x01. The
+    Push's MIDI and audio stay with the system's drivers.
+
+  ==============================================================================
+*/
+
+#ifndef ShepherdPushDisplay_h
+#define ShepherdPushDisplay_h
+
+#include <Availability.h>
+#include <DriverKit/IOService.iig>
+
+class IOUserClient;
+
+class ShepherdPushDisplay : public IOService
+{
+public:
+    virtual bool init() override;
+    virtual void free() override;
+    virtual kern_return_t Start (IOService* provider) override;
+    virtual kern_return_t Stop (IOService* provider) override;
+    virtual kern_return_t NewUserClient (uint32_t type, IOUserClient** userClient) override;
+
+    /** Sends a frame: the 16-byte header, then the frame (960x160 pixels in lines of 2048 bytes, already shaped). */
+    kern_return_t SendFrame (const uint8_t* frame, uint64_t length) LOCALONLY;
+};
+
+#endif

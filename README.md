@@ -39,7 +39,7 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   the silent ones).
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
-- **Ableton Push 2** as a controller (work in progress, see below).
+- **Ableton Push 2 or Push 3** as a controller: pads, buttons, encoders and its display (see below).
 
 
 ## Screenshots
@@ -137,7 +137,7 @@ A few things that help:
   the Shepherd folder) and to include multitrack (also a file per track, `...-<track name>.wav`).
 
 
-## Using a Push 2 as a controller (work in progress)
+## Using a Push 2 or Push 3 as a controller
 
 Shepherd's interface follows the Python controller I wrote for Ableton's Push 2, and the app speaks the Push 2 protocol
 itself: its pads trigger and edit clips and play notes (melodic, rhythmic and slices modes), its encoders are the 8
@@ -149,9 +149,27 @@ shows the clips playing and the knobs of what is open:
 <img src="docs/app/push2_display_clip_editor.png" width="640"/>
 </p>
 
-For now this works with the **Push 2 simulator** (View > Push 2 Simulator, on macOS); connecting a real Push 2 is
-work in progress on this new version of Shepherd, but it should be easily done. A headless build of the app could also control a Push 2 from a Raspberry Pi, as the earlier versions
-did. These are screenshots of the earlier Python controller with a real Push 2, which the app's Push 2 mode follows:
+To use a **Push 2 or Push 3**, connect it with USB and turn on **Setup > Push > Use Push as controller**. Shepherd
+finds the Push's User port by itself (also when the Push is connected later), and puts the Push in User mode, so Ableton Live can run at the same time
+with its own port. The display is sent over USB at 60 frames per second on macOS, Linux,
+Windows (not tested yet) and iPad. Ableton Live uses the display too while it is open: quit Live to use it in
+Shepherd.
+
+On **iPad** (with an M-series chip, iPadOS 16 or later), the display goes through a driver that comes with the app:
+turn it on once in the iPad's Settings (General > Drivers, or Shepherd's page in Settings), then connect the Push.
+Builds of your own need development signing with your team (`build_ios.sh --device`); the driver's entitlements are
+available for development, but distributing the app needs Apple's approval for them.
+
+On **Linux**, your user needs access to the Push's USB device, e.g. with a udev rule
+(`/etc/udev/rules.d/50-push.rules`, then unplug and plug it again):
+
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="2982", ATTR{idProduct}=="1967|1969", MODE="0666"
+```
+
+There is also a **Push 2 simulator** (View > Push 2 Simulator, on macOS), which works with or without a real Push. A
+headless build of the app could also control a Push from a Raspberry Pi, as the earlier versions did. These are
+screenshots of the earlier Python controller with a real Push 2, which the app's Push mode follows:
 
 | | |
 |---|---|

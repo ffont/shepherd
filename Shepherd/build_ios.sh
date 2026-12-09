@@ -10,7 +10,9 @@
 #                                         install it in the booted simulator
 #   TEAM_ID=ABCDE12345 ./build_ios.sh --device [--install]
 #                                         Also build a signed Release app for devices (needs an Apple development team)
-#                                         and optionally install it on the connected iPad (or DEVICE_ID)
+#                                         and optionally install it on the connected iPad (or DEVICE_ID). It has the
+#                                         driver of the Push display (a DriverKit extension, turned on in the iPad's
+#                                         Settings), which simulator builds leave out.
 #
 # Environment variables:
 #   TEAM_ID     Apple development team ID (10 characters), needed to run on a real iPad
@@ -30,7 +32,7 @@ for arg in "$@"; do
         --simulator) MODE="simulator" ;;
         --device)    MODE="device" ;;
         --install)   INSTALL=1 ;;
-        -h|--help)   sed -n '2,23p' "$0"; exit 0 ;;
+        -h|--help)   sed -n '2,21p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 1 ;;
     esac
 done
@@ -53,6 +55,12 @@ fi
 
 # The project is always generated for the device SDK; simulator builds select the simulator SDK at build time
 CONFIGURE_ARGS=(-S "$SCRIPT_DIR" -B "$BUILD_DIR" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos)
+# The Push display driver (DriverKit) only builds for devices
+if [[ "$MODE" == "simulator" ]]; then
+    CONFIGURE_ARGS+=(-DSHEPHERD_IOS_PUSH_DRIVER=OFF)
+else
+    CONFIGURE_ARGS+=(-DSHEPHERD_IOS_PUSH_DRIVER=ON)
+fi
 if [[ -n "${TEAM_ID:-}" ]]; then
     CONFIGURE_ARGS+=(-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="$TEAM_ID"
                      -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic
@@ -80,8 +88,9 @@ case "$MODE" in
         ;;
     device)
         echo "==> Building for devices (Release)"
+        # No -sdk: the project's SDK is the device's, and the driver's is DriverKit
         cmake --build "$BUILD_DIR" --config Release --target Shepherd -- \
-            -sdk iphoneos -allowProvisioningUpdates -allowProvisioningDeviceRegistration
+            -allowProvisioningUpdates -allowProvisioningDeviceRegistration
         APP="$BUILD_DIR/Shepherd_artefacts/Release/Shepherd.app"
         echo "==> Built: $APP"
         if [[ $INSTALL -eq 1 ]]; then

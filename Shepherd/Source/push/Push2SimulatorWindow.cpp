@@ -40,7 +40,7 @@ Push2SimulatorWindow::Push2SimulatorWindow (Push2Device& deviceToUse)
         .withEventListener ("pushSimulatorReady", [this] (const juce::var&)
         {
             // The page listens to the app: connect (the palette and all the colours are sent)
-            device.setTransport (this);
+            device.addTransport (this);
         });
     browser = std::make_unique<Browser> (options, [] {});
     browser->setSize (1000, 680);
@@ -55,7 +55,7 @@ Push2SimulatorWindow::Push2SimulatorWindow (Push2Device& deviceToUse)
 
 Push2SimulatorWindow::~Push2SimulatorWindow()
 {
-    device.setTransport (nullptr);
+    device.removeTransport (this);
     clearContentComponent();
     browser.reset();
 }
@@ -124,7 +124,7 @@ void Push2SimulatorWindow::flush()
     {
         needsResync = false;
         pendingMessages.clearQuick();
-        device.setTransport (this);  // Sends everything (and calls flush again)
+        device.addTransport (this);  // Sends everything (and calls flush again)
         return;
     }
     if (pendingMessages.isEmpty())

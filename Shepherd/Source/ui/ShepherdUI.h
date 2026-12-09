@@ -38,8 +38,10 @@
     The UI reads the sequencer's state on the message thread and changes it
     with Sequencer::performAction (the same actions as the Push2 controller).
 
-    A Push 2 controls it too (Push2Device; for now the Push 2 simulator, View
-    menu on macOS): its buttons press the same buttons of the window (Play,
+    A Push 2 or Push 3 controls it too (Push2Device): a real one (Setup >
+    Push: its MIDI ports, found by their names, and its display over USB,
+    see Push2Hardware) or the Push 2 simulator (View menu
+    on macOS), or both at once: its buttons press the same buttons of the window (Play,
     Record, Metronome, Fixed Length, Setup, Delete, Double Loop, Quantize,
     Undo, Duplicate, Mix: Mixer, the lower row: the track buttons, the scene
     buttons: the scenes), its pads the clips, its encoders the knobs (Shift +
@@ -80,6 +82,7 @@
 #include "PluginWindow.h"
 #include "push/Push2Device.h"
 #include "push/Push2DisplayRenderer.h"
+#include "push/Push2Hardware.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -158,6 +161,11 @@ public:
 
     /** Renders the UI to an image (debug snapshots). */
     juce::Image createSnapshot (float scale);
+
+    /** A real Push (Setup > Push, kept in backendSettings.json as pushEnabled). Its MIDI ports are found by their
+        names (its User port; again when the MIDI devices change), its display over USB (see Push2Hardware). */
+    void setPushEnabled (bool shouldBeEnabled);
+    SetupPanel::PushStatus getPushStatus() const;
 
     /** The Push 2 simulator window (macOS). */
     void showPushSimulator (bool shouldShow);
@@ -373,7 +381,14 @@ private:
     Push2Device push;
     Push2DisplayRenderer pushDisplay;
     std::unique_ptr<juce::DocumentWindow> pushSimulator;
+    std::unique_ptr<Push2Hardware> pushHardware;  // A real Push (while enabled)
+    bool pushEnabled = false;
+    juce::String pushMidiIn, pushMidiOut;  // The ports of the Push found
+    juce::MidiDeviceListConnection pushPortsConnection;
+    void updatePushHardware();
+    juce::TimedCallback pushFrameTimer { [this] { sendPushFrame(); } };
     double lastPushFrameTime = 0.0;
+    void sendPushFrame();
     std::vector<double> tapTempoTimes;
     /** A tap of the tempo (Push 2 Tap Tempo, the tempo popup): the tempo of the last taps. */
     void tapTempo();

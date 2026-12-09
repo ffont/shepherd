@@ -27,6 +27,9 @@
       play it again if a device with that short name is added). The devices
       are created again when they change. The dot is green when the device's
       MIDI port is connected.
+    - Push (below the hardware devices): "Use Push as controller", and
+      whether its MIDI (the Push's User port, found by its name) and its
+      display are connected. See ShepherdUI::setPushEnabled and Push2Hardware.
     - Audio: the audio device, its inputs and outputs, sample rate and buffer
       size: read from the state's AUDIO_DEVICE node and changed with the
       /audio/setDevice action (as API clients do).
@@ -49,6 +52,16 @@ class SetupPanel : public BottomSheet,
                    private juce::ValueTree::Listener
 {
 public:
+    /** A real Push as controller (ShepherdUI::getPushStatus). */
+    struct PushStatus
+    {
+        bool enabled = false;
+        juce::String midiIn, midiOut;          // The ports used (empty: none)
+        bool midiInOpen = false, midiOutOpen = false;
+        juce::String display, displayError;    // "Push 2" or "Push 3" when connected; why it isn't
+        bool displaySupported = false;         // Whether this platform can send frames to the display
+    };
+
     struct Callbacks
     {
         std::function<juce::Array<juce::File>()> getSessions;          // The sessions' files to list
@@ -70,6 +83,8 @@ public:
         std::function<void (const juce::String& oldDeviceName, const juce::String& deviceName, const juce::String& choice)> setDefinitionChoice;
         std::function<juce::String (const juce::String& deviceName)> getDefinitionInUse;
         std::function<void (const juce::String& deviceName)> editDefinition;  // Its definition's controls (or a new one)
+        std::function<PushStatus()> getPushStatus;
+        std::function<void (bool)> setPushEnabled;
     };
 
     explicit SetupPanel (Callbacks callbacksToUse);
@@ -86,6 +101,8 @@ public:
     void saveAs();
     /** Reads the hardware devices again. */
     void refreshDevices();
+    /** Shows the Push's settings and status again. */
+    void refreshPush();
 
 private:
     struct SessionFile { juce::File file; juce::String name; juce::Time modified; };
@@ -134,6 +151,12 @@ private:
     void setAudio (const juce::String& property, const juce::var& value);
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { refreshAudio(); }
     juce::Rectangle<int> sessionsTitle, devicesTitle, audioTitle;
+
+    // Push (below the hardware devices)
+    LedButton pushEnableButton { "Use Push as controller" };
+    juce::Rectangle<int> pushTitle, pushStatusArea;
+    juce::String pushStatusText;
+    juce::Colour pushStatusColour;
 
     // Freesound (below the audio): logging in (to download the original files) and preferring them
     LedButton freesoundLoginButton { "Log in" }, freesoundQualityButton { "Prefer full quality" };

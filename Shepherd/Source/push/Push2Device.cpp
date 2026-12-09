@@ -41,21 +41,37 @@ Push2Device::Push2Device()
             palette.push_back (ShepherdColours::darker2 (colour));
 }
 
-void Push2Device::setTransport (Push2Transport* newTransport)
+void Push2Device::addTransport (Push2Transport* transportToAdd)
 {
-    transport = newTransport;
+    if (std::find (transports.begin(), transports.end(), transportToAdd) == transports.end())
+        transports.push_back (transportToAdd);
+    // Everything is sent again (to all the transports: the others get the same messages again)
     sentPads.clear();
     sentButtons.clear();
-    pressedButtons.clear();
-    if (transport == nullptr)
-        return;
     sendPalette();
     // Everything again, then what is not set is off
     for (int note = 36; note < 100; ++note)
         sendColour (true, note, wantedPads.count (note) ? wantedPads[note].first : 0, wantedPads.count (note) ? wantedPads[note].second : 0);
     for (int cc = 0; cc < 128; ++cc)
         sendColour (false, cc, wantedButtons.count (cc) ? wantedButtons[cc].first : 0, wantedButtons.count (cc) ? wantedButtons[cc].second : 0);
-    transport->flush();
+    flush();
+}
+
+void Push2Device::removeTransport (Push2Transport* transportToRemove)
+{
+    transports.erase (std::remove (transports.begin(), transports.end(), transportToRemove), transports.end());
+    if (transports.empty())
+    {
+        sentPads.clear();
+        sentButtons.clear();
+        pressedButtons.clear();
+    }
+}
+
+void Push2Device::sendMidi (const juce::MidiMessage& message)
+{
+    for (auto* transport : transports)
+        transport->sendMidi (message);
 }
 
 void Push2Device::sendPalette()
@@ -65,9 +81,9 @@ void Push2Device::sendPalette()
     {
         const auto c = palette[(size_t) i];
         const int r = c.getRed(), g = c.getGreen(), b = c.getBlue(), w = (r + g + b) / 3;
-        transport->sendMidi (makeSysex ({ 0x03, i, r % 128, r / 128, g % 128, g / 128, b % 128, b / 128, w % 128, w / 128 }));
+        sendMidi (makeSysex ({ 0x03, i, r % 128, r / 128, g % 128, g / 128, b % 128, b / 128, w % 128, w / 128 }));
     }
-    transport->sendMidi (makeSysex ({ 0x05 }));
+    sendMidi (makeSysex ({ 0x05 }));
 }
 
 int Push2Device::paletteIndexFor (juce::Colour colour) const
@@ -100,13 +116,13 @@ void Push2Device::sendColour (bool isPad, int number, int value, int channel)
     if (const auto it = sent.find (number); it != sent.end() && it->second == entry)
         return;
     sent[number] = entry;
-    if (transport == nullptr)
+    if (transports.empty())
         return;
     // Animations go from the static colour to the animated one: send the static one first
     if (channel != Push2::animationStatic)
-        transport->sendMidi (isPad ? juce::MidiMessage::noteOn (1, number, (juce::uint8) 0)
+        sendMidi (isPad ? juce::MidiMessage::noteOn (1, number, (juce::uint8) 0)
                                    : juce::MidiMessage::controllerEvent (1, number, 0));
-    transport->sendMidi (isPad ? juce::MidiMessage::noteOn (channel + 1, number, (juce::uint8) value)
+    sendMidi (isPad ? juce::MidiMessage::noteOn (channel + 1, number, (juce::uint8) value)
                                : juce::MidiMessage::controllerEvent (channel + 1, number, value));
 }
 
@@ -131,13 +147,13 @@ void Push2Device::setButtonColour (int cc, juce::Colour colour, bool pulse)
 
 void Push2Device::sendDisplayFrame (const juce::Image& frame)
 {
-    if (transport != nullptr)
+    for (auto* transport : transports)
         transport->sendDisplayFrame (frame);
 }
 
 void Push2Device::flush()
 {
-    if (transport != nullptr)
+    for (auto* transport : transports)
         transport->flush();
 }
 

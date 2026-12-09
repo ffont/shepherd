@@ -96,6 +96,8 @@ target_sources(Shepherd PRIVATE
     Source/ui/SetupPanel.cpp
     Source/DeviceDefinitions.cpp
     Source/push/Push2Device.cpp
+    Source/push/Push2Hardware.cpp
+    Source/push/Push2Usb.cpp
     Source/push/Push2DisplayRenderer.cpp
     Source/push/Push2SimulatorWindow.cpp)
 
@@ -117,6 +119,11 @@ elseif(WIN32)
     set(SHEPHERD_PLUGIN_FORMATS JUCE_PLUGINHOST_VST3=1)
 else()
     set(SHEPHERD_PLUGIN_FORMATS JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=1)
+endif()
+
+# The Push display over USB (Source/push/Push2Usb.cpp): WinUSB on Windows (IOKit on macOS comes with JUCE)
+if(WIN32)
+    target_link_libraries(Shepherd PRIVATE setupapi winusb)
 endif()
 
 # Freesound API credentials: Source/freesound/FreesoundApiKey.h (not committed), or these (e.g. from the secrets of
@@ -158,6 +165,76 @@ endif()
 
 if(APPLE)
     target_sources(Shepherd PRIVATE Source/ui/AudioUnitInfo.mm)
+endif()
+
+# The Push display on iPad (Source/ios/PushDisplayDriver): apps can't use USB devices, so a DriverKit extension in the
+# app has the display interface of the Push and gets the frames from the app (Push2Usb.cpp). It runs on iPads with an
+# M-series chip (iPadOS 16+), once turned on in Settings. Its entitlements (DriverKit, USB of Ableton's vendor ID) and
+# the app's (communicates with drivers) work with development signing; distribution needs Apple's approval. Simulator
+# builds leave it out (-DSHEPHERD_IOS_PUSH_DRIVER=OFF, see build_ios.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    option(SHEPHERD_IOS_PUSH_DRIVER "DriverKit extension for the Push display on iPad" ON)
+    target_link_libraries(Shepherd PRIVATE "-framework IOKit")
+    # The app's entitlements: JUCE's (Inter-App Audio) and talking to the driver
+    set(SHEPHERD_IOS_ENTITLEMENTS "${CMAKE_CURRENT_BINARY_DIR}/Shepherd-iOS.entitlements")
+    set(entitlements "")
+    if(SHEPHERD_PLUGINHOST_AU)
+        string(APPEND entitlements "\t<key>inter-app-audio</key>\n\t<true/>\n")
+    endif()
+    if(SHEPHERD_IOS_PUSH_DRIVER)
+        string(APPEND entitlements "\t<key>com.apple.developer.driverkit.communicates-with-drivers</key>\n\t<true/>\n")
+    endif()
+    file(WRITE "${SHEPHERD_IOS_ENTITLEMENTS}" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n${entitlements}</dict>\n</plist>\n")
+    set_target_properties(Shepherd PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${SHEPHERD_IOS_ENTITLEMENTS}")
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND SHEPHERD_IOS_PUSH_DRIVER)
+    set(SHEPHERD_PUSH_DRIVER_ID "com.ffont.Shepherd.PushDisplay")
+    set(driver_dir "${CMAKE_CURRENT_SOURCE_DIR}/Source/ios/PushDisplayDriver")
+    # The .iig files (the classes' interfaces) give their headers and dispatch code with iig, as Xcode's DriverKit
+    # targets do
+    execute_process(COMMAND xcrun --sdk driverkit --show-sdk-path OUTPUT_VARIABLE driverkit_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND xcrun --sdk driverkit -f iig OUTPUT_VARIABLE iig OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(driver_generated "${CMAKE_CURRENT_BINARY_DIR}/PushDisplayDriverGenerated")
+    set(driver_sources "${driver_dir}/ShepherdPushDisplay.cpp" "${driver_dir}/ShepherdPushDisplayUserClient.cpp")
+    foreach(class ShepherdPushDisplay ShepherdPushDisplayUserClient)
+        add_custom_command(OUTPUT "${driver_generated}/${class}.h" "${driver_generated}/${class}.iig.cpp"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${driver_generated}"
+            COMMAND "${iig}" --def "${driver_dir}/${class}.iig" --header "${driver_generated}/${class}.h"
+                    --impl "${driver_generated}/${class}.iig.cpp" -- -isysroot "${driverkit_sdk}" -x c++ -std=gnu++20 -D__IIG=1
+                    -I "${driver_generated}"
+            DEPENDS "${driver_dir}/${class}.iig"
+            VERBATIM)
+        list(APPEND driver_sources "${driver_generated}/${class}.h" "${driver_generated}/${class}.iig.cpp")
+    endforeach()
+    add_executable(ShepherdPushDisplay MACOSX_BUNDLE ${driver_sources})
+    set(SHEPHERD_PUSH_DRIVER_DIR "${CMAKE_CURRENT_BINARY_DIR}/PushDisplayDriver/$<CONFIG>")
+    set_target_properties(ShepherdPushDisplay PROPERTIES
+        OUTPUT_NAME "${SHEPHERD_PUSH_DRIVER_ID}"
+        RUNTIME_OUTPUT_DIRECTORY "${SHEPHERD_PUSH_DRIVER_DIR}"
+        MACOSX_BUNDLE_INFO_PLIST "${driver_dir}/Info.plist"
+        XCODE_PRODUCT_TYPE com.apple.product-type.driver-extension
+        XCODE_EXPLICIT_FILE_TYPE wrapper.driver-extension
+        XCODE_ATTRIBUTE_SDKROOT driverkit
+        XCODE_ATTRIBUTE_SUPPORTED_PLATFORMS driverkit
+        XCODE_ATTRIBUTE_DRIVERKIT_DEPLOYMENT_TARGET "22.0"
+        XCODE_ATTRIBUTE_ARCHS arm64
+        XCODE_ATTRIBUTE_WRAPPER_EXTENSION dext
+        XCODE_ATTRIBUTE_MACH_O_TYPE mh_execute
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${SHEPHERD_PUSH_DRIVER_ID}"
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${driver_dir}/ShepherdPushDisplay.entitlements"
+        XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
+        XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${PROJECT_VERSION}"
+        XCODE_ATTRIBUTE_INFOPLIST_EXPAND_BUILD_SETTINGS YES
+        XCODE_ATTRIBUTE_SKIP_INSTALL YES)
+    target_include_directories(ShepherdPushDisplay PRIVATE "${driver_dir}" "${driver_generated}")
+    target_link_libraries(ShepherdPushDisplay PRIVATE "-framework DriverKit" "-framework USBDriverKit")
+    # Embedded in the app (Shepherd.app/SystemExtensions), before the app is signed
+    add_dependencies(Shepherd ShepherdPushDisplay)
+    add_custom_command(TARGET Shepherd POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions"
+        COMMAND rm -rf "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions/${SHEPHERD_PUSH_DRIVER_ID}.dext"
+        COMMAND ditto "${SHEPHERD_PUSH_DRIVER_DIR}/${SHEPHERD_PUSH_DRIVER_ID}.dext" "$<TARGET_BUNDLE_DIR:Shepherd>/SystemExtensions/${SHEPHERD_PUSH_DRIVER_ID}.dext"
+        VERBATIM)
 endif()
 
 if(MSVC)

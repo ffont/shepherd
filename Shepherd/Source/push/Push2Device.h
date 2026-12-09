@@ -3,10 +3,10 @@
 
     Push2Device.h
 
-    Ableton Push 2 as a controller of the native app, independent of how it is
-    connected (a transport): the Push 2 simulator window (macOS, see
-    Push2SimulatorWindow) and, later, a real Push 2 (its MIDI ports and the
-    USB display).
+    Ableton Push 2 (or Push 3) as a controller of the native app, independent
+    of how it is connected (its transports, there can be several at once): the
+    Push 2 simulator window (macOS, see Push2SimulatorWindow) and a real Push
+    (its MIDI ports and the USB display, see Push2Hardware).
 
     It speaks the Push 2 MIDI protocol (as push2-python and the Python
     controller did, see AbleTon's "Push 2 MIDI and Display Interface"):
@@ -18,7 +18,7 @@
       with sysex messages when the transport connects: the colours of the app
       (ShepherdColours, and their darker1 and darker2 versions, as the Python
       controller did). Only what changed is sent.
-    - The display: 960x160 frames, sent to the transport.
+    - The display: 960x160 frames, sent to the transports.
 
   ==============================================================================
 */
@@ -71,9 +71,10 @@ class Push2Device
 public:
     Push2Device();
 
-    /** The transport connected (it gets the palette and all the colours), or nullptr when disconnected. */
-    void setTransport (Push2Transport* newTransport);
-    bool isConnected() const { return transport != nullptr; }
+    /** Connects a transport, or sends everything again to one connected (the palette and all the colours). */
+    void addTransport (Push2Transport* transportToAdd);
+    void removeTransport (Push2Transport* transportToRemove);
+    bool isConnected() const { return ! transports.empty(); }
 
     // Input (message thread) ---------------------------------------------------------------------------------------
     void handleIncomingMidi (const juce::MidiMessage& message);
@@ -103,8 +104,9 @@ public:
 private:
     void sendPalette();
     void sendColour (bool isPad, int number, int value, int channel);
+    void sendMidi (const juce::MidiMessage& message);
 
-    Push2Transport* transport = nullptr;
+    std::vector<Push2Transport*> transports;
     std::vector<juce::Colour> palette;
     mutable std::map<juce::uint32, int> paletteCache;
     std::map<int, std::pair<int, int>> sentPads, sentButtons;    // Note/CC -> (palette index, channel)

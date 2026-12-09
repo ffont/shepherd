@@ -18,6 +18,10 @@
       each track, "+" if it monitors its input; the selected track inverted.
     - Notifications (e.g. "Tempo: 120 bpm"), fading out in 3 seconds.
 
+    It can render more often than the state changes (the clips' playheads
+    are updated in it 20 times per second): between updates, the playheads of
+    the clips playing move on with the tempo.
+
   ==============================================================================
 */
 
@@ -40,6 +44,9 @@ public:
     void showNotification (const juce::String& text);
     void clearNotification() { notificationText.clear(); }
 
+    /** Whether the frames change by themselves: clips playing in the session page, or a notification fading. */
+    bool isAnimating() const;
+
     /** Renders a frame (reusing the same image). */
     const juce::Image& render();
     /** Draws the display on a 960x160 canvas. */
@@ -61,4 +68,9 @@ private:
     double notificationTime = 0.0;
     static constexpr double notificationSeconds = 3.0;
     juce::Image image { juce::Image::RGB, width, height, true };
+
+    /** The playhead of a clip playing, moved on with the tempo since the state last changed it. */
+    double movingPlayhead (int track, const ClipInfo& clip);
+    struct Playhead { double value = -1.0, time = 0.0; };
+    std::array<Playhead, 8> playheads;
 };

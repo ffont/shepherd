@@ -65,7 +65,15 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
    #endif
     if (juce::BluetoothMidiDevicePairingDialogue::isAvailable())
         addAndMakeVisible (bluetoothButton);
-    midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { refreshDevices(); });
+    midiDeviceListConnection = juce::MidiDeviceListConnection::make ([this] { refreshDevices(); refreshPush(); });
+
+    pushEnableButton.onTap = [this]
+    {
+        if (callbacks.setPushEnabled && callbacks.getPushStatus)
+            callbacks.setPushEnabled (! callbacks.getPushStatus().enabled);
+        refreshPush();
+    };
+    addAndMakeVisible (pushEnableButton);
 
     deviceList.setRowHeight (58);
     deviceList.setColour (juce::ListBox::backgroundColourId, ShepherdColours::panel.darker (0.5f));
@@ -98,6 +106,7 @@ SetupPanel::SetupPanel (Callbacks callbacksToUse) : callbacks (std::move (callba
     }
     refreshSessions();
     refreshDevices();
+    refreshPush();
     update();
 }
 
@@ -440,6 +449,12 @@ void SetupPanel::paint (juce::Graphics& g)
    #endif
     g.drawText ("HARDWARE DEVICES", devicesTitle, juce::Justification::centredLeft, false);
     g.drawText ("AUDIO", audioTitle, juce::Justification::centredLeft, false);
+    g.drawText ("PUSH", pushTitle, juce::Justification::centredLeft, false);
+    g.setColour (pushStatusColour);
+    g.setFont (juce::Font (juce::FontOptions (13.0f)));
+    g.drawFittedText (pushStatusText, pushStatusArea, juce::Justification::centredLeft, 2);
+    g.setColour (ShepherdColours::dimText);
+    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
     g.drawText ("FREESOUND", freesoundTitle, juce::Justification::centredLeft, false);
     {
         auto* freesound = callbacks.getFreesound ? callbacks.getFreesound() : nullptr;
@@ -504,6 +519,15 @@ void SetupPanel::resized()
     addInputButton.setBounds (buttons.removeFromLeft (addWidth));
     buttons.removeFromLeft (6);
     bluetoothButton.setBounds (buttons.removeFromLeft (addWidth));
+    // Push, at the bottom of the devices column: the toggle and its status
+    auto pushArea = devicesArea.removeFromBottom (24 + 44);
+    devicesArea.removeFromBottom (10);
+    pushTitle = pushArea.removeFromTop (24);
+    auto pushRow = pushArea.removeFromTop (40);
+    pushEnableButton.setBounds (pushRow.removeFromLeft (juce::jmin (200, pushRow.getWidth() / 2)));
+    pushRow.removeFromLeft (10);
+    pushStatusArea = pushRow.withHeight (44);
+
     devicesArea.removeFromTop (8);
     deviceList.setBounds (devicesArea);
 
@@ -663,6 +687,40 @@ namespace
             names.addIfNotAlreadyThere (info.name);
         return names;
     }
+}
+
+void SetupPanel::refreshPush()
+{
+    if (! callbacks.getPushStatus)
+        return;
+    const auto status = callbacks.getPushStatus();
+    pushEnableButton.setLed (status.enabled ? ShepherdColours::green.darker (0.2f) : ShepherdColours::control);
+    // MIDI, then the display
+    juce::String text;
+    bool ok = false;
+    if (! status.enabled)
+    {
+        text = "Off";
+    }
+    else
+    {
+        ok = status.midiInOpen && status.midiOutOpen;
+        if (ok)
+            text = "MIDI: " + status.midiOut;
+        else if (status.midiIn.isEmpty() && status.midiOut.isEmpty())
+            text = "No Push found: connect it with USB";
+        else
+            text = "MIDI: can't open " + (status.midiOut.isNotEmpty() ? status.midiOut : status.midiIn);
+        if (! status.displaySupported)
+            text << "\nDisplay: not available on this platform";
+        else if (status.display.isNotEmpty())
+            text << "\nDisplay: " << status.display;
+        else
+            text << "\nDisplay: " << (status.displayError.isNotEmpty() ? status.displayError : juce::String ("not found"));
+    }
+    pushStatusText = text;
+    pushStatusColour = ok ? ShepherdColours::green : ShepherdColours::dimText;
+    repaint();
 }
 
 void SetupPanel::refreshDevices()

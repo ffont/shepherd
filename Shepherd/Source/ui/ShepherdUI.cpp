@@ -564,8 +564,9 @@ ShepherdUI::~ShepherdUI()
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);
    #endif
+    pushFrameTimer.stopTimer();
     pushSimulator.reset();
-    push.setTransport (nullptr);
+    pushHardware.reset();
     debugStressTimer.reset();
     if (audioEngine != nullptr)
     {
@@ -1272,6 +1273,15 @@ void ShepherdUI::update()
 
 void ShepherdUI::setUpPush()
 {
+    // A real Push (Setup > Push), if enabled: its ports are found again when the MIDI devices change
+    pushEnabled = sequencer.getIntPropertyFromSettingsFile ("pushEnabled") == 1;
+    // The display: 60 frames per second (a real Push's; the simulator takes 20), rendered here and converted and sent
+    // by the transports (only the frames that changed, see Push2Hardware)
+    pushFrameTimer.startTimerHz (60);
+    pushPortsConnection = juce::MidiDeviceListConnection::make ([this] { if (pushEnabled) updatePushHardware(); });
+    if (pushEnabled)
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->updatePushHardware(); });
+
     push.onPadPressed = [this] (int track, int scene, int velocity)
     {
         const int pad = track + 8 * scene;
@@ -1801,19 +1811,77 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     if (sheet != nullptr)
         sheet->setPushConnected (push.isConnected());
 
-    // The display (at most 20 frames per second)
+    // What the display shows (pushFrameTimer renders and sends it)
     if (push.isConnected())
-    {
-        const double now = nowSeconds();
-        if (now - lastPushFrameTime >= 0.05)
-        {
-            lastPushFrameTime = now;
-            pushDisplay.update (state(), showsClipsOnPushDisplay(), selectedTrack, knobInfo, upperRowLabels,
-                                noteMode ? pushPadModeText() + (instrumentControlsActive() ? "  |  " + instrumentControlsText() : juce::String()) : juce::String());
-            push.sendDisplayFrame (pushDisplay.render());
-        }
-    }
+        pushDisplay.update (state(), showsClipsOnPushDisplay(), selectedTrack, knobInfo, upperRowLabels,
+                            noteMode ? pushPadModeText() + (instrumentControlsActive() ? "  |  " + instrumentControlsText() : juce::String()) : juce::String());
     push.flush();
+}
+
+void ShepherdUI::sendPushFrame()
+{
+    // 60 frames per second while something moves (clips playing, a notification), otherwise 30
+    if (! push.isConnected())
+        return;
+    const double now = nowSeconds();
+    if (! pushDisplay.isAnimating() && now - lastPushFrameTime < 1.0 / 30.0 - 0.002)
+        return;
+    lastPushFrameTime = now;
+    push.sendDisplayFrame (pushDisplay.render());
+}
+
+void ShepherdUI::setPushEnabled (bool shouldBeEnabled)
+{
+    pushEnabled = shouldBeEnabled;
+    sequencer.setSettingsFileProperty ("pushEnabled", pushEnabled);
+    updatePushHardware();
+}
+
+SetupPanel::PushStatus ShepherdUI::getPushStatus() const
+{
+    SetupPanel::PushStatus status;
+    status.enabled = pushEnabled;
+    status.midiIn = pushMidiIn;
+    status.midiOut = pushMidiOut;
+    status.displaySupported = Push2Hardware::isDisplaySupported();
+    if (pushHardware != nullptr)
+    {
+        status.midiInOpen = pushHardware->isMidiInputOpen();
+        status.midiOutOpen = pushHardware->isMidiOutputOpen();
+        status.display = pushHardware->getDisplayName();
+        status.displayError = pushHardware->getDisplayError();
+    }
+    return status;
+}
+
+void ShepherdUI::updatePushHardware()
+{
+    if (! pushEnabled)
+    {
+        pushHardware.reset();  // Disconnects it from the device
+        sequencer.setPushClockOutput ({});
+    }
+    else
+    {
+        // The Push's ports (its User port), if it is connected
+        pushMidiIn = Push2Hardware::findPushPort (juce::MidiInput::getAvailableDevices());
+        pushMidiOut = Push2Hardware::findPushPort (juce::MidiOutput::getAvailableDevices());
+        if (pushHardware == nullptr)
+        {
+            pushHardware = std::make_unique<Push2Hardware> (push);
+            pushHardware->onStatusChanged = [this]
+            {
+                if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
+                    setup->refreshPush();
+                update();
+            };
+        }
+        pushHardware->setMidiPorts (pushMidiIn, pushMidiOut);
+        sequencer.setPushClockOutput (pushMidiOut);
+    }
+    if (auto* setup = dynamic_cast<SetupPanel*> (sheet.get()))
+        setup->refreshPush();
+    update();
 }
 
 void ShepherdUI::showPushSimulator (bool shouldShow)
@@ -2191,6 +2259,9 @@ void ShepherdUI::toggleSetup()
         update();
     };
     callbacks.editDefinition = [this] (const juce::String& device) { showDefinitionEditor (device); };
+    callbacks.getPushStatus = [this] { return getPushStatus(); };
+    callbacks.setPushEnabled = [this] (bool enabled) { setPushEnabled (enabled); };
+
     callbacks.getDefinitionInUse = [this] (const juce::String& device)
     {
         const auto& definition = deviceDefinitions->forDevice (device);

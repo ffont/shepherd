@@ -183,6 +183,10 @@ public:
         (backendSettings.json, "allowOtherDevicesToConnect"). */
     bool getWebSocketsAllowOtherDevices() const { return wsServer.getAllowOtherDevices(); }
     void setWebSocketsAllowOtherDevices (bool shouldAllow);
+    /** The MIDI output of the Push that controls the app (Setup > Push): it gets bursts of MIDI clock when the
+        transport starts, so that its LED animations follow the tempo. "": none (then the pushClockDeviceName of
+        the settings file, if any). Message thread. */
+    void setPushClockOutput (const juce::String& deviceName);
     /** A property of backendSettings.json (its other properties as they are). Message thread. */
     void setSettingsFileProperty (const juce::String& name, const juce::var& value);
     juce::String getStringPropertyFromSettingsFile(juce::String propertyName);
@@ -438,6 +442,7 @@ private:
     juce::String sendMetronomeMidiDeviceName = "";
     std::vector<juce::String> sendMidiClockMidiDeviceNames = {};
     std::vector<juce::String> sendPushMidiClockDeviceNames = {};
+    juce::String pushClockOutputName;  // See setPushClockOutput
 
     // Tracks
     std::unique_ptr<TrackList> tracks;

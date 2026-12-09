@@ -32,10 +32,12 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor, TrackPanel,
                            MixerPanel, KeyboardPanel, SetupPanel, FreesoundPanel, DefinitionEditor, AboutPanel,
                            ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
-  Source/push/             Push 2 support (protocol, display renderer, simulator window on macOS)
+  Source/push/             Push 2 and Push 3 support (protocol, display renderer, the real Push: its MIDI ports and
+                           its display over USB with IOKit, usbfs or WinUSB, simulator window on macOS)
   Source/freesound/        Freesound client and OAuth login
   Source/common/           Fifo (SPSC queue), ReleasePool, ValueTreeObjectList
-  Source/ios/              iPad-only code (audio file picker)
+  Source/ios/              iPad-only code (audio file picker; PushDisplayDriver: the DriverKit extension of the Push
+                           display, built and embedded by CMake for devices)
   Resources/               Icon (make_icon.py), Push 2 simulator page, images
   3rdParty/                JUCE, Simple-WebSocket-Server and asio (submodules), Signalsmith Stretch
   build_ios.sh             iPad build (Xcode project, simulator or device)
@@ -62,7 +64,9 @@ open build/Shepherd_artefacts/Debug/Shepherd.app
 TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUILD_DIR sets the build folder)
 ```
 
-CMake options: `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off
+CMake options: `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_PUSH_DRIVER` (on for
+device builds, off for the simulator: the Push display's DriverKit extension in `Shepherd.app/SystemExtensions`, signed
+with development profiles; `build_ios.sh` sets it), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off
 to sign with free accounts or wildcard profiles, without third-party AUv3s), `SHEPHERD_FREESOUND_API_KEY` and
 `SHEPHERD_FREESOUND_CLIENT_ID` (the Freesound credentials, instead of `FreesoundApiKey.h`; used by the release workflow).
 Plugin formats: Audio Units on Apple, VST3 on Windows, VST3 and LV2 on Linux. Build folders configured before
@@ -185,6 +189,9 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
+  A real Push is used when Setup > Push is on (`pushEnabled` in `backendSettings.json`; the Push's
+  ports are found by name, `Push2Hardware::findPushPort`; use `SHEPHERD_DEBUG_DATA_LOCATION` to try it without changing yours). Both can be connected at once (Push2Device
+  sends to all its transports).
 - `SHEPHERD_DEBUG_FREESOUND=<query>` (and `SHEPHERD_DEBUG_FREESOUND_SELECT=1|random`), `SHEPHERD_DEBUG_AUDIO_FILE`,
   `SHEPHERD_DEBUG_AUDIO_STRETCH`: audio clips and Freesound.
 - `SHEPHERD_DEBUG_UNDO_TEST=1`, `SHEPHERD_DEBUG_FREEZE_TEST=1`, `SHEPHERD_DEBUG_AUTOMATION_TEST=1` (with the demo):

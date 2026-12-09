@@ -471,7 +471,7 @@ void Sequencer::loadSession(juce::ValueTree& stateToLoad)
         // Initialize musical context
         musicalContext = std::make_unique<MusicalContext>([this]{return getGlobalSettings();}, state.getChildWithName(ShepherdIDs::SESSION));
         const int metronomeMidiChannel = getIntPropertyFromSettingsFile("metronomeMidiChannel");
-        if (metronomeMidiChannel != -1){
+        if (metronomeMidiChannel >= 1 && metronomeMidiChannel <= 16){  // 0 or -1: not in the settings file
             musicalContext->setMetronomeMidiChannel(metronomeMidiChannel);
         }
         
@@ -999,6 +999,17 @@ void Sequencer::setWebSocketsAllowOtherDevices (bool shouldAllow)
     setSettingsFileProperty("allowOtherDevicesToConnect", shouldAllow);  // Kept in the settings file
 }
 
+void Sequencer::setPushClockOutput (const juce::String& deviceName)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (deviceName == pushClockOutputName)
+        return;
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    pushClockOutputName = deviceName;
+    shouldStartSendingPushMidiClockBurst = true;
+    initializeMIDIOutputs();  // Opens it (or tries again later)
+}
+
 void Sequencer::setSettingsFileProperty (const juce::String& name, const juce::var& value)
 {
     auto file = getDataLocation().getChildFile("backendSettings").withFileExtension("json");
@@ -1142,7 +1153,9 @@ void Sequencer::initializeMIDIOutputs()
     }
     
     // Initialize Push midi output (used for sending clock messages to push and sync animations with Shepherd tempo)
-    juce::String pushMidiOutDeviceName = getStringPropertyFromSettingsFile("pushClockDeviceName");
+    juce::String pushMidiOutDeviceName = pushClockOutputName.isNotEmpty() ? pushClockOutputName : getStringPropertyFromSettingsFile("pushClockDeviceName");
+    sendPushLikeMidiClockBursts = false;
+    sendPushMidiClockDeviceNames.clear();
     if (pushMidiOutDeviceName != ""){
         sendPushLikeMidiClockBursts = true;  // Enable sending of push-like midi clock bursts to device indicated
         sendPushMidiClockDeviceNames = {pushMidiOutDeviceName};
