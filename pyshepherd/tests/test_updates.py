@@ -225,3 +225,22 @@ def test_read_only_nodes_in_the_full_state(state_xml):
     xml = state_xml.replace('</STATE>', '<DEVICE_DEFINITIONS names="[&quot;Mini&quot;]" assignments="{}"/></STATE>')
     app.feed('/full_state:1;' + xml)
     assert app.state.get_device_definition_names() == ['Mini']
+
+
+def test_polymeter(app):
+    # Polymeter: the clip's settings and computed lengths, and its rows' lengths (STEP_ROW_LENGTH children)
+    clip = app.session.tracks[0].clips[0]
+    num_events = len(clip.sequence_events)
+    app.feed(property_changed(8, CLIP_1_1, 'CLIP', 'polymeter', '1'))
+    app.feed(property_changed(9, CLIP_1_1, 'CLIP', 'polymeterLengthInBeats', '12'))
+    app.feed(added_child(10, CLIP_1_1, 'CLIP', 3, '<STEP_ROW_LENGTH uuid="row1" note="38" steps="3"/>'))
+    assert clip.polymeter is True
+    assert clip.polymeter_length_in_beats == 12.0
+    assert clip.get_length_played() == 12.0
+    assert clip.get_step_row_length(38) == 3 and clip.get_step_row_length(36) == 0
+    assert len(clip.sequence_events) == num_events
+    app.feed(property_changed(11, 'row1', 'STEP_ROW_LENGTH', 'steps', '5'))
+    assert clip.get_step_row_length(38) == 5
+    app.feed(removed_child(12, 'row1', 'STEP_ROW_LENGTH'))
+    assert clip.step_row_lengths == []
+    assert not app.shepherd_interface.should_request_full_state

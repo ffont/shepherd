@@ -17,6 +17,7 @@
 
 #include <JuceHeader.h>
 #include "defines_shepherd.h"
+#include "../Polymeter.h"
 
 
 namespace ShepherdColours
@@ -66,6 +67,7 @@ struct NoteInfo
     int midiNote = 0;
     double start = 0.0, end = 0.0;
     float chance = 1.0f;
+    double loopLength = 0.0;  // Polymeter: the note repeats every loopLength beats (0: once per loop of the clip)
 };
 
 /** A note event of a clip as it is stored (what the clip editor edits), in beats. */
@@ -90,7 +92,11 @@ struct ClipInfo
 {
     juce::String uuid, name;
     double bpmMultiplier = 1.0;
-    double length = 0.0;            // Beats (0: empty clip)
+    double length = 0.0;            // Beats (0: empty clip). With polymeter: the length of the rows without their own
+    bool polymeter = false;         // Each row of the step sequencer loops at its own length (see Polymeter.h)
+    double playLength = 0.0;        // What the clip plays and loops at: length, or with polymeter its polymeter length
+    double cycleLength = 0.0;       // Polymeter: when all rows line up again
+    double maxLength = 0.0;         // Polymeter: the clip's length at most (0: no maximum)
     double playhead = 0.0;          // Beats
     double quantizationStep = 0.0;
     bool playing = false, cuedToPlay = false, cuedToStop = false;
@@ -122,6 +128,10 @@ struct ClipInfo
         info.name = clip.getProperty (ShepherdIDs::name).toString();
         info.bpmMultiplier = clip.getProperty (ShepherdIDs::bpmMultiplier, 1.0);
         info.length = clip.getProperty (ShepherdIDs::clipLengthInBeats, 0.0);
+        info.polymeter = Polymeter::isOn (clip);
+        info.playLength = info.polymeter ? (double) clip.getProperty (ShepherdIDs::polymeterLengthInBeats, info.length) : info.length;
+        info.cycleLength = clip.getProperty (ShepherdIDs::cycleLengthInBeats, info.length);
+        info.maxLength = Polymeter::maxLength (clip);
         info.playhead = clip.getProperty (ShepherdIDs::playheadPositionInBeats, 0.0);
         info.quantizationStep = clip.getProperty (ShepherdIDs::currentQuantizationStep, 0.0);
         info.playing = clip.getProperty (ShepherdIDs::playing, false);
@@ -147,9 +157,9 @@ struct ClipInfo
             const double start = event.getProperty (ShepherdIDs::renderedStartTimestamp, -1.0);
             if (start < 0.0)
                 continue;
-            notes.push_back ({ (int) event.getProperty (ShepherdIDs::midiNote, 0), start,
-                               (double) event.getProperty (ShepherdIDs::renderedEndTimestamp, start),
-                               (float) event.getProperty (ShepherdIDs::chance, 1.0f) });
+            const int midiNote = event.getProperty (ShepherdIDs::midiNote, 0);
+            notes.push_back ({ midiNote, start, (double) event.getProperty (ShepherdIDs::renderedEndTimestamp, start),
+                               (float) event.getProperty (ShepherdIDs::chance, 1.0f), Polymeter::loopLength (clip, midiNote) });
         }
         return notes;
     }

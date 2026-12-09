@@ -41,12 +41,13 @@ parameters_data = {
     'bpm': (float, "bpm"),
     'bpmmultiplier': (float, "bpm_multiplier"),
     'chance': (float, "chance"),
-    'cliplengthinbeats': (float, "clip_length_in_beats"),
+    'cliplengthinbeats': (float, "clip_length_in_beats"),  # With polymeter: the length of the rows without their own
     'controlchangemapping': (str, "control_change_mapping"),
     'controlchangemessagesarerelative': (bool, "control_change_messages_are_relative"),
     'controller': (str, "controller"),  # Automation lanes (type 2): "cc<number>", "pitchBend" or "channelPressure"
     'countinplayheadpositioninbeats': (float, "count_in_playhead_position_in_beats"),
     'currentquantizationstep': (float, "current_quantization_step"),
+    'cyclelengthinbeats': (float, "cycle_length_in_beats"),  # Polymeter (read-only): when all rows line up again
     'datalocation': (str, "data_location"),
     'doingcountin': (bool, "doing_count_in"),
     'duration': (float, "duration"),
@@ -78,7 +79,11 @@ parameters_data = {
     'midichannel': (int, "midi_channel"),
     'mididevicename': (str, "midi_device_name"),
     'midiinputdevicename': (str, "midi_input_device_name"),
+    'maxcliplengthinbeats': (float, "max_clip_length_in_beats"),  # Polymeter: the clip's length at most (0: none)
     'midinote': (int, "midi_note"),
+    'note': (int, "note"),  # A row's note (STEP_ROW_LENGTH)
+    'polymeter': (bool, "polymeter"),  # Each row of the step sequencer loops at its own length
+    'polymeterlengthinbeats': (float, "polymeter_length_in_beats"),  # Polymeter (read-only): the length the clip plays
     'midioutputdevicename': (str, "midi_output_device_name"),
     'midivelocity': (float, "midi_velocity"),  # . 0.0-1.0
     'mpe': (bool, "mpe"),
@@ -104,6 +109,7 @@ parameters_data = {
     'solo': (bool, "solo"),
     'source': (str, "source"),  # Track audio: "none", "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
     'stepbasenote': (int, "step_base_note"),
+    'steps': (int, "steps"),  # A row's length (STEP_ROW_LENGTH)
     'stepdrumnames': (str, "step_drum_names"),
     'steprows': (str, "step_rows"),
     'stepsize': (float, "step_size"),
@@ -700,6 +706,13 @@ class Track(BaseShepherdClass):
 
 class Clip(BaseShepherdClass):
     sequence_events: List[SequenceEvent] = []
+    step_row_lengths: List[StepRowLength] = []  # Polymeter: the rows with a length of their own
+
+    # Polymeter (see set_polymeter)
+    polymeter: bool
+    max_clip_length_in_beats: float
+    cycle_length_in_beats: float      # Read-only (only with polymeter on)
+    polymeter_length_in_beats: float  # Read-only (only with polymeter on)
 
     # Audio clips (in tracks whose audio source is "audio")
     audio_attribution: str
@@ -736,7 +749,31 @@ class Clip(BaseShepherdClass):
 
     def __init__(self, *args, **kwargs):
         self.sequence_events = []
+        self.step_row_lengths = []
         super().__init__(*args, **kwargs)
+
+    def _add_step_row_length(self, row: StepRowLength, position=None):
+        if position is None:
+            self.step_row_lengths.append(row)
+        else:
+            self.step_row_lengths.insert(position, row)
+
+    def _remove_step_row_length_with_uuid(self, row_uuid):
+        self.step_row_lengths = [row for row in self.step_row_lengths if row.uuid != row_uuid]
+
+    def get_step_row_length(self, note) -> int:
+        """Polymeter: the length in steps of a row (MIDI note) of the step sequencer, 0 if it has none of its own (it
+        uses the clip's length)."""
+        for row in self.step_row_lengths:
+            if row.note == note:
+                return row.steps
+        return 0
+
+    def get_length_played(self) -> float:
+        """The length the clip plays and loops at (beats): with polymeter on, polymeter_length_in_beats."""
+        if getattr(self, 'polymeter', False):
+            return getattr(self, 'polymeter_length_in_beats', 0.0)
+        return self.clip_length_in_beats
 
     def _add_sequence_event(self, sequence_event: SequenceEvent, position=None):
         # Note this method adds a SequenceEvent object in the local Clip object but does not create a sequence event
@@ -818,6 +855,7 @@ class Clip(BaseShepherdClass):
         return self._send_msg_to_app('/clip/clear', [self.track.uuid, self.uuid], wait=wait)
 
     def double(self, wait=True):
+        """Makes the clip twice as long, its notes repeated (not polymeter clips: ShepherdActionError)."""
         return self._send_msg_to_app('/clip/double', [self.track.uuid, self.uuid], wait=wait)
 
     def quantize(self, quantization_step, wait=True):
@@ -864,7 +902,7 @@ class Clip(BaseShepherdClass):
 
     def set_property(self, name, value, wait=True):
         """Sets a setting of the clip: the step sequencer's (editorView 'roll' or 'steps', stepRows, stepBaseNote,
-        stepSize in beats, stepDrumNames) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
+        stepSize in beats, stepDrumNames, polymeter, maxClipLengthInBeats) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
         semitones, audioStart in seconds, audioBpm, audioFollowTempo)."""
         if isinstance(value, bool):
             value = 1 if value else 0
@@ -896,6 +934,21 @@ class Clip(BaseShepherdClass):
 
     def set_step_drum_names(self, enabled, wait=True):
         return self.set_property('stepDrumNames', bool(enabled), wait=wait)
+
+    def set_polymeter(self, on, wait=True):
+        """Polymeter: each row of the step sequencer loops at its own length (see set_step_row_length), and the clip
+        loops when they all line up again (cycle_length_in_beats), or at max_clip_length_in_beats if that is shorter.
+        Off, the clip plays as any other clip (its row lengths are kept)."""
+        return self.set_property('polymeter', bool(on), wait=wait)
+
+    def set_max_clip_length(self, beats, wait=True):
+        """Polymeter: the clip's length at most (it crops the cycle). 0: no maximum."""
+        return self.set_property('maxClipLengthInBeats', beats, wait=wait)
+
+    def set_step_row_length(self, note, steps, wait=True):
+        """Polymeter: the length in steps (of step_size) of a row (MIDI note) of the step sequencer. 0: none of its own
+        (the row loops at the clip's length, clip_length_in_beats)."""
+        return self._clip_action('/clip/setStepRowLength', [int(note), int(steps)], wait=wait)
 
     def copy(self, wait=True):
         """Copies the clip (see paste)."""
@@ -1013,6 +1066,18 @@ class Clip(BaseShepherdClass):
             'eventUUID': event_uuid,
             'eventData': event_data, 
         }, wait=wait)
+
+
+class StepRowLength(BaseShepherdClass):
+    """Polymeter: the length of a row of a clip's step sequencer (STEP_ROW_LENGTH, a child of the clip). Set it with
+    Clip.set_step_row_length."""
+
+    note: int
+    steps: int
+
+    @property
+    def clip(self) -> Clip:
+        return self._parent
 
 
 class SequenceEvent(BaseShepherdClass):
@@ -1284,7 +1349,7 @@ class ShepherdBackendInterface(StateSynchronizer):
             self.app.on_backend_connection_lost()
 
     # Node types of the backend's state that pyshepherd represents (updates on other nodes are ignored)
-    modelled_node_types = ('STATE', 'SESSION', 'TRACK', 'CLIP', 'SEQUENCE_EVENT', 'HARDWARE_DEVICES', 'HARDWARE_DEVICE',
+    modelled_node_types = ('STATE', 'SESSION', 'TRACK', 'CLIP', 'SEQUENCE_EVENT', 'STEP_ROW_LENGTH', 'HARDWARE_DEVICES', 'HARDWARE_DEVICE',
                            'TRACK_AUDIO', 'AUDIO_EFFECT') + INFO_NODE_TYPES
 
     def _get_element_for_update(self, uuid, node_type):
@@ -1362,6 +1427,9 @@ class ShepherdBackendInterface(StateSynchronizer):
                 elif child.tag == 'SEQUENCE_EVENT' and isinstance(parent_tree_element, Clip):
                     added_tree_element = self._build_sequence_event(child, parent_tree_element)
                     parent_tree_element._add_sequence_event(added_tree_element, position=index)
+                elif child.tag == 'STEP_ROW_LENGTH' and isinstance(parent_tree_element, Clip):
+                    added_tree_element = self._register(StepRowLength(child, self, parent=parent_tree_element))
+                    parent_tree_element._add_step_row_length(added_tree_element)
                 elif child.tag == 'HARDWARE_DEVICE' and isinstance(parent_tree_element, State):
                     added_tree_element = self._build_hardware_device(child, parent_tree_element)
                     parent_tree_element._add_hardware_device(added_tree_element, position=index)
@@ -1398,6 +1466,8 @@ class ShepherdBackendInterface(StateSynchronizer):
                     tree_element.track._remove_clip_with_uuid(child_uuid)
                 elif isinstance(tree_element, SequenceEvent):
                     tree_element.clip._remove_sequence_event_with_uuid(child_uuid)
+                elif isinstance(tree_element, StepRowLength):
+                    tree_element.clip._remove_step_row_length_with_uuid(child_uuid)
                 elif isinstance(tree_element, HardwareDevice):
                     self.state._remove_hardware_device_with_uuid(child_uuid)
                 elif isinstance(tree_element, TrackAudio):
@@ -1453,7 +1523,7 @@ class ShepherdBackendInterface(StateSynchronizer):
 
     def _remove_from_uuid_map_recursively(self, element):
         for child in getattr(element, 'clips', []) + getattr(element, 'sequence_events', []) \
-                + getattr(element, 'effects', []):
+                + getattr(element, 'step_row_lengths', []) + getattr(element, 'effects', []):
             self._remove_from_uuid_map_recursively(child)
         if getattr(element, 'audio', None) is not None:
             self._remove_from_uuid_map_recursively(element.audio)
@@ -1502,6 +1572,8 @@ class ShepherdBackendInterface(StateSynchronizer):
         clip = self._register(Clip(element, self, parent=track))
         for sequence_event_element in element.findall('SEQUENCE_EVENT'):
             clip._add_sequence_event(self._build_sequence_event(sequence_event_element, clip))
+        for row_element in element.findall('STEP_ROW_LENGTH'):
+            clip._add_step_row_length(self._register(StepRowLength(row_element, self, parent=clip)))
         return clip
 
     def _build_audio_effect(self, element, track_audio):

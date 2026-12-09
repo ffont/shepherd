@@ -55,6 +55,7 @@
 #define ACTION_ADDRESS_CLIP_CANCEL_FREEZE "/clip/cancelFreeze"
 #define ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE "/clip/loadAudioFile"   // A path on this machine, attribution JSON (optional)
 #define ACTION_ADDRESS_CLIP_SET_PROPERTY "/clip/setProperty"        // Name (see Sequencer's clipPropertiesAllowed), value
+#define ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH "/clip/setStepRowLength"  // MIDI note, steps (0: the row has no length of its own)
 #define ACTION_ADDRESS_CLIP_COPY "/clip/copy"
 #define ACTION_ADDRESS_CLIP_PASTE "/clip/paste"
 #define ACTION_ADDRESS_CLIP_COPY_TO "/clip/copyTo"                  // Target track uuid, target clip uuid
@@ -284,6 +285,19 @@ DECLARE_ID (frozenAudioFile)
 DECLARE_ID (frozenBpm)        // The clip's tempo when it was frozen: its audio is stretched to the clip's tempo now
 DECLARE_ID (freezing)
 DECLARE_ID (keyboardLayout)
+// The step sequencer's settings (clip properties; see ClipEditor) and polymeter: each row loops at its own length
+DECLARE_ID (editorView)
+DECLARE_ID (stepRows)
+DECLARE_ID (stepBaseNote)
+DECLARE_ID (stepSize)
+DECLARE_ID (stepDrumNames)
+DECLARE_ID (polymeter)               // On: each row loops at its length (STEP_ROW_LENGTH children, else clipLengthInBeats)
+DECLARE_ID (maxClipLengthInBeats)    // Polymeter: the clip's length is the cycle cropped to this (0: no maximum)
+DECLARE_ID (cycleLengthInBeats)      // Read-only: polymeter, when all rows line up again (LCM of the row lengths)
+DECLARE_ID (polymeterLengthInBeats)  // Read-only: polymeter, the length that the clip plays (the cycle, or the maximum)
+DECLARE_ID (STEP_ROW_LENGTH)         // A row's length in steps (child of the clip): note, steps
+DECLARE_ID (note)
+DECLARE_ID (steps)
 
 #undef DECLARE_ID
 }

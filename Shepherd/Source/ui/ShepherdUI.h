@@ -257,7 +257,8 @@ private:
 
     // Menus of the clips, tracks and scenes (long press on the screen)
     void showClipMenu (int track, int scene);
-    void toggleFreeze (int track, int scene);
+    /** Freezes, unfreezes or cancels; a polymeter clip over 32 bars asks first (unless confirmed). */
+    void toggleFreeze (int track, int scene, bool confirmed = false);
     void showTrackMenu (int track);
     void showSceneMenu (int scene);
     void renameTrack (int track);

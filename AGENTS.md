@@ -91,6 +91,7 @@ STATE (settings)
   SESSION (tempo, meter, scene names...)
     TRACK
       CLIP > SEQUENCE_EVENT                   type 0 MIDI, 1 note, 2 automation lane
+      CLIP > STEP_ROW_LENGTH                  polymeter: a step sequencer row's length (note, steps)
       TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, effects
   AUDIO_DEVICE, MIDI_PORTS,                   read-only (not saved or undone): what can be chosen, as JSON
   DEVICE_DEFINITIONS, PLUGINS                 properties (Sequencer::setInfoNodeProperty), for the UI and API clients
@@ -99,6 +100,13 @@ STATE (settings)
 - Changes go through actions (`Sequencer::performAction`, addresses `ACTION_ADDRESS_*` in `defines_shepherd.h`), the
   same ones external controllers send over WebSocket (`/clip/editSequence` takes JSON: addEvent, editEvent,
   removeEvent, removeEvents).
+- Polymeter (`Source/Polymeter.h`): with the clip property `polymeter` on, each row of the step sequencer loops at its
+  own length (`STEP_ROW_LENGTH` children, set with `/clip/setStepRowLength`; rows without one, and notes outside the
+  rows, use `clipLengthInBeats`). The clip loops when all rows line up again (`cycleLengthInBeats`, their least
+  common multiple), or at `maxClipLengthInBeats` if that is shorter: `polymeterLengthInBeats`, what
+  `Clip::getLengthInBeats` returns (looping, launching, recording, freezing). The two computed lengths are read-only
+  and not undo steps. In the sequence for the audio thread, each event's annotations have its row's `loopLength`:
+  `Clip::processSlice` plays it at every repeat of that length. Polymeter clips can't be doubled.
 - Frozen clips (`frozenAudioFile`, `frozenBpm`: the clip's tempo when frozen) play their audio, stretched in the
   background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip

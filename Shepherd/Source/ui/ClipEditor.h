@@ -22,8 +22,8 @@
       shows them on its knobs (tap the first knob to generate).
 
     In the app the knobs keep controlling the track's instrument: the editor
-    has its own controls. The handle at the top of
-    the clip's end line changes its length (drag it; the view fits the clip
+    has its own controls. The handle in the ruler (the strip with the bar
+    numbers, above the notes) changes the clip's length (drag it; the view fits the clip
     with a bar more, to make it longer). The zoom buttons (top right of the
     piano roll) zoom in and out in time, and fit the clip. With a note
     selected, a row of controls at the bottom of the piano roll changes its
@@ -80,6 +80,21 @@
     tap a handle to delete it. The Lanes button shows an automation lane
     (control changes, pitch bend, channel pressure) below the piano roll, to
     edit the same way; it also adds and deletes lanes.
+
+    Polymeter (step sequencer, see Polymeter.h): the Polymeter button makes
+    each row loop at its own length, set in its menu (Length: N steps; rows
+    without one use the clip's length, which the length handle still sets).
+    The clip then plays until all rows line up again (its polymeter length,
+    shown greyed out at its end), or up to Max length if that is shorter.
+    Past each row's length its notes are drawn again, faint: a repeat is its
+    note (tapping it selects the note, and all its repeats show selected;
+    dragging it moves the note, which goes round its row's length), and a
+    tap on an empty step there adds the note in the row. A row's length can
+    also be dragged (the handle at its end) or set from the long press menu
+    in the notes (Set row length here). Each row has its own
+    playhead. The generators fill each row in its length. The view button
+    says Notes (piano roll) or Steps; Rows, Polym. and Max are next to
+    it. Polymeter clips can't be doubled.
 
     All the changes are actions on the sequencer (/clip/editSequence, ...).
 
@@ -236,7 +251,8 @@ private:
             sequencer's fit its rows, if they are not too small). */
         float keyboardWidth() const;
         float rowHeight() const;
-        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil (notesHeight() / rowHeight())); }
+        int numVisibleRows() const { return juce::jmax (1, (int) std::ceil ((notesHeight() - rulerHeight) / rowHeight())); }
+        static constexpr float rulerHeight = 18.0f;  // The strip at the top: bar numbers and the clip's length handle
 
     private:
         float notesHeight() const { return (float) getHeight() - (owner.getShownLane().has_value() ? laneHeight : 0.0f); }
@@ -267,11 +283,20 @@ private:
         int noteForY (float y) const;
         juce::Rectangle<float> noteBounds (const NoteEvent& note) const;          // Where it plays (quantized)
         juce::Rectangle<float> originalNoteBounds (const NoteEvent& note) const;  // Its own position
-        const NoteEvent* noteAt (juce::Point<float> position) const;
+        const NoteEvent* noteAt (juce::Point<float> position) const;  // Polymeter: also its repeats (ghost notes)
+        /** Polymeter: how often a note repeats in the clip (its row's length; 0 if it plays once per loop). */
+        double repeatLength (const NoteEvent& note) const;
+        /** The repeat of a note at a position: how many beats after the note itself (0: the note). */
+        double repeatOffsetAt (const NoteEvent& note, juce::Point<float> position) const;
 
         ClipEditor& owner;
-        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength, select };
-        juce::Rectangle<float> lengthHandle() const;  // At the top of the clip's end line
+        enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength, rowLength, select };
+        /** Polymeter (step sequencer): the handle at the end of a row (where it loops), -1 if none there. */
+        int rowLengthHandleAt (juce::Point<float> position) const;
+        juce::Rectangle<float> rowLengthHandle (int note) const;
+        int dragRow = -1;  // The row whose length is dragged
+        juce::Rectangle<float> lengthHandle() const;  // In the ruler, at the clip's end
+        void drawRuler (juce::Graphics& g, const ClipInfo& info, juce::Colour colour) const;
         bool lengthDragWasFit = false;
         Drag drag = Drag::none;
         enum class Add { none, expressionPoint, lanePoint };
@@ -375,6 +400,10 @@ private:
     juce::ValueTree clipState() const;
     ClipInfo clipInfo() const { return ClipInfo::fromState (clipState()); }
     double length() const { return clipInfo().length; }
+    double playLength() const { return clipInfo().playLength; }  // With polymeter: the polymeter length
+    bool polymeter() const { return clipInfo().polymeter; }
+    /** Polymeter: how long a row loops (beats); the clip's length if it has none of its own, or with polymeter off. */
+    double rowLength (int note) const { return polymeter() ? Polymeter::rowLength (clipState(), note) : length(); }
     int meter() const;
     void clipAction (const juce::String& action, juce::StringArray extra = {});
     void editNote (const juce::String& uuid, juce::DynamicObject::Ptr properties);
@@ -426,8 +455,11 @@ private:
     void setStepsMode (bool steps);
     /** The step sequencer's options (rows, lowest note, drum names); for a row (its name long pressed), also Clear row. */
     void showStepRowsMenu (int rowNote = -1, juce::Point<int> screenPosition = {});
+    /** Polymeter: a row's length in steps (0: the clip's length). */
+    void setRowLength (int note, int steps);
+    void showMaxLengthMenu();
     /** A long press (or right click) in the notes or the audio: Play from here (that beat of the clip). */
-    void showPlayFromMenu (double beat, juce::Point<int> screenPosition);
+    void showPlayFromMenu (double beat, juce::Point<int> screenPosition, int rowNote = -1);  // Polymeter: Set row length here
     void clearRow (int midiNote);
     void clampLowestNote();
     juce::String rowName (int note) const;
@@ -466,6 +498,7 @@ private:
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows
+    LedButton polymeterButton { "Polymeter" }, maxLengthButton { "Max\nlength" };  // Step sequencer: polymeter
     LedButton expandButton { "Expand", Icon::expand };
     LedButton bpmMultiplierButton { "BPM" };
     LedButton zoomOutButton { "-" }, zoomFitButton { "Fit" }, zoomInButton { "+" };  // Over the piano roll

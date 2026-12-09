@@ -32,6 +32,10 @@ struct SequenceEventAnnotations: juce::ReferenceCountedObject
     juce::String sequenceEventUUID = "";
     float chance = 1.0;
     float lastComputedChance = 0.0;
+    // Polymeter (see Polymeter.h): the event repeats every loopLength beats from the start of the clip, as long as
+    // its note starts (loopStart, the note on) before the end of the clip. 0: it plays once per loop of the clip.
+    double loopLength = 0.0;
+    double loopStart = 0.0;
 };
 
 struct ClipSequence: juce::ReferenceCountedObject
@@ -110,7 +114,15 @@ public:
     void takePlaybackFrom(Clip& other);
     
     double getPlayheadPosition();
+    /** The length the clip plays and loops at: clipLengthInBeats, or with polymeter its polymeter length. */
     double getLengthInBeats();
+    /** clipLengthInBeats (with polymeter, the length of the rows that have none of their own). */
+    double getDefaultLengthInBeats();
+    bool isPolymeter();
+    /** Polymeter: a row's length in steps (0: it uses the default length). Message thread. */
+    void setStepRowLength(int midiNote, int steps);
+    /** Writes cycleLengthInBeats and polymeterLengthInBeats to the state (removed with polymeter off). Message thread. */
+    void updatePolymeterLengths();
     /** Audio thread (after processSlice): the part of the clip played in the last slice, in beats of the clip (its end
         can go past the length when it loops), and the length the audio thread uses. False if the clip is not playing
         or has no length. */
@@ -167,6 +179,7 @@ private:
     juce::CachedValue<double> clipLengthInBeats;
     juce::CachedValue<double> bpmMultiplier;
     juce::CachedValue<bool> wrapEventsAcrossClipLoop;
+    std::atomic<double> playLengthInBeats { 0.0 };  // What getLengthInBeats returns (see updatePolymeterLengths)
     
     // The following members (starting with stateX) have non-CachedValue equivalents below which are the ones really used.
     // The stateX versions are used to copy the values to the state so that these get send to the UI

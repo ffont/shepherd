@@ -196,6 +196,35 @@ def test_notes_added_edited_and_removed(live):
                       what='the clip to be as it was')
 
 
+def test_polymeter(live):
+    # Rows of 3 and 16 steps (the clip's length, 4 beats at 1/16) loop every 48 steps (12 beats), or the maximum
+    clip = find_empty_midi_clip(live)
+    length = clip.clip_length_in_beats
+    try:
+        clip.set_length(4)
+        clip.set_step_size(0.25)
+        clip.set_step_row_length(36, 3)
+        live.wait_for(lambda: clip.get_step_row_length(36) == 3, what='the row length')
+        assert [row.note for row in clip.step_row_lengths] == [36]
+        clip.set_polymeter(True)
+        live.wait_for(lambda: getattr(clip, 'polymeter', False) and getattr(clip, 'polymeter_length_in_beats', 0) == 12.0,
+                      what='the polymeter length')
+        assert clip.polymeter is True and clip.cycle_length_in_beats == 12.0 and clip.get_length_played() == 12.0
+        clip.set_max_clip_length(8)
+        live.wait_for(lambda: clip.polymeter_length_in_beats == 8.0, what='the maximum length')
+        assert clip.cycle_length_in_beats == 12.0
+        clip.set_polymeter(False)
+        live.wait_for(lambda: clip.get_length_played() == 4.0, what='polymeter off')
+        assert clip.get_step_row_length(36) == 3  # Kept
+    finally:
+        clip.set_polymeter(False)
+        clip.set_max_clip_length(0)
+        clip.set_step_row_length(36, 0)
+        clip.set_length(length)
+        live.wait_for(lambda: not clip.step_row_lengths and clip.clip_length_in_beats == length and not clip.polymeter,
+                      what='the clip to be as it was')
+
+
 def test_session_properties(live):
     session = live.session
     bpm = session.bpm
@@ -260,6 +289,10 @@ def test_errors_of_actions(connected):
         track.set_instrument('No such plugin')
     with pytest.raises(ps.ShepherdActionError, match='No session named'):
         connected.session.load('No such session 1234')
+    with pytest.raises(ps.ShepherdActionError, match="Can't set polymeterLengthInBeats"):
+        track.clips[0].set_property('polymeterLengthInBeats', 4)  # Read-only (computed)
+    with pytest.raises(ps.ShepherdActionError, match='The note must be'):
+        track.clips[0].set_step_row_length(200, 3)
 
 
 def test_track_mixer_and_effects(connected):

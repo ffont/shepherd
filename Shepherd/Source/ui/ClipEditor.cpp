@@ -48,11 +48,20 @@ namespace
         return bars == std::round (bars) ? text + " (" + juce::String ((int) bars) + (bars == 1.0 ? " bar)" : " bars)") : text;
     }
 
+    /** "2 bars", or "6 beats" if it isn't whole bars. */
+    juce::String barsLabel (double beats, int meter)
+    {
+        const double bars = beats / juce::jmax (1, meter);
+        if (bars == std::round (bars))
+            return juce::String ((int) bars) + (bars == 1.0 ? " bar" : " bars");
+        return juce::String (beats, beats == std::round (beats) ? 0 : 2) + (beats == 1.0 ? " beat" : " beats");
+    }
+
     constexpr double maxUTime = 0.5;  // Beats, either way (the note controls' range)
 
     // The step sequencer's settings, in the clip
-    const juce::Identifier editorViewId ("editorView"), stepRowsId ("stepRows"), stepBaseNoteId ("stepBaseNote"),
-                           stepSizeId ("stepSize"), stepDrumNamesId ("stepDrumNames");
+    const juce::Identifier& editorViewId = ShepherdIDs::editorView, & stepRowsId = ShepherdIDs::stepRows, & stepBaseNoteId = ShepherdIDs::stepBaseNote,
+                          & stepSizeId = ShepherdIDs::stepSize, & stepDrumNamesId = ShepherdIDs::stepDrumNames;
 
     // General MIDI drum names (35..81)
     juce::String drumName (int note)
@@ -157,6 +166,15 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     };
     viewButton.onTap = [this] { setStepsMode (! stepsMode()); };
     stepRowsButton.onTap = [this] { showStepRowsMenu(); };
+    polymeterButton.onTap = [this]
+    {
+        const bool on = ! polymeter();
+        setClipProperty (ShepherdIDs::polymeter, on);
+        viewScale = 0.0;  // Fit the clip's new length
+        update();
+        if (notify) notify (on ? "Polymeter: each row loops at its length (long press a row to set it)" : "Polymeter off: all rows loop at the clip's length");
+    };
+    maxLengthButton.onTap = [this] { showMaxLengthMenu(); };
     closeButton.onTap = [this] { if (onClose) onClose(); };
     expressionButton.onTap = [this] { showExpressionMenu(); };
     lanesButton.onTap = [this] { showLanesMenu(); };
@@ -273,7 +291,8 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     };
 
     // Frozen clips: what would need them frozen again can't be changed
-    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton, &deleteNoteButton })
+    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton, &deleteNoteButton,
+                          &polymeterButton, &maxLengthButton })
     {
         auto tap = button->onTap;
         button->onTap = [this, tap] { if (! refuseIfFrozen() && tap) tap(); };
@@ -323,8 +342,9 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
 
     for (auto* button : { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
                           &freezeButton, &generateButton, &gridButton, &bpmMultiplierButton, &expressionButton, &lanesButton, &expandButton, &closeButton,
-                          &viewButton, &stepRowsButton })
+                          &viewButton, &stepRowsButton, &polymeterButton })
         addAndMakeVisible (button);
+    addChildComponent (maxLengthButton);
     addChildComponent (loadAudioButton);
     addChildComponent (followTempoButton);
     addChildComponent (freesoundButton);
@@ -419,6 +439,31 @@ void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
             hasNotes = hasNotes || note.midiNote == rowNote;
         menu.addSectionHeader ("Row " + rowName (rowNote));
         menu.addItem ("Clear row", hasNotes, false, [safe, rowNote] { if (safe != nullptr) { safe->clearRow (rowNote); safe->update(); } });
+        if (polymeter())
+        {
+            // Polymeter: the row's length (the clip's length if it has none)
+            const int steps = Polymeter::rowSteps (clipState(), rowNote);
+            const int defaultSteps = (int) std::round (length() / stepSize());
+            juce::PopupMenu lengths;
+            lengths.addItem ("Clip's length (" + juce::String (defaultSteps) + ")", true, steps == 0, [safe, rowNote] { if (safe != nullptr) safe->setRowLength (rowNote, 0); });
+            for (int n : { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 32, 48, 64 })
+                lengths.addItem (juce::String (n), true, steps == n, [safe, rowNote, n] { if (safe != nullptr) safe->setRowLength (rowNote, n); });
+            lengths.addItem ("Other...", [safe, rowNote, steps, defaultSteps]
+            {
+                if (safe == nullptr)
+                    return;
+                auto* window = new juce::AlertWindow ("Row length", "The row's length in steps (1 to 1024; 0: the clip's length)", juce::MessageBoxIconType::NoIcon);
+                window->addTextEditor ("steps", juce::String (steps > 0 ? steps : defaultSteps), "Steps");
+                window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window, rowNote] (int result)
+                {
+                    if (safe != nullptr && result == 1)
+                        safe->setRowLength (rowNote, juce::jlimit (0, 1024, window->getTextEditorContents ("steps").getIntValue()));
+                }), true);
+            });
+            menu.addSubMenu ("Length: " + juce::String (steps > 0 ? steps : defaultSteps) + " steps" + (steps > 0 ? "" : " (clip's)"), lengths);
+        }
         menu.addSeparator();
     }
     juce::PopupMenu rows;
@@ -451,6 +496,57 @@ void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
     menu.addItem ("Drum names", true, stepDrumNames(), [safe] { if (safe != nullptr) { safe->setClipProperty (stepDrumNamesId, ! safe->stepDrumNames()); safe->update(); } });
     menu.showMenuAsync (rowNote >= 0 ? juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition))
                                      : juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
+}
+
+void ClipEditor::setRowLength (int note, int steps)
+{
+    clipAction (ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH, { juce::String (note), juce::String (steps) });
+    viewScale = 0.0;  // Fit the clip's new length
+    update();
+    if (notify)
+    {
+        const auto info = clipInfo();
+        notify ("Row " + rowName (note) + ": " + (steps > 0 ? juce::String (steps) + " steps" : juce::String ("the clip's length"))
+                + ". The clip loops every " + lengthLabel (info.playLength, meter()));
+    }
+}
+
+void ClipEditor::showMaxLengthMenu()
+{
+    // Polymeter: the clip's length at most (it crops the cycle)
+    const double current = clipInfo().maxLength;
+    const int beatsPerBar = meter();
+    auto safe = juce::Component::SafePointer<ClipEditor> (this);
+    auto set = [safe] (double beats)
+    {
+        if (safe == nullptr)
+            return;
+        safe->setClipProperty (ShepherdIDs::maxClipLengthInBeats, beats);
+        safe->viewScale = 0.0;
+        safe->update();
+        if (safe->notify)
+            safe->notify (beats > 0.0 ? "Max length: " + barsLabel (beats, safe->meter()) : juce::String ("No max length: the clip plays its whole cycle"));
+    };
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Max length (cycle: " + lengthLabel (clipInfo().cycleLength, beatsPerBar) + ")");
+    menu.addItem ("Off", true, current <= 0.0, [set] { set (0.0); });
+    for (int bars : { 1, 2, 4, 8, 16, 32, 64 })
+        menu.addItem (barsLabel (bars * beatsPerBar, beatsPerBar), true, std::abs (current - bars * beatsPerBar) < 1.0e-6, [set, bars, beatsPerBar] { set (bars * beatsPerBar); });
+    menu.addItem ("Other...", [safe, current, set]
+    {
+        if (safe == nullptr)
+            return;
+        auto* window = new juce::AlertWindow ("Max length", "The clip's length at most, in beats (0: no maximum)", juce::MessageBoxIconType::NoIcon);
+        window->addTextEditor ("beats", juce::String (current, current == std::round (current) ? 0 : 2), "Beats");
+        window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([window, set] (int result)
+        {
+            if (result == 1)
+                set (juce::jmax (0.0, window->getTextEditorContents ("beats").getDoubleValue()));
+        }), true);
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&maxLengthButton));
 }
 
 juce::String ClipEditor::algorithmName (int index)
@@ -1065,8 +1161,8 @@ double ClipEditor::viewLength() const
 {
     if (viewScale > 0.0)
         return viewScale;
-    // Fit the clip, with room after its end to make it longer (at least 2 bars)
-    const double bars = juce::jmax (2.0, std::ceil ((length() + 1.0) / meter()));
+    // Fit the clip, with room after its end to make it longer (at least 2 bars; polymeter: its polymeter length)
+    const double bars = juce::jmax (2.0, std::ceil ((juce::jmax (length(), playLength()) + 1.0) / meter()));
     return bars * meter();
 }
 
@@ -1119,8 +1215,10 @@ void ClipEditor::generateSequence()
             int stepIndex = 0, note = 0;
             for (int attempt = 0; attempt < 20; ++attempt)
             {
-                stepIndex = random.nextInt (numSteps);
+                // Polymeter: in the row's length
                 note = stepBaseNote() + random.nextInt (stepRows());
+                const int rowSteps = polymeter() ? Polymeter::rowSteps (clipState(), note) : 0;
+                stepIndex = random.nextInt (rowSteps > 0 ? rowSteps : numSteps);
                 if (used.insert ({ stepIndex, note }).second)
                     break;
             }
@@ -1163,7 +1261,8 @@ void ClipEditor::generatePattern()
         const auto [gmNote, hits] = pattern.parts[part];
         const int note = gmNote >= base && gmNote < base + rows ? gmNote : base + juce::jmin ((int) part, rows - 1);
         const bool hat = gmNote == 42 || gmNote == 46;
-        for (int s = 0; s < numSteps; ++s)
+        const int rowSteps = polymeter() ? Polymeter::rowSteps (clipState(), note) : 0;  // Polymeter: the row's length
+        for (int s = 0; s < (rowSteps > 0 ? rowSteps : numSteps); ++s)
         {
             if (hits[s % 16] != 'x')
                 continue;
@@ -1348,9 +1447,13 @@ void ClipEditor::update()
     quantizeButton.setLabel ("Quantize\n" + (info.quantizationStep > 0.0 ? quantizationLabel (info.quantizationStep) : juce::String ("Off")));
     const bool steps = stepsMode();
     gridButton.setLabel ("Step\n" + snapLabel (stepSize()));
-    viewButton.setLabel (steps ? "View\nSteps" : "View\nPiano roll");
+    viewButton.setLabel (steps ? "Steps" : "Notes");  // The piano roll or the step sequencer
     viewButton.setLed (steps ? colour.darker (0.3f) : ShepherdColours::control);
     stepRowsButton.setLabel ("Rows\n" + juce::String (stepRows()));
+    polymeterButton.setLabel (juce::String ("Polym.\n") + (info.polymeter ? "On" : "Off"));
+    polymeterButton.setLed (info.polymeter ? colour.darker (0.3f) : ShepherdColours::control);
+    maxLengthButton.setLabel ("Max\n" + (info.maxLength > 0.0 ? barsLabel (info.maxLength, meter()) : juce::String ("Off")));
+    maxLengthButton.setLed (info.maxLength > 0.0 ? colour.darker (0.3f) : ShepherdColours::control);
     // Each view's buttons (audio clips: their own)
     const bool audio = audioMode();
     if (audio && mode == Mode::generator)
@@ -1358,7 +1461,8 @@ void ClipEditor::update()
     bool visibilityChanged = false;
     for (auto [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
              { &gridButton, ! audio && steps }, { &stepRowsButton, ! audio && steps }, { &expressionButton, ! audio && ! steps },
-             { &viewButton, ! audio }, { &quantizeButton, ! audio }, { &doubleButton, ! audio }, { &undoButton, ! audio },
+             { &polymeterButton, ! audio && steps }, { &maxLengthButton, ! audio && steps && info.polymeter },
+             { &viewButton, ! audio }, { &quantizeButton, ! audio }, { &doubleButton, ! audio && ! info.polymeter }, { &undoButton, ! audio },
              { &freezeButton, ! audio }, { &generateButton, ! audio }, { &lanesButton, ! audio }, { &loadAudioButton, audio }, { &freesoundButton, audio },
              { &bpmMultiplierButton, ! audio },
              { &roll, ! audio }, { &audioView, audio } })
@@ -1382,7 +1486,7 @@ void ClipEditor::update()
     // Frozen: with how much faster or slower than when frozen it plays (its audio stretched)
     const auto frozenRatio = ClipInfo::ratioLabel (info.frozenTempoRatio (clipState()));
     freezeButton.setLabel (info.freezing ? "Freezing" : info.frozen ? (frozenRatio.isEmpty() ? juce::String ("Unfreeze") : "Unfreeze\n" + frozenRatio) : "Freeze");
-    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton })
+    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton, &polymeterButton, &maxLengthButton })
         button->setEnabledLook (! info.frozen);
     if (info.frozen && ! selectedNotes.isEmpty())
     {
@@ -1602,8 +1706,9 @@ void ClipEditor::resized()
     expandButton.setBounds (header.removeFromRight (48));
     header.removeFromRight (10);
     std::vector<LedButton*> buttons;
-    for (auto* button : { &playButton, &recordButton, &viewButton, &quantizeButton, &doubleButton, &clearButton, &undoButton,
-                          &freezeButton, &generateButton, &gridButton, &stepRowsButton, &loadAudioButton, &freesoundButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
+    // The view, and next to it the step sequencer's rows, polymeter and maximum length
+    for (auto* button : { &playButton, &recordButton, &viewButton, &stepRowsButton, &polymeterButton, &maxLengthButton, &quantizeButton,
+                          &doubleButton, &clearButton, &undoButton, &freezeButton, &generateButton, &gridButton, &loadAudioButton, &freesoundButton, &bpmMultiplierButton, &expressionButton, &lanesButton })
         if (button->isVisible())
             buttons.push_back (button);
     const int width = juce::jmin (100, header.getWidth() / juce::jmax (1, (int) buttons.size()));
@@ -1637,14 +1742,94 @@ float ClipEditor::PianoRoll::rowHeight() const
 {
     // The step sequencer's rows fit the height (at least 16 pixels each, then it scrolls)
     if (owner.stepsMode())
-        return juce::jmax (16.0f, notesHeight() / (float) owner.stepRows());
+        return juce::jmax (16.0f, (notesHeight() - rulerHeight) / (float) owner.stepRows());
     return 18.0f;
 }
 
 juce::Rectangle<float> ClipEditor::PianoRoll::lengthHandle() const
 {
     const float x = xForBeat (owner.length());
-    return { x - 9.0f, rollArea().getY(), 18.0f, 26.0f };
+    return { x - 9.0f, 1.0f, 18.0f, rulerHeight - 2.0f };
+}
+
+void ClipEditor::PianoRoll::drawRuler (juce::Graphics& g, const ClipInfo& info, juce::Colour colour) const
+{
+    // Above the notes: the bar numbers, the beats, and the handle that changes the clip's length (not for frozen
+    // clips). Polymeter: the handle sets the length of the rows that have none of their own
+    const auto area = rollArea();
+    const auto ruler = juce::Rectangle<float> (0.0f, 0.0f, (float) getWidth(), rulerHeight);
+    g.setColour (juce::Colour (0xff141414));
+    g.fillRect (ruler);
+    g.setColour (juce::Colour (0xff303030));
+    g.drawHorizontalLine ((int) rulerHeight - 1, 0.0f, (float) getWidth());
+    juce::Graphics::ScopedSaveState saved (g);
+    g.reduceClipRegion (ruler.withLeft (area.getX()).toNearestInt());
+    const int meter = owner.meter();
+    const double viewEnd = owner.viewStart + owner.viewLength();
+    g.setFont (juce::Font (juce::FontOptions (11.0f)));
+    for (double beat = std::ceil (owner.viewStart); beat < viewEnd; beat += 1.0)
+    {
+        const bool bar = ((int) beat) % meter == 0;
+        const float x = xForBeat (beat);
+        g.setColour (bar ? juce::Colour (0xff5a5a5a) : juce::Colour (0xff363636));
+        g.drawVerticalLine ((int) x, bar ? 0.0f : rulerHeight * 0.6f, rulerHeight - 1.0f);
+        if (bar)
+        {
+            g.setColour (ShepherdColours::dimText);
+            g.drawText (juce::String ((int) beat / meter + 1), juce::Rectangle<float> (x + 3.0f, 2.0f, 30.0f, rulerHeight - 4.0f), juce::Justification::centredLeft);
+        }
+    }
+    if (info.playLength < viewEnd)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        const float x = juce::jmax (area.getX(), xForBeat (info.playLength));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, 0.0f, area.getRight(), rulerHeight - 1.0f));
+        if (info.polymeter)
+        {
+            // The polymeter length, in the first free space: after its end, between the clip's length handle and
+            // the end, or before the handle (over the bar numbers there); shorter if it doesn't fit
+            juce::String text = "Polymeter: " + lengthLabel (info.playLength, meter);
+            juce::StringArray texts;
+            if (info.maxLength > 0.0 && info.maxLength < info.cycleLength)
+                texts.add (text + " (max; cycle " + lengthLabel (info.cycleLength, meter) + ")");
+            texts.add (text);
+            const auto handle = info.frozen ? juce::Rectangle<float>() : lengthHandle();
+            const float handleLeft = handle.isEmpty() ? x : juce::jmin (x, handle.getX());
+            const float handleRight = handle.isEmpty() ? area.getX() : juce::jmin (x, handle.getRight());
+            juce::Rectangle<float> box;
+            for (const auto& candidate : texts)
+            {
+                const float width = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), candidate) + 4.0f;
+                if (area.getRight() - x - 10.0f >= width)
+                    box = { x + 6.0f, 1.0f, width, rulerHeight - 3.0f };
+                else if (x - juce::jmax (area.getX(), handleRight) - 10.0f >= width)
+                    box = { x - 6.0f - width, 1.0f, width, rulerHeight - 3.0f };
+                else if (handleLeft - area.getX() - 10.0f >= width)
+                    box = { handleLeft - 6.0f - width, 1.0f, width, rulerHeight - 3.0f };
+                if (! box.isEmpty())
+                {
+                    text = candidate;
+                    break;
+                }
+            }
+            if (! box.isEmpty())
+            {
+                g.setColour (juce::Colour (0xff141414));
+                g.fillRect (box.expanded (2.0f, 0.0f));
+                g.setColour (ShepherdColours::dimText);
+                g.drawText (text, box, juce::Justification::centred, false);
+            }
+        }
+    }
+    if (! info.frozen)
+    {
+        const auto handle = lengthHandle();
+        g.setColour (drag == Drag::clipLength ? ShepherdColours::white : colour);
+        g.fillRoundedRectangle (handle, 4.0f);
+        g.setColour (ShepherdColours::black.withAlpha (0.6f));
+        for (float dx : { -3.0f, 0.0f, 3.0f })
+            g.drawVerticalLine ((int) (handle.getCentreX() + dx), handle.getY() + 4.0f, handle.getBottom() - 4.0f);
+    }
 }
 
 float ClipEditor::PianoRoll::xForBeat (double beat) const
@@ -1693,6 +1878,8 @@ juce::Rectangle<float> ClipEditor::PianoRoll::originalNoteBounds (const NoteEven
 const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) const
 {
     static thread_local std::vector<NoteEvent> notes;
+    if (position.y < rulerHeight)
+        return nullptr;
     notes = ClipInfo::getNoteEvents (owner.clipState());
     if (owner.stepsMode())
     {
@@ -1700,14 +1887,61 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
         const int base = owner.stepBaseNote(), rows = owner.stepRows();
         notes.erase (std::remove_if (notes.begin(), notes.end(), [&] (const NoteEvent& n) { return n.midiNote < base || n.midiNote >= base + rows; }), notes.end());
     }
-    // The selected note first, then the others (the last drawn is on top)
+    // The selected note first, then the others (the last drawn is on top); polymeter: or one of its repeats
+    auto contains = [&] (const NoteEvent& note) { return noteBounds (note).expanded (2.0f, 0.0f).contains (position) || repeatOffsetAt (note, position) > 0.0; };
     for (const auto& note : notes)
-        if (owner.isSelected (note.uuid) && noteBounds (note).expanded (2.0f, 0.0f).contains (position))
+        if (owner.isSelected (note.uuid) && contains (note))
             return &note;
     for (auto it = notes.rbegin(); it != notes.rend(); ++it)
-        if (noteBounds (*it).expanded (2.0f, 0.0f).contains (position))
+        if (contains (*it))
             return &(*it);
     return nullptr;
+}
+
+juce::Rectangle<float> ClipEditor::PianoRoll::rowLengthHandle (int note) const
+{
+    // A small tab on the row's end line, in the row
+    const float x = xForBeat (owner.rowLength (note));
+    return { x - 5.0f, yForNote (note) + 2.0f, 10.0f, rowHeight() - 4.0f };
+}
+
+int ClipEditor::PianoRoll::rowLengthHandleAt (juce::Point<float> position) const
+{
+    if (! owner.stepsMode() || ! owner.polymeter() || position.x < rollArea().getX())
+        return -1;
+    const int note = noteForY (position.y);
+    if (note < owner.stepBaseNote() || note >= owner.stepBaseNote() + owner.stepRows())
+        return -1;
+    return rowLengthHandle (note).expanded (3.0f, 0.0f).contains (position) ? note : -1;
+}
+
+double ClipEditor::PianoRoll::repeatLength (const NoteEvent& note) const
+{
+    const auto info = owner.clipInfo();
+    if (! info.polymeter)
+        return 0.0;
+    const double rowEnd = owner.rowLength (note.midiNote);
+    return rowEnd > 0.0 && rowEnd < info.playLength && note.timestamp < rowEnd ? rowEnd : 0.0;
+}
+
+double ClipEditor::PianoRoll::repeatOffsetAt (const NoteEvent& note, juce::Point<float> position) const
+{
+    const double repeat = repeatLength (note);
+    if (repeat <= 0.0)
+        return 0.0;
+    const auto bounds = noteBounds (note).expanded (2.0f, 0.0f);
+    if (position.y < bounds.getY() || position.y > bounds.getBottom())
+        return 0.0;
+    // The repeats whose start is just before the position (the one there, or the one before if the note is long)
+    const auto k = (juce::int64) std::floor ((beatForX (position.x) - note.timestamp) / repeat);
+    for (auto i : { k, k - 1 })
+    {
+        const double offset = (double) i * repeat;
+        if (i >= 1 && note.timestamp + offset < owner.playLength()
+            && bounds.translated (xForBeat (offset) - xForBeat (0.0), 0.0f).contains (position))
+            return offset;
+    }
+    return 0.0;
 }
 
 //==============================================================================
@@ -1796,7 +2030,7 @@ ClipExpression::Point ClipEditor::PianoRoll::lanePointAt (const juce::String& co
     float value = minimum + (area.getBottom() - position.y) / area.getHeight() * (1.0f - minimum);
     if (ClipExpression::controllerKind (controller) == ClipExpression::ControllerKind::pitchBend && std::abs (value) < 0.03f)
         value = 0.0f;  // Centre
-    const double time = juce::jlimit (0.0, juce::jmax (0.0, owner.length() - 1.0e-3), beatForX (position.x));
+    const double time = juce::jlimit (0.0, juce::jmax (0.0, owner.playLength() - 1.0e-3), beatForX (position.x));
     return { std::round (time * 10000.0) / 10000.0, juce::jlimit (minimum, 1.0f, value) };
 }
 
@@ -1968,7 +2202,7 @@ void ClipEditor::PianoRoll::drawLane (juce::Graphics& g) const
     auto positionOf = [&] (const ClipExpression::Point& p) { return lanePosition (lane->controller, p); };
     if (! curve.empty())
     {
-        const double end = owner.length();
+        const double end = owner.playLength();
         juce::Path path;
         path.startNewSubPath (positionOf ({ 0.0, ClipExpression::valueAt (curve, 0.0, 0.0f) }));
         for (const auto& point : curve)
@@ -1998,10 +2232,10 @@ void ClipEditor::PianoRoll::drawLane (juce::Graphics& g) const
         g.drawText ("Tap to add points", area, juce::Justification::centred);
     }
     // After the end of the clip: shaded
-    if (owner.length() < owner.viewStart + owner.viewLength())
+    if (owner.playLength() < owner.viewStart + owner.viewLength())
     {
         g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (owner.length())), area.getY(), area.getRight(), area.getBottom()));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (owner.playLength())), area.getY(), area.getRight(), area.getBottom()));
     }
 }
 
@@ -2035,6 +2269,17 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
                 }
             g.setColour (juce::Colour (0xff262626));
             g.drawHorizontalLine ((int) (y + rowHeight()) - 1, area.getX(), area.getRight());
+            if (info.polymeter)
+            {
+                // Polymeter: past the row's length, its repeats (darker; the handle at its end is drawn over the notes)
+                const double rowEnd = owner.rowLength (note);
+                if (rowEnd < juce::jmin (info.playLength, viewEnd))
+                {
+                    const float x = juce::jmax (area.getX(), xForBeat (rowEnd));
+                    g.setColour (juce::Colours::black.withAlpha (0.3f));
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, y, juce::jmin (area.getRight(), xForBeat (info.playLength)), y + rowHeight() - 1.0f));
+                }
+            }
             auto label = juce::Rectangle<float> (2.0f, y + 1.0f, keyboardWidth() - 6.0f, rowHeight() - 2.0f);
             g.setColour (juce::Colour (0xff2a2a2a));
             g.fillRoundedRectangle (label, 3.0f);
@@ -2075,38 +2320,22 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         const bool bar = ((int) beat) % meter == 0;
         g.setColour (bar ? juce::Colour (0xff5a5a5a) : juce::Colour (0xff363636));
         g.drawVerticalLine ((int) xForBeat (beat), area.getY(), area.getBottom());
-        if (bar)
-        {
-            g.setColour (ShepherdColours::dimText);
-            g.setFont (juce::Font (juce::FontOptions (11.0f)));
-            g.drawText (juce::String ((int) beat / meter + 1), juce::Rectangle<float> (xForBeat (beat) + 3.0f, 2.0f, 30.0f, 12.0f), juce::Justification::centredLeft);
-        }
     }
 
-    // After the end of the clip: shaded
-    if (info.length < viewEnd)
+    // After the end of the clip: shaded. Polymeter: after its polymeter length (greyed out, it can't be changed
+    // there), and the clip's length (the length of the rows without their own, with the handle) a line
+    if (info.playLength < viewEnd)
     {
-        const float x = juce::jmax (area.getX(), xForBeat (info.length));
+        const float x = juce::jmax (area.getX(), xForBeat (info.playLength));
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, area.getY(), area.getRight(), area.getBottom()));
-        g.setColour (colour);
+        g.setColour (info.polymeter ? ShepherdColours::dimText : colour);
         g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
     }
-
-    // The handle to change the length, at the top of the end line (not for frozen clips)
-    if (! info.frozen)
+    if (info.polymeter && info.length < viewEnd && info.length > owner.viewStart && std::abs (info.length - info.playLength) > 1.0e-6)
     {
-        const auto handle = lengthHandle();
-        if (handle.getRight() > area.getX() && handle.getX() < area.getRight())
-        {
-            juce::Graphics::ScopedSaveState saved (g);
-            g.reduceClipRegion (area.toNearestInt());
-            g.setColour (drag == Drag::clipLength ? ShepherdColours::white : colour);
-            g.fillRoundedRectangle (handle, 4.0f);
-            g.setColour (ShepherdColours::black.withAlpha (0.6f));
-            for (float dx : { -3.0f, 0.0f, 3.0f })
-                g.drawVerticalLine ((int) (handle.getCentreX() + dx), handle.getY() + 7.0f, handle.getBottom() - 7.0f);
-        }
+        g.setColour (colour.withAlpha (0.6f));
+        g.drawVerticalLine ((int) xForBeat (info.length), area.getY(), area.getBottom());
     }
 
     // Notes (velocity: opacity; chance below 100%: outlined)
@@ -2134,7 +2363,34 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
                 continue;
             const auto bounds = noteBounds (note);
             const bool selected = owner.isSelected (note.uuid);
-            const bool outside = note.timestamp >= info.length;
+            const double rowEnd = info.polymeter ? owner.rowLength (note.midiNote) : info.length;
+            const bool outside = note.timestamp >= rowEnd;  // Not played (polymeter: past its row's length)
+            if (info.polymeter && ! outside && rowEnd > 0.0 && rowEnd < info.playLength)
+            {
+                // Polymeter: its repeats in the clip's length, faint (they can't be edited). Closer than 4 pixels, a
+                // band, so that drawing doesn't take longer with more repeats
+                const double end = juce::jmin (info.playLength, viewEnd);
+                const float spacing = xForBeat (rowEnd) - xForBeat (0.0);
+                g.setColour (colour.withAlpha (0.2f + 0.15f * note.velocity));
+                if (spacing < 4.0f)
+                {
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (rowEnd)), bounds.getY(), juce::jmin (area.getRight(), xForBeat (end)), bounds.getBottom()));
+                }
+                else
+                {
+                    for (auto k = juce::jmax ((juce::int64) 1, (juce::int64) std::floor ((owner.viewStart - note.timestamp) / rowEnd)); note.timestamp + (double) k * rowEnd < end; ++k)
+                    {
+                        const auto repeat = bounds.translated (xForBeat ((double) k * rowEnd) - xForBeat (0.0), 0.0f);
+                        g.fillRoundedRectangle (repeat, 3.0f);
+                        if (selected)
+                        {
+                            g.setColour (ShepherdColours::white.withAlpha (0.7f));
+                            g.drawRoundedRectangle (repeat.expanded (1.0f), 3.0f, 1.5f);
+                            g.setColour (colour.withAlpha (0.2f + 0.15f * note.velocity));
+                        }
+                    }
+                }
+            }
             auto noteColour = outside ? ShepherdColours::grayDark : colour;
             noteColour = noteColour.withAlpha (0.45f + 0.55f * note.velocity);
             g.setColour (note.chance < 1.0f ? noteColour.withMultipliedAlpha (0.5f) : noteColour);
@@ -2162,10 +2418,42 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             drawExpression (g, *note, true);
     }
 
+    // Polymeter: the handles at the end of the rows, to drag their lengths (dimmer on rows with the clip's length)
+    if (steps && info.polymeter)
+    {
+        juce::Graphics::ScopedSaveState saved (g);
+        g.reduceClipRegion (area.toNearestInt());
+        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        {
+            const double rowEnd = owner.rowLength (note);
+            if (rowEnd <= owner.viewStart || rowEnd > viewEnd)
+                continue;
+            const bool own = Polymeter::rowSteps (clip, note) > 0;
+            const bool dragging = drag == Drag::rowLength && dragRow == note;
+            const auto handle = rowLengthHandle (note);
+            g.setColour (dragging ? ShepherdColours::white : own ? colour : colour.withAlpha (0.45f));
+            g.fillRoundedRectangle (handle, 3.0f);
+            g.setColour (ShepherdColours::black.withAlpha (0.6f));
+            for (float dx : { -1.5f, 1.5f })
+                g.drawVerticalLine ((int) (handle.getCentreX() + dx), handle.getY() + 3.0f, handle.getBottom() - 3.0f);
+        }
+    }
+
     drawLane (g);
 
-    // Playhead
-    if (info.playing && info.length > 0.0)
+    // Playhead. Polymeter (step sequencer): one per row, at the clip's position in the row's length
+    if (info.playing && info.polymeter && steps && info.playLength > 0.0)
+    {
+        g.setColour (ShepherdColours::white);
+        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        {
+            const double rowEnd = owner.rowLength (note);
+            const float x = xForBeat (rowEnd > 0.0 ? std::fmod (info.playhead, rowEnd) : info.playhead);
+            if (x >= area.getX() && x <= area.getRight())
+                g.fillRect (x - 1.0f, yForNote (note), 2.0f, rowHeight());
+        }
+    }
+    else if (info.playing && info.playLength > 0.0)
     {
         const float x = xForBeat (info.playhead);
         if (x >= area.getX() && x <= area.getRight())
@@ -2186,7 +2474,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         text << ": unfreeze to edit";
         g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
         const auto box = juce::Rectangle<float> ((float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 16.0f, 20.0f)
-                             .withPosition (area.getX() + 8.0f, area.getY() + 16.0f);
+                             .withPosition (area.getX() + 8.0f, area.getY() + rulerHeight + 8.0f);
         g.setColour (juce::Colours::black.withAlpha (0.7f));
         g.fillRoundedRectangle (box, 4.0f);
         g.setColour (ShepherdColours::frozen);
@@ -2202,8 +2490,10 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         g.drawRect (selectionRect, 1.0f);
     }
 
+    drawRuler (g, info, colour);
+
     // The value of the point being moved
-    if ((drag == Drag::expressionPoint || drag == Drag::lanePoint || drag == Drag::clipLength) && dragged && dragText.isNotEmpty())
+    if ((drag == Drag::expressionPoint || drag == Drag::lanePoint || drag == Drag::clipLength || drag == Drag::rowLength) && dragged && dragText.isNotEmpty())
     {
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         const auto box = juce::Rectangle<float> (70.0f, 20.0f).withCentre (dragTextPosition.translated (0.0f, -28.0f)).constrainedWithin (getLocalBounds().toFloat());
@@ -2241,6 +2531,18 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     dragPoint = -1;
     dragText.clear();
     rowPress = 0;
+    if (e.position.y < rulerHeight)
+    {
+        // The ruler: the clip's length handle, else it moves the view
+        if (! owner.isFrozen() && lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
+        {
+            drag = Drag::clipLength;
+            lengthDragWasFit = owner.viewScale <= 0.0;
+            owner.viewScale = owner.viewLength();  // The view stays while dragging
+            repaint();
+        }
+        return;
+    }
     if (e.position.x < keyboardWidth())
     {
         // The step sequencer: a long press (or right click) on a row's name, its menu
@@ -2273,15 +2575,16 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         drag = Drag::none;
-        owner.showPlayFromMenu (beatForX (e.position.x), localPointToGlobal (e.position).roundToInt());
+        owner.showPlayFromMenu (beatForX (e.position.x), localPointToGlobal (e.position).roundToInt(), noteForY (e.position.y));
         return;
     }
     // A frozen clip: the view moves, and a long press shows Play from here (its notes can't be changed)
     const bool frozen = owner.isFrozen();
-    // The clip's length: its handle
-    if (! frozen && lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
+    // Polymeter: the handle at the end of a row
+    if (const int row = frozen ? -1 : rowLengthHandleAt (e.position); row >= 0)
     {
-        drag = Drag::clipLength;
+        drag = Drag::rowLength;
+        dragRow = row;
         lengthDragWasFit = owner.viewScale <= 0.0;
         owner.viewScale = owner.viewLength();  // The view stays while dragging
         repaint();
@@ -2370,7 +2673,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
                 safe->owner.setSelection (uuids, pressedNote);
                 return;
             }
-            safe->owner.showPlayFromMenu (safe->beatForX (position.x), safe->localPointToGlobal (position).roundToInt());
+            safe->owner.showPlayFromMenu (safe->beatForX (position.x), safe->localPointToGlobal (position).roundToInt(), safe->noteForY (position.y));
         }
     });
 }
@@ -2414,6 +2717,18 @@ void ClipEditor::PianoRoll::mouseDrag (const juce::MouseEvent& e)
             owner.clampLowestNote();
             repaint();
             return;
+        case Drag::rowLength:
+        {
+            // Whole steps, at least 1 (applied while dragging: the notes past it stop playing)
+            const double step = owner.stepSize();
+            const int steps = juce::jlimit (1, 1024, (int) std::round (beatForX (e.position.x) / step));
+            if (steps != Polymeter::rowSteps (owner.clipState(), dragRow))
+                owner.clipAction (ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH, { juce::String (dragRow), juce::String (steps) });
+            dragText = juce::String (steps) + " steps";
+            dragTextPosition = { xForBeat (steps * step), yForNote (dragRow) };
+            repaint();
+            return;
+        }
         case Drag::clipLength:
         {
             // Whole beats, at least 1
@@ -2481,10 +2796,24 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
     rollPress = 0;
     const auto finishedDrag = drag;
     drag = Drag::none;
+    if (finishedDrag == Drag::scroll && e.mouseDownPosition.y < rulerHeight)
+        return;  // The view moved (a tap in the ruler adds nothing)
     if (finishedDrag == Drag::select)
     {
         selectionRect = {};
         repaint();
+        return;
+    }
+    if (finishedDrag == Drag::rowLength)
+    {
+        if (lengthDragWasFit)
+            owner.viewScale = 0.0;  // Fit the clip again (with its new polymeter length)
+        dragText.clear();
+        if (dragged && owner.notify)
+            owner.notify ("Row " + owner.rowName (dragRow) + ": " + juce::String (Polymeter::rowSteps (owner.clipState(), dragRow))
+                          + " steps. The clip loops every " + lengthLabel (owner.playLength(), owner.meter()));
+        dragRow = -1;
+        owner.update();
         return;
     }
     if (finishedDrag == Drag::clipLength)
@@ -2531,11 +2860,12 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
         if (finishedDrag != Drag::scroll)
         {
             double end = 0.0;
+            auto usesClipLength = [this] (int note) { return ! owner.polymeter() || ! Polymeter::isRow (owner.clipState(), note) || Polymeter::rowSteps (owner.clipState(), note) == 0; };
             for (const auto& note : finishedDrag == Drag::move ? owner.getSelectedNotes() : std::vector<NoteEvent>())
-                if (note.timestamp < owner.viewStart + owner.viewLength())
+                if (note.timestamp < owner.viewStart + owner.viewLength() && usesClipLength (note.midiNote))
                     end = juce::jmax (end, note.end());
             if (const auto note = owner.getNote (dragNote.uuid))
-                if (note->timestamp < owner.viewStart + owner.viewLength())
+                if (note->timestamp < owner.viewStart + owner.viewLength() && usesClipLength (note->midiNote))
                     end = juce::jmax (end, note->end());
             if (end > owner.length())
                 owner.setLength (std::ceil (end / owner.meter()) * owner.meter());
@@ -2561,7 +2891,11 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
             if (note < owner.stepBaseNote() || note >= owner.stepBaseNote() + owner.stepRows())
                 return;
             const double step = owner.stepSize();
-            const double start = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
+            const double tapped = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
+            double start = tapped;
+            const double rowEnd = owner.rowLength (note);
+            if (owner.polymeter() && rowEnd > 0.0 && start >= rowEnd - 1.0e-9 && start < owner.playLength())
+                start = std::round (std::fmod (start, rowEnd) / step) * step;  // Polymeter: past the row's length, in the row (its repeats show it)
             lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
             owner.previewNote (note, step, owner.lastVelocity);
             owner.selectNote (lastAddedNote);
@@ -2653,15 +2987,30 @@ void ClipEditor::PianoRoll::moveNotes (double deltaBeats, int deltaRows)
     }
     const bool steps = owner.stepsMode();
     const int bottom = steps ? owner.stepBaseNote() : 0, top = steps ? owner.stepBaseNote() + owner.stepRows() - 1 : 127;
-    shift = juce::jmax (shift, -earliest);
+    // Polymeter: the notes that repeat (their row is shorter than the clip) go round their row's length; the others
+    // can't go before the clip's start
+    earliest = -1.0;
+    for (const auto& note : dragNotes)
+        if (repeatLength (note) <= 0.0)
+            earliest = earliest < 0.0 ? note.timestamp : juce::jmin (earliest, note.timestamp);
+    if (earliest >= 0.0)
+        shift = juce::jmax (shift, -earliest);
     deltaRows = juce::jlimit (juce::jmin (0, bottom - lowest), juce::jmax (0, top - highest), deltaRows);
     for (const auto& note : dragNotes)
     {
         const auto current = owner.getNote (note.uuid);
         if (! current.has_value())
             continue;
-        const double start = std::round ((note.timestamp + shift) * 1.0e6) / 1.0e6;
         const int midiNote = note.midiNote + deltaRows;
+        double start = note.timestamp + shift;
+        if (const double repeat = repeatLength (note); repeat > 0.0)
+        {
+            const double rowEnd = owner.rowLength (midiNote);  // The row it goes to
+            start = rowEnd > 0.0 && rowEnd < owner.playLength() ? std::fmod (start, rowEnd) : juce::jmax (0.0, start);
+            if (start < 0.0)
+                start += rowEnd;
+        }
+        start = std::round (start * 1.0e6) / 1.0e6;
         if (std::abs (current->timestamp - start) < 1.0e-9 && current->midiNote == midiNote)
             continue;
         juce::DynamicObject::Ptr properties = new juce::DynamicObject();
@@ -3066,9 +3415,9 @@ double ClipEditor::AudioView::beatAt (float x) const
     return geo.secondsPerBeat > 0.0 ? (geo.seconds (x) - geo.startPosition) / geo.secondsPerBeat : 0.0;
 }
 
-void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition)
+void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition, int rowNote)
 {
-    const double position = juce::jlimit (0.0, juce::jmax (0.0, length() - 0.001), snap (beat));
+    const double position = juce::jlimit (0.0, juce::jmax (0.0, playLength() - 0.001), snap (beat));
     juce::PopupMenu menu;
     menu.addItem ("Play from here", [safe = juce::Component::SafePointer<ClipEditor> (this), position]
     {
@@ -3082,6 +3431,16 @@ void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition)
                       [safe = juce::Component::SafePointer<ClipEditor> (this)] { if (safe != nullptr) safe->selectAllNotes(); });
         if (! selectedNotes.isEmpty())
             menu.addItem ("Unselect notes", [safe = juce::Component::SafePointer<ClipEditor> (this)] { if (safe != nullptr) safe->selectNote ({}); });
+        // Polymeter: the row ends after the step there
+        if (stepsMode() && polymeter() && rowNote >= stepBaseNote() && rowNote < stepBaseNote() + stepRows() && ! isFrozen())
+        {
+            const int steps = juce::jlimit (1, 1024, (int) std::floor (juce::jmax (0.0, beat) / stepSize()) + 1);
+            menu.addItem ("Set row length here (" + juce::String (steps) + " steps)", [safe = juce::Component::SafePointer<ClipEditor> (this), rowNote, steps]
+            {
+                if (safe != nullptr)
+                    safe->setRowLength (rowNote, steps);
+            });
+        }
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
 }

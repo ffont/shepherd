@@ -10,6 +10,7 @@
 
 #include "Clip.h"
 #include "AudioClip.h"
+#include "Polymeter.h"
 
 
 Clip::Clip(const juce::ValueTree& _state,
@@ -43,6 +44,27 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
         bpmMultiplier = otherClipState.getProperty(ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier);
         wrapEventsAcrossClipLoop = otherClipState.getProperty(ShepherdIDs::wrapEventsAcrossClipLoop, ShepherdDefaults::wrapEventsAcrossClipLoop);
         replaceSequence(otherClipState, otherClipState.getProperty(ShepherdIDs::clipLengthInBeats));
+        // The step sequencer's settings, polymeter and the rows' lengths
+        for (const auto& id : {ShepherdIDs::editorView, ShepherdIDs::stepRows, ShepherdIDs::stepBaseNote, ShepherdIDs::stepSize, ShepherdIDs::stepDrumNames,
+                               ShepherdIDs::polymeter, ShepherdIDs::maxClipLengthInBeats}){
+            if (otherClipState.hasProperty(id)){
+                state.setProperty(id, otherClipState.getProperty(id), nullptr);
+            } else {
+                state.removeProperty(id, nullptr);
+            }
+        }
+        for (int i=state.getNumChildren() - 1; i>=0; i--){
+            if (state.getChild(i).hasType(ShepherdIDs::STEP_ROW_LENGTH)){
+                state.removeChild(i, nullptr);
+            }
+        }
+        for (const auto& child: otherClipState){
+            if (child.hasType(ShepherdIDs::STEP_ROW_LENGTH)){
+                auto copy = child.createCopy();
+                ShepherdHelpers::updateUuidProperty(copy);
+                state.addChild(copy, -1, nullptr);
+            }
+        }
         // The audio of audio clips (and frozen clips stay frozen; the audio files are never deleted, so clips can share them)
         for (int i=state.getNumProperties() - 1; i>=0; i--){
             const auto id = state.getPropertyName(i);
@@ -95,6 +117,7 @@ void Clip::bindState()
     clipLengthInBeats.referTo(state, ShepherdIDs::clipLengthInBeats, nullptr, ShepherdDefaults::clipLengthInBeats);
     bpmMultiplier.referTo(state, ShepherdIDs::bpmMultiplier, nullptr, ShepherdDefaults::bpmMultiplier);
     wrapEventsAcrossClipLoop.referTo(state, ShepherdIDs::wrapEventsAcrossClipLoop, nullptr, ShepherdDefaults::wrapEventsAcrossClipLoop);
+    updatePolymeterLengths();
     
     // For variables that have a "state" version and a non-cached version, also assign the non-cached one so it is loaded from state
     stateCurrentQuantizationStep.referTo(state, ShepherdIDs::currentQuantizationStep, nullptr, state.getProperty(ShepherdIDs::currentQuantizationStep));
@@ -190,7 +213,7 @@ void Clip::playFrom(double positionInClip, double positionInGlobalPlayhead)
         stopRecordingNow();
     }
     clearStopCue();
-    startPositionInClip = juce::jlimit(0.0, juce::jmax(0.0, clipLengthInBeats.get()), positionInClip);
+    startPositionInClip = juce::jlimit(0.0, juce::jmax(0.0, getLengthInBeats()), positionInClip);
     playhead->playAt(positionInGlobalPlayhead);
 }
 
@@ -291,9 +314,9 @@ void Clip::toggleRecord()
     } else if (playhead->getCurrentSlice().getStart() == 0.0){
         nextBeatPosition = 0.0;  // Edge case in which the clip playhead has not yet started and it is exactly 0.0 (happens when arming clip to record with global playhead stopped, or when arming clip to record while clip is stopped (and will start playing at the same time as recording))
     } else {
-        if (clipLengthInBeats > 0.0){
+        if (getLengthInBeats() > 0.0){
             // If clip has length, it could loop, therefore make sure that next beat position will also "loop"
-            nextBeatPosition = std::fmod(std::floor(playhead->getCurrentSlice().getStart()) + 1, clipLengthInBeats);
+            nextBeatPosition = std::fmod(std::floor(playhead->getCurrentSlice().getStart()) + 1, getLengthInBeats());
         } else {
             // If clip has no length, no need to account for potential "loop" of nextBeatPosition
             nextBeatPosition = std::floor(playhead->getCurrentSlice().getStart()) + 1;
@@ -621,7 +644,48 @@ void Clip::resetPlayheadPosition()
 
 double Clip::getLengthInBeats()
 {
+    return playLengthInBeats.load();
+}
+
+double Clip::getDefaultLengthInBeats()
+{
     return clipLengthInBeats;
+}
+
+bool Clip::isPolymeter()
+{
+    return Polymeter::isOn(state);
+}
+
+void Clip::setStepRowLength(int midiNote, int steps)
+{
+    auto node = Polymeter::rowLengthNode(state, midiNote);
+    if (steps <= 0){
+        if (node.isValid()){
+            state.removeChild(node, nullptr);
+        }
+    } else if (node.isValid()){
+        node.setProperty(ShepherdIDs::steps, steps, nullptr);
+    } else {
+        juce::ValueTree row (ShepherdIDs::STEP_ROW_LENGTH);
+        ShepherdHelpers::updateUuidProperty(row);  // Named by its uuid in the state updates
+        row.setProperty(ShepherdIDs::note, midiNote, nullptr);
+        row.setProperty(ShepherdIDs::steps, steps, nullptr);
+        state.addChild(row, -1, nullptr);
+    }
+}
+
+void Clip::updatePolymeterLengths()
+{
+    // Computed (not undo steps of their own: see Sequencer's isVolatileProperty)
+    if (Polymeter::isOn(state)){
+        state.setProperty(ShepherdIDs::cycleLengthInBeats, Polymeter::cycleLength(state), nullptr);
+        state.setProperty(ShepherdIDs::polymeterLengthInBeats, Polymeter::playLength(state), nullptr);
+    } else {
+        state.removeProperty(ShepherdIDs::cycleLengthInBeats, nullptr);
+        state.removeProperty(ShepherdIDs::polymeterLengthInBeats, nullptr);
+    }
+    playLengthInBeats = Polymeter::playLength(state);
 }
 
 bool Clip::getLastSliceInClip (juce::Range<double>& slice, double& length)
@@ -791,6 +855,90 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
             juce::MidiMessage& msg = sequenceToRender.getEventPointer(i)->message;
             SequenceEventAnnotations* eventAnnotations = clipSequenceForRTThread->annotations[i];  // Note this could be nullptr
 
+            auto renderEventAt = [&](double eventPositionInBeats)
+            {
+                if (sliceInBeats.contains(eventPositionInBeats))
+                {
+                    double eventPositionInSliceInBeats = eventPositionInBeats - sliceInBeats.getStart();                
+                    double eventPositionInGlobalPlayheadInBeats = eventPositionInSliceInBeats + playhead->getParentSlice().getStart();
+                    if (isCuedToStopInThisSlice && eventPositionInGlobalPlayheadInBeats >= willStopPlayingAtGlobalBeats){
+                        // Case in which the current event of the sequence falls inside the current slice but the clip is
+                        // cued to stop at some point in the middle of the slice and the current event happens after that
+                    } else if (isCuedToPlayInThisSlice && eventPositionInGlobalPlayheadInBeats < willStartPlayingAtGlobalBeats) {
+                        // Case in which the current event of the sequence falls inside the current slice but the clip is only
+                        // cued to start at some point in the middle of the slice and the current event happens before that
+                    } else {
+                        // Normal case in which notes should be triggered
+                    
+                        // Check if note should be triggered depending on the chance parameter
+                        // Compute chance values for events of type "note on" when the chance property is lower than 1.0,
+                        // otherwise there is no need to compute the chance as notes will allways be played
+                        // Because note on and note off pairs will refer to the same SequenceEventAnnotations*
+                        // object, when the chance is compute for the note on is the same chance value for the
+                        // corresponding note off
+                        if (eventAnnotations != nullptr && msg.isNoteOn() && eventAnnotations->chance < 1.0){
+                            eventAnnotations->lastComputedChance = juce::Random::getSystemRandom().nextFloat();
+                        }
+                        // If the last computed chance is above the event chance, then skip this message
+                        // as it should not be rendered in the buffer
+                        // NOTE that events for which "chance" does not make sense, will have set eventAnnotations->chance to
+                        // 1.0 and eventAnnotations->lastComputedChance to 0.0 by default
+                        if (eventAnnotations != nullptr && eventAnnotations->lastComputedChance > eventAnnotations->chance) {
+                            return;
+                        }
+
+                        // Calculate note position for the MIDI buffer (in samples)
+                        int eventPositionInSliceInSamples = eventPositionInSliceInBeats * (int)std::round(60.0 * getGlobalSettings().sampleRate / getClipBpm());
+                        jassert(juce::isPositiveAndBelow(eventPositionInSliceInSamples, getGlobalSettings().samplesPerSlice));
+                    
+                        // Re-write MIDI channel to use track's configured device, and add note to the buffer
+                        int midiOutputChannel = getTrackSettings().midiOutChannel;
+                        if (midiOutputChannel > -1){
+                            msg.setChannel(midiOutputChannel);
+                            if (bufferToFill != nullptr) bufferToFill->addEvent(msg, eventPositionInSliceInSamples);
+                        }
+                    
+                        // If the message is of type controller, also update the internal stored state of the controller
+                        if (msg.isController()){
+                            auto device = getTrackSettings().outputHwDevice;
+                            if (device != nullptr){
+                                device->setMidiCCParameterValue(msg.getControllerNumber(), msg.getControllerValue());
+                            }
+                        }
+                    
+                        // Keep track of notes currently played so later we can send note offs if needed (also store sustain pedal state)
+                        if      (msg.isNoteOn())  notesCurrentlyPlayed.setBit(msg.getNoteNumber(), true);
+                        else if (msg.isNoteOff()) notesCurrentlyPlayed.setBit(msg.getNoteNumber(), false);
+                        if      (msg.isController() && msg.getControllerName(MIDI_SUSTAIN_PEDAL_CC) && msg.getControllerValue() > 0)  sustainPedalBeingPressed = true;
+                        else if (msg.isController() && msg.getControllerName(MIDI_SUSTAIN_PEDAL_CC) && msg.getControllerValue() == 0) sustainPedalBeingPressed = false;
+                    }
+                }
+            };
+
+            const double loopLength = eventAnnotations != nullptr ? eventAnnotations->loopLength : 0.0;
+            const double clipLength = clipSequenceForRTThread->lengthInBeats;
+            if (loopLength > 0.0 && clipLength > 0.0){
+                // Polymeter: the event repeats every loopLength beats (x + k·loopLength) while its note starts before
+                // the end of the clip (k < repeats); a note off past the end plays after the clip loops. The slice
+                // is [start, end) in the clip, and [0, end - length) after the loop point if it loops in it.
+                const double x = msg.getTimeStamp();
+                const auto repeats = (juce::int64)std::ceil((clipLength - eventAnnotations->loopStart) / loopLength - 1.0e-9);
+                auto renderIn = [&](double from, double to, double offset){
+                    for (double wrap: {0.0, clipLength}){
+                        for (auto k = juce::jmax((juce::int64)0, (juce::int64)std::ceil((from + wrap - x) / loopLength - 1.0e-9)); k < repeats; k++){
+                            const double position = x + (double)k * loopLength - wrap;
+                            if (position >= to) break;
+                            if (position >= from) renderEventAt(position + offset);
+                        }
+                    }
+                };
+                renderIn(sliceInBeats.getStart(), juce::jmin(sliceInBeats.getEnd(), clipLength), 0.0);
+                if (loopingInThisSlice){
+                    renderIn(0.0, sliceInBeats.getEnd() - clipLength, clipLength);
+                }
+                continue;
+            }
+
             double eventPositionInBeats = msg.getTimeStamp();
             if (loopingInThisSlice && eventPositionInBeats < sliceInBeats.getStart()){
                 // If we're looping and the event position is before the start of the slice, make checks using looped version
@@ -809,62 +957,7 @@ void Clip::processSlice(juce::MidiBuffer& incommingBuffer, juce::MidiBuffer* buf
                 eventPositionInBeats += clipSequenceForRTThread->lengthInBeats;
             }
 
-            if (sliceInBeats.contains(eventPositionInBeats))
-            {
-                double eventPositionInSliceInBeats = eventPositionInBeats - sliceInBeats.getStart();                
-                double eventPositionInGlobalPlayheadInBeats = eventPositionInSliceInBeats + playhead->getParentSlice().getStart();
-                if (isCuedToStopInThisSlice && eventPositionInGlobalPlayheadInBeats >= willStopPlayingAtGlobalBeats){
-                    // Case in which the current event of the sequence falls inside the current slice but the clip is
-                    // cued to stop at some point in the middle of the slice and the current event happens after that
-                } else if (isCuedToPlayInThisSlice && eventPositionInGlobalPlayheadInBeats < willStartPlayingAtGlobalBeats) {
-                    // Case in which the current event of the sequence falls inside the current slice but the clip is only
-                    // cued to start at some point in the middle of the slice and the current event happens before that
-                } else {
-                    // Normal case in which notes should be triggered
-                    
-                    // Check if note should be triggered depending on the chance parameter
-                    // Compute chance values for events of type "note on" when the chance property is lower than 1.0,
-                    // otherwise there is no need to compute the chance as notes will allways be played
-                    // Because note on and note off pairs will refer to the same SequenceEventAnnotations*
-                    // object, when the chance is compute for the note on is the same chance value for the
-                    // corresponding note off
-                    if (eventAnnotations != nullptr && msg.isNoteOn() && eventAnnotations->chance < 1.0){
-                        eventAnnotations->lastComputedChance = juce::Random::getSystemRandom().nextFloat();
-                    }
-                    // If the last computed chance is above the event chance, then skip this message
-                    // as it should not be rendered in the buffer
-                    // NOTE that events for which "chance" does not make sense, will have set eventAnnotations->chance to
-                    // 1.0 and eventAnnotations->lastComputedChance to 0.0 by default
-                    if (eventAnnotations != nullptr && eventAnnotations->lastComputedChance > eventAnnotations->chance) {
-                        continue;
-                    }
-
-                    // Calculate note position for the MIDI buffer (in samples)
-                    int eventPositionInSliceInSamples = eventPositionInSliceInBeats * (int)std::round(60.0 * getGlobalSettings().sampleRate / getClipBpm());
-                    jassert(juce::isPositiveAndBelow(eventPositionInSliceInSamples, getGlobalSettings().samplesPerSlice));
-                    
-                    // Re-write MIDI channel to use track's configured device, and add note to the buffer
-                    int midiOutputChannel = getTrackSettings().midiOutChannel;
-                    if (midiOutputChannel > -1){
-                        msg.setChannel(midiOutputChannel);
-                        if (bufferToFill != nullptr) bufferToFill->addEvent(msg, eventPositionInSliceInSamples);
-                    }
-                    
-                    // If the message is of type controller, also update the internal stored state of the controller
-                    if (msg.isController()){
-                        auto device = getTrackSettings().outputHwDevice;
-                        if (device != nullptr){
-                            device->setMidiCCParameterValue(msg.getControllerNumber(), msg.getControllerValue());
-                        }
-                    }
-                    
-                    // Keep track of notes currently played so later we can send note offs if needed (also store sustain pedal state)
-                    if      (msg.isNoteOn())  notesCurrentlyPlayed.setBit(msg.getNoteNumber(), true);
-                    else if (msg.isNoteOff()) notesCurrentlyPlayed.setBit(msg.getNoteNumber(), false);
-                    if      (msg.isController() && msg.getControllerName(MIDI_SUSTAIN_PEDAL_CC) && msg.getControllerValue() > 0)  sustainPedalBeingPressed = true;
-                    else if (msg.isController() && msg.getControllerName(MIDI_SUSTAIN_PEDAL_CC) && msg.getControllerValue() == 0) sustainPedalBeingPressed = false;
-                }
-            }
+            renderEventAt(eventPositionInBeats);
         }
         
         // 5) -------------------------------------------------------------------------------------------------
@@ -1099,10 +1192,16 @@ void Clip::addRecordedNotesToSequence()
 void Clip::addRecordedNote(RecordingNote& pending, double noteOffTime)
 {
     // A SEQUENCE_EVENT for a recorded note, with its expression
-    const double timestamp = pending.noteOn.getTimeStamp();
-    const double duration = timeInNote(noteOffTime, timestamp);
+    double timestamp = pending.noteOn.getTimeStamp();
+    double duration = timeInNote(noteOffTime, timestamp);
     if (duration <= 0.0){
         return;
+    }
+    // Polymeter: in its row's length (overdubbing the row's period)
+    const double rowLength = Polymeter::loopLength(state, pending.noteOn.getNoteNumber());
+    if (rowLength > 0.0){
+        timestamp = std::fmod(timestamp, rowLength);
+        duration = juce::jmin(duration, rowLength);
     }
     auto event = ShepherdHelpers::createSequenceEventOfTypeNote(timestamp, pending.noteOn.getNoteNumber(), pending.noteOn.getFloatVelocity(), duration);
     for (int d=0; d<ClipExpression::numDimensions; d++){
@@ -1118,10 +1217,11 @@ void Clip::addRecordedNote(RecordingNote& pending, double noteOffTime)
 
 void Clip::addRecordedControllerValue(const juce::String& controller, double time, float value)
 {
-    if (clipLengthInBeats > 0.0){
-        time = std::fmod(time, (double)clipLengthInBeats);
+    const double length = getLengthInBeats();
+    if (length > 0.0){
+        time = std::fmod(time, length);
         if (time < 0.0){
-            time += clipLengthInBeats;
+            time += length;
         }
     }
     auto& lane = recordingLanes[controller];
@@ -1154,7 +1254,7 @@ double Clip::timeInNote(double time, double noteOnTime)
     double relative = time - noteOnTime;
     if (relative < 0.0){
         // If negative, add clip length as playhead will have wrapped
-        relative += clipLengthInBeats;
+        relative += getLengthInBeats();
     }
     return juce::jmax(0.0, relative);
 }
@@ -1235,6 +1335,10 @@ void Clip::recreateSequenceAndAddToFifo()
         rawAnnotations.push_back(std::make_pair(msg, eventAnnotations));
     };
     std::vector<juce::ValueTree> lanes;
+    // Polymeter (see Polymeter.h): each event loops at its row's length (its notes are rendered in it once, and repeat
+    // while the clip plays, see processSlice), the clip at its polymeter length
+    const bool polymeter = Polymeter::isOn(state);
+    const double clipLength = getLengthInBeats();
     
     for (int i=0; i<state.getNumChildren(); i++){
         auto sequenceEvent = state.getChild(i);
@@ -1245,17 +1349,23 @@ void Clip::recreateSequenceAndAddToFifo()
                 continue;
             }
             bool shouldRenderEvent = true;
+            const bool isNote = (int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note;
+            const double loopLength = polymeter ? (isNote ? Polymeter::rowLength(state, sequenceEvent.getProperty(ShepherdIDs::midiNote)) : (double)clipLengthInBeats) : 0.0;
+            const double eventsLength = loopLength > 0.0 ? loopLength : (double)clipLengthInBeats;  // Its events are in it
             
-            if ((double)sequenceEvent.getProperty(ShepherdIDs::timestamp) < clipLengthInBeats) {
+            if ((double)sequenceEvent.getProperty(ShepherdIDs::timestamp) < eventsLength) {
                 // If event starts before clip length, this will be rendered as MIDI message in the sequence
                 
                 // Quantize the start time (add uTime to the start time)
                 double originalStartTimestamp = (double)sequenceEvent.getProperty(ShepherdIDs::timestamp) + (double)sequenceEvent.getProperty(ShepherdIDs::uTime);
                 if (originalStartTimestamp < 0.0){
                     // If start time become negative because of uTime, make start of the event wrap
-                    originalStartTimestamp += clipLengthInBeats;
+                    originalStartTimestamp += eventsLength;
                 }
                 double quantizedStartTimestamp = findNearestQuantizedBeatPosition(originalStartTimestamp, quantizationStep);
+                if (loopLength > 0.0 && quantizedStartTimestamp >= loopLength){
+                    quantizedStartTimestamp -= loopLength;
+                }
                 double quantizedEndTimestamp = -1.0;
                 
                 // If message is of type "note", we also need to calculate the quantized end time (note off)
@@ -1263,7 +1373,13 @@ void Clip::recreateSequenceAndAddToFifo()
                 // start time of the event was already inside clip length. Another option would be to set the
                 // timestamp to the clip length itself, but then we would not be able to have notes that start
                 // in the middle of the clip and finish after the clip has looped
-                if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note) {
+                if (isNote && loopLength > 0.0) {
+                    // Polymeter: the note ends before its row loops (its note off repeats with it)
+                    quantizedEndTimestamp = juce::jmin(quantizedStartTimestamp + (double)sequenceEvent.getProperty(ShepherdIDs::duration), loopLength - 1.0 / 960.0);
+                    if (quantizedEndTimestamp <= quantizedStartTimestamp){
+                        quantizedEndTimestamp = juce::jmin(loopLength, quantizedStartTimestamp + 1.0 / 960.0);
+                    }
+                } else if (isNote) {
                     double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
                     if (wrapEventsAcrossClipLoop) {
                         quantizedEndTimestamp = std::fmod(quantizedStartTimestamp + duration, clipLengthInBeats);
@@ -1282,6 +1398,8 @@ void Clip::recreateSequenceAndAddToFifo()
                     
                     SequenceEventAnnotations* eventAnnotations = new SequenceEventAnnotations();
                     eventAnnotations->sequenceEventUUID = sequenceEvent.getProperty(ShepherdIDs::uuid);
+                    eventAnnotations->loopLength = loopLength;
+                    eventAnnotations->loopStart = quantizedStartTimestamp;
                     auto messages = ShepherdHelpers::eventValueTreeToMidiMessages(sequenceEvent);
                     if ((int)sequenceEvent.getProperty(ShepherdIDs::type) == SequenceEventType::note && messages.size() == 2) {
                         eventAnnotations->chance = sequenceEvent.getProperty(ShepherdIDs::chance);
@@ -1289,7 +1407,7 @@ void Clip::recreateSequenceAndAddToFifo()
                         // The note's expression: its curves sampled from the note on to the note off. The initial
                         // glide and slide go before the note on (so that the note starts with them), the rest after.
                         const int midiNote = sequenceEvent.getProperty(ShepherdIDs::midiNote);
-                        const double duration = sequenceEvent.getProperty(ShepherdIDs::duration);
+                        const double duration = loopLength > 0.0 ? quantizedEndTimestamp - quantizedStartTimestamp : (double)sequenceEvent.getProperty(ShepherdIDs::duration);
                         std::vector<std::pair<double, juce::MidiMessage>> beforeNoteOn, afterNoteOn;
                         for (auto dimension: {ClipExpression::glide, ClipExpression::slide, ClipExpression::pressure}){
                             const auto curve = ClipExpression::parse(sequenceEvent.getProperty(ClipExpression::identifier(dimension)).toString());
@@ -1297,7 +1415,7 @@ void Clip::recreateSequenceAndAddToFifo()
                                                [dimension](float value){ return ClipExpression::midiValue(dimension, value); },
                                                [&](double time, int value){
                                 double timestamp = quantizedStartTimestamp + time;
-                                if (wrapEventsAcrossClipLoop && clipLengthInBeats > 0.0){
+                                if (wrapEventsAcrossClipLoop && clipLengthInBeats > 0.0 && loopLength <= 0.0){
                                     timestamp = std::fmod(timestamp, (double)clipLengthInBeats);
                                 }
                                 auto& list = (time == 0.0 && dimension != ClipExpression::pressure) ? beforeNoteOn : afterNoteOn;
@@ -1334,11 +1452,11 @@ void Clip::recreateSequenceAndAddToFifo()
     for (auto& lane: lanes){
         int ccNumber = 0;
         const auto kind = ClipExpression::controllerKind(lane.getProperty(ShepherdIDs::controller).toString(), &ccNumber);
-        if (kind == ClipExpression::ControllerKind::none || clipLengthInBeats <= 0.0){
+        if (kind == ClipExpression::ControllerKind::none || clipLength <= 0.0){
             continue;
         }
         const auto curve = ClipExpression::parse(lane.getProperty(ShepherdIDs::points).toString());
-        ClipExpression::render(curve, 0.0f, 0.0, (double)clipLengthInBeats,
+        ClipExpression::render(curve, 0.0f, 0.0, clipLength,
                            [kind](float value){ return ClipExpression::controllerMidiValue(kind, value); },
                            [&](double time, int value){
             auto msg = ClipExpression::controllerMessage(kind, ccNumber, value);
@@ -1380,7 +1498,7 @@ void Clip::recreateSequenceAndAddToFifo()
     
     // Creat ClipSequence::Ptr object to share with the RT thread
     ClipSequence::Ptr clipSequenceObject = new ClipSequence();
-    clipSequenceObject->lengthInBeats = clipLengthInBeats;
+    clipSequenceObject->lengthInBeats = clipLength;
     clipSequenceObject->midiSequence = midiSequence;
     clipSequenceObject->annotations = annotations;
 
@@ -1622,12 +1740,21 @@ void Clip::valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChange
         (property == ShepherdIDs::midiVelocity)){
         sequenceNeedsUpdate = true;
     }
+    if (property == ShepherdIDs::clipLengthInBeats || property == ShepherdIDs::polymeter || property == ShepherdIDs::maxClipLengthInBeats
+        || property == ShepherdIDs::stepSize || property == ShepherdIDs::stepBaseNote || property == ShepherdIDs::stepRows
+        || (property == ShepherdIDs::steps && treeWhosePropertyHasChanged.hasType(ShepherdIDs::STEP_ROW_LENGTH))){
+        updatePolymeterLengths();
+        sequenceNeedsUpdate = true;
+    }
 }
 
 void Clip::valueTreeChildAdded (juce::ValueTree& parentTree, juce::ValueTree& childWhichHasBeenAdded)
 {
     // Eg: new note added
     sequenceNeedsUpdate = true;
+    if (childWhichHasBeenAdded.hasType(ShepherdIDs::STEP_ROW_LENGTH)){
+        updatePolymeterLengths();
+    }
     
     // Update "numSequenceEvents"
     int count = 0;
@@ -1639,6 +1766,9 @@ void Clip::valueTreeChildRemoved (juce::ValueTree& parentTree, juce::ValueTree& 
 {
     // Eg: note removed
     sequenceNeedsUpdate = true;
+    if (childWhichHasBeenRemoved.hasType(ShepherdIDs::STEP_ROW_LENGTH)){
+        updatePolymeterLengths();
+    }
     
     // Update "numSequenceEvents"
     int count = 0;

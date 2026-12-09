@@ -63,7 +63,8 @@ namespace
             ShepherdIDs::doingCountIn, ShepherdIDs::countInPlayheadPositionInBeats, ShepherdIDs::barCount,
             ShepherdIDs::inputMonitoring, ShepherdIDs::shouldToggleIsPlaying, ShepherdIDs::fixedLengthRecordingBars,
             ShepherdIDs::recordAutomationEnabled, ShepherdIDs::metronomeOn, ShepherdIDs::version,
-            ShepherdIDs::renderedStartTimestamp, ShepherdIDs::renderedEndTimestamp, "pluginState", "freezing" };
+            ShepherdIDs::renderedStartTimestamp, ShepherdIDs::renderedEndTimestamp, "pluginState", "freezing",
+            ShepherdIDs::cycleLengthInBeats, ShepherdIDs::polymeterLengthInBeats };
         for (const auto& volatileId : ids)
             if (id == volatileId)
                 return true;
@@ -1894,6 +1895,13 @@ void Sequencer::restoreSessionSnapshot (const juce::ValueTree& snapshot)
             clip->setBpmMultiplier((double)clipSnapshot.getProperty(ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier));
             clip->updateStateMemberVersions();
             copyContentProperties(clip->state, clipSnapshot, { ShepherdIDs::clipLengthInBeats, ShepherdIDs::currentQuantizationStep, ShepherdIDs::bpmMultiplier });
+            // Polymeter: the rows' lengths
+            for (int i = clip->state.getNumChildren() - 1; i >= 0; --i)
+                if (clip->state.getChild(i).hasType(ShepherdIDs::STEP_ROW_LENGTH))
+                    clip->state.removeChild(i, nullptr);
+            for (const auto& child: clipSnapshot)
+                if (child.hasType(ShepherdIDs::STEP_ROW_LENGTH))
+                    clip->state.addChild(child.createCopy(), -1, nullptr);
         }
 
         // The audio settings (TRACK_AUDIO, after the clips), keeping the plugin states
@@ -2362,7 +2370,7 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
     return ActionResult::fail("Unknown action: " + action);
 }
 
-const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames",
+const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames", "polymeter", "maxClipLengthInBeats",
                                                          "audioGain", "audioSpeed", "audioStretch", "audioPitch", "audioStart", "audioBpm", "audioFollowTempo", nullptr };
 
 std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name, const juce::String& text)
@@ -2380,7 +2388,11 @@ std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name,
         if (!number() || *number() < 10.0 || *number() > 999.0) return std::nullopt;
         return juce::var(*number());
     }
-    if (name == "stepDrumNames" || name == "audioFollowTempo"){
+    if (name == "maxClipLengthInBeats"){
+        if (!number() || *number() < 0.0) return std::nullopt;  // 0: no maximum
+        return juce::var(*number());
+    }
+    if (name == "stepDrumNames" || name == "audioFollowTempo" || name == "polymeter"){
         if (text != "0" && text != "1") return std::nullopt;
         return juce::var(text == "1");
     }
@@ -2420,10 +2432,20 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
     // A frozen clip plays its audio: what would need it rendered again can't be changed (clearing it unfreezes it)
     if (clip->isFrozen()){
         static const juce::StringArray needRendering { ACTION_ADDRESS_CLIP_RECORD_ON_OFF, ACTION_ADDRESS_CLIP_DOUBLE, ACTION_ADDRESS_CLIP_QUANTIZE,
-            ACTION_ADDRESS_CLIP_UNDO, ACTION_ADDRESS_CLIP_SET_LENGTH, ACTION_ADDRESS_CLIP_SET_SEQUENCE, ACTION_ADDRESS_CLIP_EDIT_SEQUENCE };
+            ACTION_ADDRESS_CLIP_UNDO, ACTION_ADDRESS_CLIP_SET_LENGTH, ACTION_ADDRESS_CLIP_SET_SEQUENCE, ACTION_ADDRESS_CLIP_EDIT_SEQUENCE,
+            ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH };
         if (needRendering.contains(action)){
             return ActionResult::fail("The clip is frozen: unfreeze it to change it");
         }
+        // And what changes how a polymeter clip plays
+        if (action == ACTION_ADDRESS_CLIP_SET_PROPERTY && parameters.size() >= 3
+            && (parameters[2] == "polymeter" || parameters[2] == "maxClipLengthInBeats"
+                || (clip->isPolymeter() && (parameters[2] == "stepSize" || parameters[2] == "stepRows" || parameters[2] == "stepBaseNote")))){
+            return ActionResult::fail("The clip is frozen: unfreeze it to change it");
+        }
+    }
+    if (action == ACTION_ADDRESS_CLIP_DOUBLE && clip->isPolymeter()){
+        return ActionResult::fail("Polymeter clips can't be doubled");
     }
     juce::var result;
     if (action == ACTION_ADDRESS_CLIP_PLAY){
@@ -2505,6 +2527,13 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         if (!needs(3)) return ActionResult::fail("Missing the quantization step");
         double quantizationStep = (double)parameters[2].getFloatValue();
         clip->quantizeSequence(quantizationStep);
+    } else if (action == ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH){
+        // Polymeter: a row's length in steps (0: the default length)
+        if (!needs(4)) return ActionResult::fail("Missing the note and the steps");
+        const int note = parameters[2].getIntValue(), steps = parameters[3].getIntValue();
+        if (!parameters[2].trim().containsOnly("0123456789") || !juce::isPositiveAndBelow(note, 128)) return ActionResult::fail("The note must be 0 to 127");
+        if (!parameters[3].trim().containsOnly("0123456789") || steps > 1024) return ActionResult::fail("The steps must be 0 (no length of its own) to 1024");
+        clip->setStepRowLength(note, steps);
     } else if (action == ACTION_ADDRESS_CLIP_SET_LENGTH){
         if (!needs(3)) return ActionResult::fail("Missing the length");
         double newLength = (double)parameters[2].getFloatValue();

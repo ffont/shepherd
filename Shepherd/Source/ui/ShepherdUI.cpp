@@ -72,8 +72,26 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
         {
             const float y = area.getBottom() - (float) (note.midiNote - lowest + 1) * rowHeight;
             const float h = juce::jmax (1.5f, rowHeight - (rowHeight > 4.0f ? 1.0f : 0.0f));
-            g.setColour (pad.noteColour.withMultipliedAlpha (0.4f + 0.6f * note.chance));
-            if (note.start <= note.end)
+            const auto noteColour = pad.noteColour.withMultipliedAlpha (0.4f + 0.6f * note.chance);
+            g.setColour (noteColour);
+            if (note.loopLength > 0.0 && note.loopLength < pad.length)
+            {
+                // Polymeter: the note repeats every loopLength beats. Closer than 3 pixels, its repeats are a band (as
+                // dense as the note is long), so that drawing it doesn't take longer with more repeats
+                const float spacing = (float) (note.loopLength / pad.length) * area.getWidth();
+                if (spacing < 3.0f)
+                {
+                    g.setColour (noteColour.withMultipliedAlpha (juce::jlimit (0.3f, 1.0f, (float) ((note.end - note.start) / note.loopLength))));
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (area.getX(), y, area.getRight(), y + h));
+                }
+                else
+                {
+                    for (double offset = 0.0; note.start + offset < pad.length; offset += note.loopLength)
+                        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start + offset), y,
+                                                                                juce::jmax (xFor (note.start + offset) + 2.0f, xFor (note.end + offset)), y + h));
+                }
+            }
+            else if (note.start <= note.end)
             {
                 g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (note.start), y, juce::jmax (xFor (note.start) + 2.0f, xFor (note.end)), y + h));
             }
@@ -988,7 +1006,7 @@ void ShepherdUI::update()
             pad.frozen = clip.frozen;
             pad.frozenRatio = ClipInfo::ratioLabel (clip.frozenTempoRatio (clips[(size_t) s]));
             pad.freezing = clip.freezing;
-            pad.length = clip.length;
+            pad.length = clip.playLength;  // Polymeter: the polymeter length
             pad.playhead = clip.playhead;
             pad.editing = editor != nullptr && editor->getTrack() == t && editor->getScene() == s;
             const bool audioTrack = audioEngine != nullptr && audioEngine->isAudioTrack (t);
@@ -1032,7 +1050,7 @@ void ShepherdUI::update()
             // The track button: recording (with its progress if the clip has a length) or cued to record
             auto& recordingState = trackRecording[(size_t) t];
             if (clip.recording)
-                recordingState = { TrackButton::Recording::recording, clip.length > 0.0 ? (float) (std::fmod (clip.playhead, clip.length) / clip.length) : -1.0f };
+                recordingState = { TrackButton::Recording::recording, clip.playLength > 0.0 ? (float) (std::fmod (clip.playhead, clip.playLength) / clip.playLength) : -1.0f };
             else if (clip.cuedToRecord && recordingState.first == TrackButton::Recording::none)
                 recordingState = { TrackButton::Recording::cued, -1.0f };
             else if (clip.freezing && recordingState.first == TrackButton::Recording::none)
@@ -2267,7 +2285,7 @@ void ShepherdUI::moveClip (int fromTrack, int fromScene, int toTrack, int toScen
         editor->update();
 }
 
-void ShepherdUI::toggleFreeze (int track, int scene)
+void ShepherdUI::toggleFreeze (int track, int scene, bool confirmed)
 {
     // Freezing: the clip plays (if it isn't) and its instrument is recorded for one cycle; frozen: it plays MIDI again
     const auto clipState = ShepherdModel::getClip (state(), track, scene);
@@ -2293,6 +2311,20 @@ void ShepherdUI::toggleFreeze (int track, int scene)
     else if (clip.isEmpty())
     {
         notify ("The clip is empty");
+    }
+    else if (clip.polymeter && ! confirmed && clip.playLength > 32.0 * juce::jmax (1, (int) ShepherdModel::getSession (state()).getProperty (ShepherdIDs::meter, 4)))
+    {
+        // A long polymeter cycle: freezing it plays all of it
+        const double bars = clip.playLength / juce::jmax (1, (int) ShepherdModel::getSession (state()).getProperty (ShepherdIDs::meter, 4));
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Freeze clip " + name)
+                                          .withMessage ("The clip is " + juce::String (bars, bars == std::round (bars) ? 0 : 1) + " bars long (its polymeter cycle): "
+                                                        "freezing it plays all of it, which will take a long time. A maximum length makes it shorter.")
+                                          .withButton ("Freeze", 1).withButton ("Cancel", 0),
+                                      [safe = juce::Component::SafePointer<ShepherdUI> (this), track, scene] (int result)
+        {
+            if (safe != nullptr && result == 1)
+                safe->toggleFreeze (track, scene, true);
+        });
     }
     else if (! clipAction (ACTION_ADDRESS_CLIP_FREEZE, track, scene).isError())  // Plays the clip (and the transport) if needed
     {
@@ -2980,12 +3012,21 @@ void ShepherdUI::debugStressStep (juce::Random& random)
                 clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, track, scene, { juce::String (random.nextInt (32) * 0.25) });  // Play from here
             break;
         case 1: sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (80 + random.nextInt (80)) }); break;
-        case 2: clipAction (ACTION_ADDRESS_CLIP_SET_LENGTH, track, scene, { juce::String (1 + random.nextInt (16)) }); break;
+        case 2:
+            // The length, or polymeter (on/off, a row's length, the maximum length)
+            switch (random.nextInt (4))
+            {
+                case 0: clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, track, scene, { "polymeter", random.nextBool() ? "1" : "0" }); break;
+                case 1: clipAction (ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH, track, scene, { juce::String (36 + random.nextInt (16)), juce::String (random.nextInt (8)) }); break;
+                case 2: clipAction (ACTION_ADDRESS_CLIP_SET_PROPERTY, track, scene, { "maxClipLengthInBeats", juce::String (random.nextInt (3) * 4) }); break;
+                default: clipAction (ACTION_ADDRESS_CLIP_SET_LENGTH, track, scene, { juce::String (1 + random.nextInt (16)) }); break;
+            }
+            break;
         case 3:
         {
             auto* eventData = new juce::DynamicObject();
             eventData->setProperty ("type", (int) SequenceEventType::note);
-            eventData->setProperty ("midiNote", 48 + random.nextInt (24));
+            eventData->setProperty ("midiNote", 36 + random.nextInt (36));  // Some in the step sequencer's rows (polymeter)
             eventData->setProperty ("midiVelocity", 0.8);
             eventData->setProperty ("timestamp", random.nextInt (32) * 0.25);
             eventData->setProperty ("duration", 0.25 + random.nextInt (4) * 0.25);
