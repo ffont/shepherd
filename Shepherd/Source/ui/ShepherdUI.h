@@ -92,6 +92,7 @@ public:
         juce::Colour noteColour = ShepherdColours::white;
         bool pulse = false, playing = false, editing = false;
         bool frozen = false, freezing = false;  // A snowflake (blinking while freezing)
+        juce::String frozenRatio;               // Next to it: how much faster or slower than when frozen ("x1.05")
         double length = 0.0, playhead = 0.0;
         std::vector<NoteInfo> notes;
         std::vector<float> waveform;  // Audio clips: the peaks (0..1) of the audio, from the clip's start to its end

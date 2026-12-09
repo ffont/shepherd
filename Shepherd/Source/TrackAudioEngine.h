@@ -386,6 +386,7 @@ private:
         juce::ValueTree clipState;
         juce::AudioBuffer<float> buffer;  // Bigger than needed: the audio thread sets the length on the first block
         int length = 0, written = 0, nextIndex = -1;  // Audio thread
+        double bpm = 120.0, samplesPerBeat = 0.0;     // The clip's tempo when the freeze started (its frozenBpm)
         std::atomic<bool> done { false };
         std::atomic<float> progress { 0.0f };
         std::atomic<float> start { 0.0f };  // Where in the clip (0..1) the first block was recorded
@@ -395,6 +396,23 @@ private:
     void recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples);
     static void addFrozenAudio (const juce::AudioBuffer<float>& audio, juce::AudioBuffer<float>& destination, juce::Range<double> slice, double clipLength, int numSamples);
     void updateFreezing();  // Timer: finished freezes are saved, and the clips get the audio of their frozen files
+    // Frozen audio stretched to the clip's tempo (see frozenBpm), made in the background. By file and stretch
+    struct FrozenStretches
+    {
+        juce::CriticalSection lock;
+        std::map<juce::String, std::shared_ptr<const juce::AudioBuffer<float>>> done;
+    };
+    std::shared_ptr<FrozenStretches> frozenStretches = std::make_shared<FrozenStretches>();
+    std::set<juce::String> frozenStretching;                                                     // Message thread
+    std::map<juce::String, std::shared_ptr<const juce::AudioBuffer<float>>> frozenStretched;     // Message thread
+
+    // The session's tempo once it stays the same for a moment (the audio is stretched again only then, not while
+    // the tempo is being changed), and a clip's tempo with it
+    double settledBpm = 0.0, lastSeenBpm = 0.0, lastBpmChangeTime = 0.0;
+    void updateSettledBpm();
+    double getSettledClipBpm (Clip& clip) const;
+    /** The stretch of an audio clip's audio: its audioStretch, and, if it follows the tempo, audioBpm / its tempo. */
+    double getAudioClipStretch (Clip& clip) const;
 
     // Audio tracks: the clips' audio (loaded and stretched in the background) and the recorded takes
     struct AudioTake;

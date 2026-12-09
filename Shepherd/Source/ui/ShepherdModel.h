@@ -96,9 +96,24 @@ struct ClipInfo
     bool playing = false, cuedToPlay = false, cuedToStop = false;
     bool recording = false, cuedToRecord = false, cuedToStopRecording = false;
     bool frozen = false, freezing = false;  // Plays its frozen audio (see TrackAudioEngine::freezeClip), being frozen
+    double frozenBpm = 0.0;                 // The clip's tempo when it was frozen (0: not known)
 
     bool isEmpty() const { return length <= 0.0; }
     bool isRecordingOrCued() const { return recording || cuedToRecord || cuedToStopRecording; }
+
+    /** The clip's tempo now: the session's, times its BPM multiplier. */
+    double tempo (const juce::ValueTree& clip) const
+    {
+        const auto session = clip.getParent().getParent();
+        return (double) session.getProperty (ShepherdIDs::bpm, 120.0) * bpmMultiplier;
+    }
+    /** A frozen clip: how much faster (> 1) or slower it plays than when it was frozen (its audio is stretched). */
+    double frozenTempoRatio (const juce::ValueTree& clip) const { return frozen && frozenBpm > 0.0 ? tempo (clip) / frozenBpm : 1.0; }
+    /** "x1.05" for a ratio of tempos (empty if it's about 1). */
+    static juce::String ratioLabel (double ratio)
+    {
+        return std::abs (ratio - 1.0) < 0.005 ? juce::String() : juce::String::fromUTF8 ("\xc3\x97") + juce::String (ratio, 2);
+    }
 
     static ClipInfo fromState (const juce::ValueTree& clip)
     {
@@ -117,6 +132,7 @@ struct ClipInfo
         info.cuedToStopRecording = (double) clip.getProperty (ShepherdIDs::willStopRecordingAt, -1.0) >= 0.0;
         info.frozen = clip.getProperty (ShepherdIDs::frozenAudioFile).toString().isNotEmpty();
         info.freezing = clip.getProperty (ShepherdIDs::freezing, false);
+        info.frozenBpm = clip.getProperty (ShepherdIDs::frozenBpm, 0.0);
         return info;
     }
 

@@ -24,7 +24,9 @@ parameters_data = {
     'allownotemessages': (bool, "allow_note_messages"),
     'allowpitchbendmessages': (bool, "allow_pitchbend_messages"),
     'audioattribution': (str, "audio_attribution"),  # Audio clips: the sound's author and license (Freesound)
+    'audiobpm': (float, "audio_bpm"),  # Audio clips: the tempo of the audio
     'audiofile': (str, "audio_file"),  # Audio clips: the file the clip plays
+    'audiofollowtempo': (bool, "audio_follow_tempo"),  # Audio clips: stretched by audio_bpm / the clip's tempo
     'audiofreesoundid': (int, "audio_freesound_id"),
     'audiogain': (float, "audio_gain"),  # dB
     'audioinput': (str, "audio_input"),  # Track audio: "" (the device's), "none", "1", "1-2"...
@@ -33,7 +35,7 @@ parameters_data = {
     'audiorecordmode': (str, "audio_record_mode"),  # Audio tracks: "replace" or "overdub"
     'audiospeed': (float, "audio_speed"),
     'audiostart': (float, "audio_start"),
-    'audiostretch': (bool, "audio_stretch"),
+    'audiostretch': (float, "audio_stretch"),  # 2: twice as long
     'barcount': (int, "bar_count"),
     'bypassed': (bool, "bypassed"),  # Audio effects
     'bpm': (float, "bpm"),
@@ -55,6 +57,7 @@ parameters_data = {
     'fixedvelocity': (int, "fixed_velocity"),  # -1: off, else the velocity (1-127)
     'freezing': (bool, "freezing"),
     'frozenaudiofile': (str, "frozen_audio_file"),
+    'frozenbpm': (float, "frozen_bpm"),  # The clip's tempo when it was frozen (its audio follows the tempo)
     'gain': (float, "gain"),  # Track audio: dB
     'glide': (str, "glide"),  # Note expression curve: "time:value time:value ..." (beats from the note start, semitones)
     'outputhardwaredevicename': (str, "output_hardware_device_name"),
@@ -699,13 +702,19 @@ class Clip(BaseShepherdClass):
 
     # Audio clips (in tracks whose audio source is "audio")
     audio_attribution: str
+    audio_bpm: float
     audio_file: str
+    audio_follow_tempo: bool
     audio_freesound_id: int
     audio_gain: float
     audio_pitch: float
     audio_speed: float
     audio_start: float
-    audio_stretch: bool
+    audio_stretch: float
+
+    # Frozen clips (see freeze)
+    frozen_audio_file: str
+    frozen_bpm: float
 
     bpm_multiplier: float
     clip_length_in_beats: float
@@ -784,6 +793,9 @@ class Clip(BaseShepherdClass):
     def is_audio_clip(self):
         return bool(getattr(self, 'audio_file', ''))
 
+    def is_frozen(self):
+        return bool(getattr(self, 'frozen_audio_file', ''))
+
     def play_stop(self, wait=True):
         return self._send_msg_to_app('/clip/playStop', [self.track.uuid, self.uuid], wait=wait)
 
@@ -825,7 +837,9 @@ class Clip(BaseShepherdClass):
     def freeze(self, wait=True):
         """Freezes the clip: plays it (and the transport) if needed and records one cycle of its instrument, which it
         plays from then on. Returns when it is frozen (as long as a cycle of the clip; ShepherdActionError if it is
-        cancelled)."""
+        cancelled). Its tempo then is its frozen_bpm: when the tempo changes, its audio is stretched to it. While it is
+        frozen, what would need it frozen again (its notes, length, quantization, double, record) can't be changed
+        (ShepherdActionError); clear unfreezes it."""
         return self._clip_action('/clip/freeze', [], wait=wait)
 
     def unfreeze(self, wait=True):
@@ -838,22 +852,30 @@ class Clip(BaseShepherdClass):
     def load_audio_file(self, path, attribution=None, wait=True):
         """Makes the clip play an audio file on the machine that runs Shepherd (copied to its audio folder; the track's
         source must be 'audio'). Returns when it has loaded. attribution: who made it, a text or a dict with
-        'attribution' (text) and 'freesoundId'."""
+        'attribution' (text), 'freesoundId' and 'bpm' (the tempo of the audio; else it is the clip's tempo now)."""
         values = [path]
         if attribution:
             if not isinstance(attribution, dict):
                 attribution = {'attribution': str(attribution)}
-            names = {'audioAttribution': 'attribution', 'audioFreesoundId': 'freesoundId'}
+            names = {'audioAttribution': 'attribution', 'audioFreesoundId': 'freesoundId', 'audioBpm': 'bpm'}
             values.append(json.dumps({names.get(key, key): value for key, value in attribution.items()}))
         return self._clip_action('/clip/loadAudioFile', values, wait=wait)
 
     def set_property(self, name, value, wait=True):
         """Sets a setting of the clip: the step sequencer's (editorView 'roll' or 'steps', stepRows, stepBaseNote,
         stepSize in beats, stepDrumNames) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
-        semitones, audioStart in seconds)."""
+        semitones, audioStart in seconds, audioBpm, audioFollowTempo)."""
         if isinstance(value, bool):
             value = 1 if value else 0
         return self._clip_action('/clip/setProperty', [name, value], wait=wait)
+
+    def set_audio_bpm(self, bpm, wait=True):
+        """Audio clips: the tempo of their audio (see set_audio_follow_tempo)."""
+        return self.set_property('audioBpm', bpm, wait=wait)
+
+    def set_audio_follow_tempo(self, follow, wait=True):
+        """Audio clips: their audio is stretched by audio_bpm / the clip's tempo (True), so that it follows the tempo."""
+        return self.set_property('audioFollowTempo', bool(follow), wait=wait)
 
     def set_step_view(self, steps, wait=True):
         """Shows the clip in the step sequencer (True) or the piano roll."""

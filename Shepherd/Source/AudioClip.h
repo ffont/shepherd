@@ -14,6 +14,10 @@
     - audioSpeed: playback speed (as a tape: also the pitch), 1 = as recorded
     - audioStretch: time stretch (2 = twice as long, the pitch unchanged)
     - audioPitch: pitch shift in semitones (the length unchanged)
+    - audioBpm: the tempo of the audio (the clip's tempo when the file was
+      loaded or recorded, or the tempo Freesound gives for the sound)
+    - audioFollowTempo: the audio is stretched by audioBpm / the clip's tempo
+      (as well as by audioStretch), so that it follows the tempo
 
     The stretched (or pitch shifted) audio is computed in the background
     (Signalsmith Stretch, as SOURCE does), and the clip plays it.
@@ -38,9 +42,21 @@ namespace AudioClipIDs
     DECLARE_AUDIO_CLIP_ID (audioSpeed)
     DECLARE_AUDIO_CLIP_ID (audioStretch)
     DECLARE_AUDIO_CLIP_ID (audioPitch)
+    DECLARE_AUDIO_CLIP_ID (audioBpm)
+    DECLARE_AUDIO_CLIP_ID (audioFollowTempo)
     #undef DECLARE_AUDIO_CLIP_ID
 
     inline bool isAudioProperty (const juce::Identifier& id) { return id.toString().startsWith ("audio") && id.toString() != "audioInput"; }
+}
+
+/** Audio stretched in time (stretch: 2 = twice as long) and shifted in pitch (semitones), with Signalsmith Stretch. */
+std::shared_ptr<const juce::AudioBuffer<float>> stretchAudio (const juce::AudioBuffer<float>& original, double sampleRate, double stretch, float pitch);
+
+/** A stretch rounded so that small changes of the tempo don't stretch the audio again and again (1 if it's close). */
+inline double roundedStretch (double stretch)
+{
+    stretch = juce::jlimit (0.25, 4.0, std::round (stretch * 1000.0) / 1000.0);
+    return std::abs (stretch - 1.0) < 0.0015 ? 1.0 : stretch;
 }
 
 /** An audio file, loaded and (if needed) stretched / pitch shifted. Immutable once made. */

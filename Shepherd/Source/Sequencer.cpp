@@ -2318,7 +2318,7 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
 }
 
 const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames",
-                                                         "audioGain", "audioSpeed", "audioStretch", "audioPitch", "audioStart", nullptr };
+                                                         "audioGain", "audioSpeed", "audioStretch", "audioPitch", "audioStart", "audioBpm", "audioFollowTempo", nullptr };
 
 std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name, const juce::String& text)
 {
@@ -2331,7 +2331,11 @@ std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name,
         if (text != "roll" && text != "steps") return std::nullopt;
         return juce::var(text);
     }
-    if (name == "stepDrumNames"){
+    if (name == "audioBpm"){
+        if (!number() || *number() < 10.0 || *number() > 999.0) return std::nullopt;
+        return juce::var(*number());
+    }
+    if (name == "stepDrumNames" || name == "audioFollowTempo"){
         if (text != "0" && text != "1") return std::nullopt;
         return juce::var(text == "1");
     }
@@ -2368,6 +2372,14 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         return ActionResult::fail("No clip with uuid " + clipUUID);
     }
     auto needs = [&parameters] (int count) { return parameters.size() >= count; };
+    // A frozen clip plays its audio: what would need it rendered again can't be changed (clearing it unfreezes it)
+    if (clip->isFrozen()){
+        static const juce::StringArray needRendering { ACTION_ADDRESS_CLIP_RECORD_ON_OFF, ACTION_ADDRESS_CLIP_DOUBLE, ACTION_ADDRESS_CLIP_QUANTIZE,
+            ACTION_ADDRESS_CLIP_UNDO, ACTION_ADDRESS_CLIP_SET_LENGTH, ACTION_ADDRESS_CLIP_SET_SEQUENCE, ACTION_ADDRESS_CLIP_EDIT_SEQUENCE };
+        if (needRendering.contains(action)){
+            return ActionResult::fail("The clip is frozen: unfreeze it to change it");
+        }
+    }
     juce::var result;
     if (action == ACTION_ADDRESS_CLIP_PLAY){
         if (!clip->isPlaying()){

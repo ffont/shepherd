@@ -136,6 +136,8 @@ FreesoundSound FreesoundSound::fromJson (const juce::var& json)
     sound.filesize = (juce::int64) json.getProperty ("filesize", 0);
     sound.channels = json.getProperty ("channels", 0);
     sound.samplerate = json.getProperty ("samplerate", 0);
+    const auto bpm = json.getProperty ("bpm", {});  // Estimated by Freesound (null if it has none)
+    sound.bpm = bpm.isInt() || bpm.isDouble() || bpm.isInt64() ? (double) bpm : 0.0;
     sound.previewURL = json.getProperty ("previews", {}).getProperty ("preview-hq-mp3", {}).toString();
     sound.listenURL = json.getProperty ("previews", {}).getProperty ("preview-lq-mp3", {}).toString();
     sound.imageURL = json.getProperty ("images", {}).getProperty ("waveform_m", {}).toString();
@@ -264,7 +266,7 @@ void FreesoundClient::search (const FreesoundSearchOptions& options, SearchCallb
     }
     auto url = juce::URL (apiBase + "/search/text/")
                    .withParameter ("query", options.query)
-                   .withParameter ("fields", "id,name,username,license,type,duration,filesize,channels,samplerate,previews,images")
+                   .withParameter ("fields", "id,name,username,license,type,duration,filesize,channels,samplerate,bpm,previews,images")
                    .withParameter ("page_size", juce::String (juce::jlimit (1, 150, options.pageSize)))
                    .withParameter ("page", juce::String (juce::jmax (1, options.page)))
                    .withParameter ("sort", options.sort)

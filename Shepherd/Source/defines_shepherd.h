@@ -281,6 +281,7 @@ DECLARE_ID (controller)
 DECLARE_ID (points)
 DECLARE_ID (sceneNames)
 DECLARE_ID (frozenAudioFile)
+DECLARE_ID (frozenBpm)        // The clip's tempo when it was frozen: its audio is stretched to the clip's tempo now
 DECLARE_ID (freezing)
 DECLARE_ID (keyboardLayout)
 

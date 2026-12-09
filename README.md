@@ -31,10 +31,10 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   bend, plugin and effect parameters).
 - **Instruments**: external MIDI devices (with definitions of their controls), plugins (Audio Units on macOS, AUv3 on
   iPad, VST3 on Windows and Linux) and a built-in test synth.
-- **Audio tracks**: clips that record and play audio (with time stretching and pitch), and sounds from
-  [Freesound](https://freesound.org).
+- **Audio tracks**: clips that record and play audio (with time stretching and pitch, optionally following the
+  tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
 - **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer, and freezing clips to
-  audio.
+  audio (stretched when the tempo changes).
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
 - **Ableton Push 2** as a controller (work in progress, see below).

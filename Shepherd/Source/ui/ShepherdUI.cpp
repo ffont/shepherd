@@ -119,6 +119,16 @@ void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<floa
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.fillRoundedRectangle (iconBounds, 3.0f);
         LedButton::drawIcon (g, LedButton::Icon::freeze, iconBounds.reduced (2.0f), ShepherdColours::frozen.withMultipliedAlpha (pad.freezing ? pulse : 1.0f));
+        if (pad.frozen && pad.frozenRatio.isNotEmpty())
+        {
+            g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+            const auto ratioBounds = juce::Rectangle<float> (iconBounds.getRight() + 2.0f, iconBounds.getY(),
+                                                             (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), pad.frozenRatio) + 6.0f, iconBounds.getHeight());
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillRoundedRectangle (ratioBounds, 3.0f);
+            g.setColour (ShepherdColours::frozen);
+            g.drawText (pad.frozenRatio, ratioBounds, juce::Justification::centred, false);
+        }
     }
     // The length (beats), small at the bottom right
     if (pad.length <= 0.0)
@@ -862,6 +872,8 @@ void ShepherdUI::downloadFreesoundSound (int track, int scene, const FreesoundSo
                 // The clip plays it (the file is in the audio folder already); its author and license are kept in the clip
                 auto* attribution = new juce::DynamicObject();
                 attribution->setProperty ("freesoundId", sound.id);
+                if (sound.bpm > 0.0)
+                    attribution->setProperty ("bpm", sound.bpm);  // The tempo of the audio
                 attribution->setProperty ("attribution", "\"" + sound.name + "\" by " + sound.username + " (freesound.org/s/" + juce::String (sound.id) + "), " + sound.licenseName());
                 if (clipAction (ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE, track, scene, { file.getFullPathName(), juce::JSON::toString (juce::var (attribution), true) }).isError())
                 {
@@ -974,6 +986,7 @@ void ShepherdUI::update()
                 pad.noteColour = ShepherdColours::white;
             pad.playing = clip.playing;
             pad.frozen = clip.frozen;
+            pad.frozenRatio = ClipInfo::ratioLabel (clip.frozenTempoRatio (clips[(size_t) s]));
             pad.freezing = clip.freezing;
             pad.length = clip.length;
             pad.playhead = clip.playhead;
@@ -2195,7 +2208,7 @@ void ShepherdUI::showClipMenu (int track, int scene)
         update();
     });
     menu.addSeparator();
-    menu.addItem ("Double", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE, track, scene); notify ("Doubled clip: " + name); });
+    menu.addItem ("Double", hasNotes && ! clip.frozen, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_DOUBLE, track, scene); notify ("Doubled clip: " + name); });
     juce::PopupMenu quantize;
     const std::pair<double, const char*> steps[] = { { 0.0, "No quantization" }, { 0.25, "16th notes" }, { 0.5, "8th notes" }, { 1.0, "4th notes" } };
     for (const auto& [step, label] : steps)
@@ -2207,7 +2220,7 @@ void ShepherdUI::showClipMenu (int track, int scene)
             notify ("Quantized clip " + name + ": " + text.toLowerCase());
         });
     }
-    menu.addSubMenu ("Quantize", quantize, hasNotes);
+    menu.addSubMenu ("Quantize", quantize, hasNotes && ! clip.frozen);
     if (audioEngine != nullptr && ! audioEngine->isAudioTrack (track))  // Audio clips are as frozen ones already
         menu.addItem (clip.freezing ? "Cancel freezing" : clip.frozen ? "Unfreeze" : "Freeze", clip.frozen || clip.freezing || hasNotes, false,
                       [this, track, scene] { toggleFreeze (track, scene); });
@@ -3184,6 +3197,7 @@ void ShepherdUI::setUpDebugHooks()
                           << " panel=" << (int) (safe->freesoundPanel != nullptr)
                           << " clip file=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty (AudioClipIDs::audioFile).toString()
                           << " attribution=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty ("audioAttribution").toString()
+                          << " audioBpm=" << ShepherdModel::getClip (safe->state(), 0, 0).getProperty (AudioClipIDs::audioBpm).toString()
                           << " downloading=" << (safe->freesoundDownloads.empty() ? -1.0f : safe->freesoundDownloads.begin()->second.second) << std::endl;
             });
         });

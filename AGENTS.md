@@ -99,6 +99,10 @@ STATE (settings)
 - Changes go through actions (`Sequencer::performAction`, addresses `ACTION_ADDRESS_*` in `defines_shepherd.h`), the
   same ones external controllers send over WebSocket (`/clip/editSequence` takes JSON: addEvent, editEvent,
   removeEvent, removeEvents).
+- Frozen clips (`frozenAudioFile`, `frozenBpm`: the clip's tempo when frozen) play their audio, stretched in the
+  background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
+  `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
+  actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
 - Session edits are undoable (snapshots, `Sequencer::commitSessionEdit`); volatile properties (playback, recording,
   plugin states) are left out (`isVolatileProperty`).
 - Note expression (`Expression.h`): `pressure`, `slide` and `glide` curves on notes as `time:value` points; lanes are

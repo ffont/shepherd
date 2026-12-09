@@ -62,7 +62,9 @@ def test_audio_clips(app):
     assert clip.audio_freesound_id == 12345
     assert clip.audio_attribution == 'loop by someone (CC0)'
     assert clip.audio_gain == -2.0 and clip.audio_pitch == 1.5 and clip.audio_speed == 1.0
-    assert clip.audio_start == 0.125 and clip.audio_stretch is True
+    assert clip.audio_start == 0.125 and clip.audio_stretch == 1.5
+    assert clip.audio_bpm == 96.0 and clip.audio_follow_tempo is True
+    assert not clip.is_frozen()
     assert not app.session.tracks[0].clips[0].is_audio_clip()
 
 

@@ -63,6 +63,14 @@
     set the value of all of them, and the Push 2's knobs change each of them.
     A tap on one of them leaves only it selected.
 
+    A frozen clip's notes, length and the buttons that would change them
+    (record, quantize, double, generate, expression, lanes) are greyed out
+    and do nothing (unfreeze it first); the piano roll says at which tempo it
+    was frozen and how much it is stretched now (also on the freeze button).
+    Audio clips: the Audio BPM control (the tempo of the audio; double tap:
+    the tempo now) and Follow tempo (the audio stretched to the clip's tempo,
+    with how much on the button).
+
     Expression: the notes show their recorded expression (see Expression.h):
     glide as a line following the pitch, pressure and slide as lines inside
     the note. The selected note can be edited: the Expression button picks
@@ -354,6 +362,12 @@ private:
     void loadAudioFile();
     std::unique_ptr<juce::FileChooser> fileChooser;
     NoteValueControl gainControl { "Gain" }, speedControl { "Speed" }, stretchControl { "Stretch" }, pitchControl { "Pitch" };
+    NoteValueControl audioBpmControl { "Audio BPM" };  // The tempo of the audio (when the clip follows the tempo)
+    LedButton followTempoButton { "Follow\ntempo" };
+    float pendingAudioBpm = -1.0f;
+    /** Frozen clips: what would need them frozen again (notes, length...) can't be changed. */
+    bool isFrozen() const { return clipInfo().frozen; }
+    bool refuseIfFrozen();  // True (and a message) if the clip is frozen
     float pendingStretch = -1.0f, pendingPitch = -100.0f;  // While dragging (applied on release: stretching takes a while)
     LedButton loadAudioButton { "Load\naudio file" }, freesoundButton { "Import from\nFreesound" };
 

@@ -962,7 +962,8 @@ void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int ri
 void TrackAudioEngine::recordFreeze (FreezeJob& job, const juce::AudioBuffer<float>& source, juce::Range<double> slice, double clipLength, int numSamples)
 {
     // One cycle of the clip, in a circular buffer: each sample at its position in the clip
-    const double samplesPerBeat = numSamples / slice.getLength();
+    // As long as the clip at its tempo when the freeze started (the first block may have the clip for part of it only)
+    const double samplesPerBeat = job.samplesPerBeat > 0.0 ? job.samplesPerBeat : numSamples / slice.getLength();
     if (job.length == 0)
         job.length = juce::jlimit (1, job.buffer.getNumSamples(), juce::roundToInt (clipLength * samplesPerBeat));
     const int length = job.length;
@@ -1042,6 +1043,8 @@ bool TrackAudioEngine::freezeClip (int trackIndex, int clipIndex)
     // Room for the clip at the current tempo (and some more, if the tempo goes down before it starts)
     const double sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
     const double seconds = clip->getLengthInBeats() * 60.0 / juce::jmax (1.0, clip->getClipBpm());
+    job->bpm = juce::jmax (1.0, clip->getClipBpm());
+    job->samplesPerBeat = sampleRate * 60.0 / job->bpm;
     job->buffer.setSize (2, (int) std::ceil (seconds * sampleRate * 1.5) + 16);
     job->buffer.clear();
     {
@@ -1075,7 +1078,10 @@ void TrackAudioEngine::cancelFreeze (int trackIndex)
 void TrackAudioEngine::unfreezeClip (int trackIndex, int clipIndex)
 {
     if (auto* clip = sequencer.getClipAt (trackIndex, clipIndex))
+    {
         clip->state.removeProperty (ShepherdIDs::frozenAudioFile, nullptr);
+        clip->state.removeProperty (ShepherdIDs::frozenBpm, nullptr);
+    }
     updateFreezing();
 }
 
@@ -1156,10 +1162,25 @@ void TrackAudioEngine::updateFreezing()
             continue;
         }
         frozenAudioCache[name] = audio;
+        // The clip's tempo when it was recorded (its audio is stretched to the clip's tempo when that changes)
+        job->clipState.setProperty (ShepherdIDs::frozenBpm, std::round (job->bpm * 1000.0) / 1000.0, nullptr);
         job->clipState.setProperty (ShepherdIDs::frozenAudioFile, name, nullptr);
     }
 
-    // The clips get the audio of their frozen files (loaded once)
+    // Frozen audio stretched in the background
+    {
+        const juce::ScopedLock stretchesLock (frozenStretches->lock);
+        for (auto& [key, audio] : frozenStretches->done)
+        {
+            frozenStretched[key] = audio;
+            frozenStretching.erase (key);
+        }
+        frozenStretches->done.clear();
+    }
+    std::set<juce::String> usedStretches;
+
+    // The clips get the audio of their frozen files (loaded once), stretched to their tempo now (until it's ready,
+    // they play it faster or slower, which changes its pitch)
     for (int t = 0;; ++t)
     {
         bool trackExists = false;
@@ -1170,9 +1191,14 @@ void TrackAudioEngine::updateFreezing()
                 break;
             trackExists = true;
             const auto name = clip->state.getProperty (ShepherdIDs::frozenAudioFile).toString();
-            if (name == clip->frozenAudioLoadedFrom)
+            const double frozenBpm = clip->state.getProperty (ShepherdIDs::frozenBpm, 0.0);
+            const double stretch = name.isNotEmpty() && frozenBpm > 0.0 ? roundedStretch (frozenBpm / getSettledClipBpm (*clip)) : 1.0;
+            const auto stretchKey = name + "|" + juce::String (stretch, 3);
+            if (stretch != 1.0)
+                usedStretches.insert (stretchKey);
+            const auto loadedFrom = stretch != 1.0 ? stretchKey : name;
+            if (loadedFrom == clip->frozenAudioLoadedFrom)
                 continue;
-            clip->frozenAudioLoadedFrom = name;
             std::shared_ptr<const juce::AudioBuffer<float>> audio;
             if (name.isNotEmpty())
             {
@@ -1197,6 +1223,32 @@ void TrackAudioEngine::updateFreezing()
                         onMessage ("Could not load the frozen audio of a clip");
                 }
             }
+            if (audio != nullptr && stretch != 1.0)
+            {
+                auto stretched = frozenStretched.find (stretchKey);
+                if (stretched == frozenStretched.end())
+                {
+                    // Stretched in the background: the clip keeps what it plays until then
+                    if (frozenStretching.insert (stretchKey).second)
+                    {
+                        const double sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+                        audioLoader.addJob ([stretches = frozenStretches, audio, sampleRate, stretch, stretchKey]
+                        {
+                            auto made = stretchAudio (*audio, sampleRate, stretch, 0.0f);
+                            const juce::ScopedLock stretchesLock (stretches->lock);
+                            stretches->done[stretchKey] = made;
+                        });
+                    }
+                    if (clip->frozenAudio != nullptr)
+                        continue;
+                }
+                else
+                {
+                    audio = stretched->second;
+                }
+            }
+            if (audio == nullptr || stretch == 1.0 || frozenStretched.count (stretchKey) > 0)
+                clip->frozenAudioLoadedFrom = loadedFrom;
             std::shared_ptr<const juce::AudioBuffer<float>> old;
             {
                 const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
@@ -1207,6 +1259,8 @@ void TrackAudioEngine::updateFreezing()
         if (! trackExists)
             break;
     }
+    for (auto it = frozenStretched.begin(); it != frozenStretched.end();)
+        it = usedStretches.count (it->first) > 0 ? std::next (it) : frozenStretched.erase (it);
 }
 
 //==============================================================================
@@ -1288,8 +1342,8 @@ bool TrackAudioEngine::isClipAudioLoading (const Clip* clip) const
     const auto file = clip->state.getProperty (AudioClipIDs::audioFile).toString();
     if (file.isEmpty())
         return false;
-    const auto key = AudioClipSource::keyFor (file, clip->state.getProperty (AudioClipIDs::audioStretch, 1.0f),
-                                              clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f));
+    const auto key = AudioClipSource::keyFor (file, (float) getAudioClipStretch (*const_cast<Clip*> (clip)),
+                                              juce::jlimit (-24.0f, 24.0f, (float) clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f)));
     return audioLoading.count (key) > 0;
 }
 
@@ -1331,6 +1385,8 @@ bool TrackAudioEngine::loadAudioFile (int trackIndex, int clipIndex, const juce:
     clipState.setProperty (AudioClipIDs::audioStretch, 1.0, nullptr);
     clipState.setProperty (AudioClipIDs::audioPitch, 0.0, nullptr);
     clipState.setProperty (AudioClipIDs::audioGain, 0.0, nullptr);
+    clipState.setProperty (AudioClipIDs::audioBpm, std::round (clip->getClipBpm() * 100.0) / 100.0, nullptr);  // Until told otherwise
+    clipState.removeProperty (AudioClipIDs::audioFollowTempo, nullptr);
     clip->hasAudio.store (true);
     // As long as the file, in whole beats
     const double beats = juce::jmax (1.0, (double) juce::roundToInt (seconds * juce::jmax (1.0, clip->getClipBpm()) / 60.0));
@@ -1384,7 +1440,7 @@ void TrackAudioEngine::updateAudioClips()
             seenClips.insert (clip);
             const auto file = audioTrack ? clip->state.getProperty (AudioClipIDs::audioFile).toString() : juce::String();
             clip->hasAudio.store (file.isNotEmpty() || withTakes.count (clip) > 0);
-            const float stretch = juce::jlimit (0.25f, 4.0f, (float) clip->state.getProperty (AudioClipIDs::audioStretch, 1.0f));
+            const float stretch = (float) getAudioClipStretch (*clip);  // With the tempo, if it follows it
             const float pitch = juce::jlimit (-24.0f, 24.0f, (float) clip->state.getProperty (AudioClipIDs::audioPitch, 0.0f));
             const auto key = AudioClipSource::keyFor (file, stretch, pitch);
             const double start = juce::jmax (0.0, (double) clip->state.getProperty (AudioClipIDs::audioStart, 0.0));
@@ -1604,6 +1660,7 @@ bool TrackAudioEngine::composeTake (AudioTake& take)
     state.setProperty (AudioClipIDs::audioStretch, 1.0, nullptr);
     state.setProperty (AudioClipIDs::audioPitch, 0.0, nullptr);
     state.setProperty (AudioClipIDs::audioGain, 0.0, nullptr);
+    state.setProperty (AudioClipIDs::audioBpm, std::round (clip->getClipBpm() * 100.0) / 100.0, nullptr);  // Recorded at it
     return true;
 }
 
@@ -2095,8 +2152,36 @@ void TrackAudioEngine::timerCallback()
     }
     if (needsRebuild)
         rebuild();
+    updateSettledBpm();
     updateFreezing();
     updateAudioClips();
+}
+
+void TrackAudioEngine::updateSettledBpm()
+{
+    const double bpm = sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::bpm, ShepherdDefaults::bpm);
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (bpm != lastSeenBpm)
+    {
+        lastSeenBpm = bpm;
+        lastBpmChangeTime = now;
+    }
+    if (settledBpm <= 0.0 || (settledBpm != lastSeenBpm && now - lastBpmChangeTime > 0.4))
+        settledBpm = lastSeenBpm;
+}
+
+double TrackAudioEngine::getSettledClipBpm (Clip& clip) const
+{
+    return juce::jmax (1.0, settledBpm) * (double) clip.state.getProperty (ShepherdIDs::bpmMultiplier, 1.0);
+}
+
+double TrackAudioEngine::getAudioClipStretch (Clip& clip) const
+{
+    double stretch = juce::jlimit (0.25, 4.0, (double) clip.state.getProperty (AudioClipIDs::audioStretch, 1.0));
+    const double audioBpm = clip.state.getProperty (AudioClipIDs::audioBpm, 0.0);
+    if ((bool) clip.state.getProperty (AudioClipIDs::audioFollowTempo, false) && audioBpm > 0.0)
+        stretch *= audioBpm / getSettledClipBpm (clip);
+    return roundedStretch (stretch);
 }
 
 //==============================================================================

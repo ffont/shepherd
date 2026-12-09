@@ -60,8 +60,14 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
         const auto frozenAudioFile = otherClipState.getProperty(ShepherdIDs::frozenAudioFile).toString();
         if (frozenAudioFile.isNotEmpty()){
             state.setProperty(ShepherdIDs::frozenAudioFile, frozenAudioFile, nullptr);
+            if (otherClipState.hasProperty(ShepherdIDs::frozenBpm)){
+                state.setProperty(ShepherdIDs::frozenBpm, otherClipState.getProperty(ShepherdIDs::frozenBpm), nullptr);
+            } else {
+                state.removeProperty(ShepherdIDs::frozenBpm, nullptr);
+            }
         } else {
             state.removeProperty(ShepherdIDs::frozenAudioFile, nullptr);
+            state.removeProperty(ShepherdIDs::frozenBpm, nullptr);
         }
         updateStateMemberVersions();
     }
@@ -77,6 +83,7 @@ void Clip::pasteFromClipState(const juce::ValueTree& copiedClipState, bool keepF
     auto copy = copiedClipState.createCopy();  // New UUIDs for its events
     if (!keepFrozen){
         copy.removeProperty(ShepherdIDs::frozenAudioFile, nullptr);
+        copy.removeProperty(ShepherdIDs::frozenBpm, nullptr);
     }
     loadStateFromOtherClipState(copy, true);
 }
@@ -483,6 +490,9 @@ void Clip::clearClip()
             state.removeProperty(state.getPropertyName(i), nullptr);
         }
     }
+    // An empty clip is no longer frozen
+    state.removeProperty(ShepherdIDs::frozenAudioFile, nullptr);
+    state.removeProperty(ShepherdIDs::frozenBpm, nullptr);
     
     // Also sets new length to 0.0 (and this will strigger stopping the clip and clearing queues)
     setClipLength(0.0);

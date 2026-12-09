@@ -403,7 +403,7 @@ std::optional<ActionResult> TrackAudioEngine::performClipAction (const juce::Str
     if (action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
     {
         // A file on this machine (copied to the audio folder), and optionally where it comes from: {"attribution": "...",
-        // "freesoundId": 1234}
+        // "freesoundId": 1234, "bpm": 120} (the tempo of the audio, if known)
         if (parameters.size() < 3 || parameters[2].isEmpty())
             return ActionResult::fail ("Missing the file");
         if (! isAudioTrack (track))
@@ -426,6 +426,9 @@ std::optional<ActionResult> TrackAudioEngine::performClipAction (const juce::Str
                 clip->state.setProperty ("audioFreesoundId", attribution["freesoundId"], nullptr);  // "audio...": cleared and copied with the audio
             if (attribution.hasProperty ("attribution"))
                 clip->state.setProperty ("audioAttribution", attribution["attribution"].toString(), nullptr);
+            // The tempo of the audio, if known (Freesound's estimate)
+            if ((double) attribution.getProperty ("bpm", 0.0) > 0.0)
+                clip->state.setProperty (AudioClipIDs::audioBpm, (double) attribution["bpm"], nullptr);
         }
         if (onFinished == nullptr || ! isClipAudioLoading (clip))
             return ActionResult::ok();

@@ -14,6 +14,31 @@ juce::String AudioClipSource::keyFor (const juce::String& file, float stretch, f
     return file + "|" + juce::String (stretch, 4) + "|" + juce::String (pitch, 3);
 }
 
+std::shared_ptr<const juce::AudioBuffer<float>> stretchAudio (const juce::AudioBuffer<float>& original, double sampleRate, double stretch, float pitch)
+{
+    // Signalsmith Stretch (as SOURCE): the output starts after the stretcher's latency, which is dropped
+    const int length = original.getNumSamples();
+    signalsmith::stretch::SignalsmithStretch<float> stretcher;
+    stretcher.presetDefault (2, (float) sampleRate);
+    stretcher.setTransposeSemitones (pitch);
+    const double ratio = juce::jlimit (0.25, 4.0, stretch);
+    const int wanted = juce::jmax (1, (int) std::round (length * ratio));
+    const int latency = (int) std::round (stretcher.inputLatency() * ratio) + stretcher.outputLatency();
+    const int outputLength = wanted + latency;
+    const int inputLength = juce::jmax (length, (int) std::round (outputLength / ratio));
+    juce::AudioBuffer<float> input (2, inputLength);
+    input.clear();
+    for (int c = 0; c < 2; ++c)
+        input.copyFrom (c, 0, original, juce::jmin (c, original.getNumChannels() - 1), 0, length);
+    juce::AudioBuffer<float> output (2, outputLength);
+    output.clear();
+    stretcher.process (input.getArrayOfReadPointers(), inputLength, output.getArrayOfWritePointers(), outputLength);
+    auto stretched = std::make_shared<juce::AudioBuffer<float>> (2, wanted);
+    for (int c = 0; c < 2; ++c)
+        stretched->copyFrom (c, 0, output, c, juce::jmin (latency, outputLength - wanted), wanted);
+    return stretched;
+}
+
 std::shared_ptr<const AudioClipSource> AudioClipSource::make (const juce::File& file, float stretch, float pitch)
 {
     juce::AudioFormatManager formats;
@@ -33,32 +58,9 @@ std::shared_ptr<const AudioClipSource> AudioClipSource::make (const juce::File& 
     source->pitch = juce::jlimit (-24.0f, 24.0f, pitch);
 
     if (std::abs (source->stretch - 1.0f) < 0.0001f && std::abs (source->pitch) < 0.001f)
-    {
         source->audio = std::make_shared<juce::AudioBuffer<float>> (std::move (original));
-    }
     else
-    {
-        // Signalsmith Stretch (as SOURCE): the output starts after the stretcher's latency, which is dropped
-        signalsmith::stretch::SignalsmithStretch<float> stretcher;
-        stretcher.presetDefault (2, (float) reader->sampleRate);
-        stretcher.setTransposeSemitones (source->pitch);
-        const double ratio = source->stretch;
-        const int wanted = juce::jmax (1, (int) std::round (length * ratio));
-        const int latency = (int) std::round (stretcher.inputLatency() * ratio) + stretcher.outputLatency();
-        const int outputLength = wanted + latency;
-        const int inputLength = juce::jmax (length, (int) std::round (outputLength / ratio));
-        juce::AudioBuffer<float> input (2, inputLength);
-        input.clear();
-        for (int c = 0; c < 2; ++c)
-            input.copyFrom (c, 0, original, c, 0, length);
-        juce::AudioBuffer<float> output (2, outputLength);
-        output.clear();
-        stretcher.process (input.getArrayOfReadPointers(), inputLength, output.getArrayOfWritePointers(), outputLength);
-        auto stretched = std::make_shared<juce::AudioBuffer<float>> (2, wanted);
-        for (int c = 0; c < 2; ++c)
-            stretched->copyFrom (c, 0, output, c, juce::jmin (latency, outputLength - wanted), wanted);
-        source->audio = stretched;
-    }
+        source->audio = stretchAudio (original, reader->sampleRate, source->stretch, source->pitch);
 
     // Peaks, for drawing
     const auto& audio = *source->audio;

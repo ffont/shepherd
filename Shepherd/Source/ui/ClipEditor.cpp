@@ -252,6 +252,32 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
         pendingPitch = -100.0f;
     };
     pitchControl.onReset = [this] { pendingPitch = -100.0f; setClipProperty (AudioClipIDs::audioPitch, 0.0); };
+    // The tempo of the audio, and whether the clip follows the tempo (its audio stretched by audio BPM / tempo)
+    auto clipTempo = [this] { return clipInfo().tempo (clipState()); };
+    auto audioBpmValue = [this, clipValue, clipTempo] { return pendingAudioBpm > 0.0f ? (double) pendingAudioBpm : clipValue (AudioClipIDs::audioBpm, clipTempo()); };
+    audioBpmControl.getText = [audioBpmValue] { return juce::String (audioBpmValue(), 1); };
+    audioBpmControl.getPosition = [audioBpmValue] { return (float) juce::jlimit (0.0, 1.0, (audioBpmValue() - 40.0) / 200.0); };
+    audioBpmControl.onDrag = [this, audioBpmValue] (float pixels) { pendingAudioBpm = (float) juce::jlimit (10.0, 999.0, audioBpmValue() + pixels * 0.1); };
+    audioBpmControl.onRelease = [this]
+    {
+        if (pendingAudioBpm > 0.0f)
+            setClipProperty (AudioClipIDs::audioBpm, std::round (pendingAudioBpm * 10.0f) / 10.0f);
+        pendingAudioBpm = -1.0f;
+    };
+    audioBpmControl.onReset = [this, clipTempo] { pendingAudioBpm = -1.0f; setClipProperty (AudioClipIDs::audioBpm, std::round (clipTempo() * 100.0) / 100.0); };  // The tempo now
+    followTempoButton.onTap = [this, clipValue]
+    {
+        const bool follow = ! (bool) clipState().getProperty (AudioClipIDs::audioFollowTempo, false);
+        setClipProperty (AudioClipIDs::audioFollowTempo, follow);
+        if (notify) notify (follow ? "The audio follows the tempo (it was " + juce::String (clipValue (AudioClipIDs::audioBpm, 0.0), 1) + " BPM)" : "The audio doesn't follow the tempo");
+    };
+
+    // Frozen clips: what would need them frozen again can't be changed
+    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton, &deleteNoteButton })
+    {
+        auto tap = button->onTap;
+        button->onTap = [this, tap] { if (! refuseIfFrozen() && tap) tap(); };
+    }
 
     // The selected notes' velocity, chance and micro time (all get the value of the one shown)
     auto editSelected = [this] (const char* property, juce::var value)
@@ -300,12 +326,13 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                           &viewButton, &stepRowsButton })
         addAndMakeVisible (button);
     addChildComponent (loadAudioButton);
+    addChildComponent (followTempoButton);
     addChildComponent (freesoundButton);
     addChildComponent (deleteNoteButton);  // Only for the Push 2
     addAndMakeVisible (roll);
     addChildComponent (audioView);
     addChildComponent (inputMeter);
-    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl })
+    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl, &audioBpmControl })
         addChildComponent (control);
     // Over the piano roll
     for (auto* button : { &zoomOutButton, &zoomFitButton, &zoomInButton })
@@ -619,14 +646,16 @@ void ClipEditor::layoutOverlays()
     }
     generatorPanel.setVisible (generatorShown);
     const bool audio = audioMode();
-    auto audioControls = juce::Rectangle<int> (area.getX() + 8, area.getBottom() - 8 - 40, 4 * 150, 40);
-    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl })
+    auto audioControls = juce::Rectangle<int> (area.getX() + 8, area.getBottom() - 8 - 40, 5 * 150 + 100, 40);
+    for (auto* control : { &gainControl, &speedControl, &stretchControl, &pitchControl, &audioBpmControl })
     {
         control->setBounds (audioControls.removeFromLeft (150).reduced (3, 0));
         control->colour = ShepherdColours::trackColour (track);
         control->setVisible (audio);
         control->repaint();
     }
+    followTempoButton.setBounds (audioControls.removeFromLeft (100).reduced (3, 0));
+    followTempoButton.setVisible (audio);
     const bool noteSelected = selectedNote.isNotEmpty() && mode != Mode::generator && ! audio;
     auto controls = juce::Rectangle<int> (area.getX() + (int) roll.keyboardWidth() + 8, notesBottom - 8 - 40, 3 * 160, 40);
     for (auto* control : { &velocityControl, &chanceControl, &uTimeControl })
@@ -797,7 +826,17 @@ void ClipEditor::clipAction (const juce::String& action, juce::StringArray extra
         return;
     juce::StringArray parameters { tracks[(size_t) track].getProperty (ShepherdIDs::uuid).toString(), clip.getProperty (ShepherdIDs::uuid).toString() };
     parameters.addArray (extra);
-    sequencer.performAction (action, parameters);
+    const auto result = sequencer.performAction (action, parameters);
+    if (result.isError() && notify)
+        notify (result.error);
+}
+
+bool ClipEditor::refuseIfFrozen()
+{
+    if (! isFrozen())
+        return false;
+    if (notify) notify ("The clip is frozen: unfreeze it to change it");
+    return true;
 }
 
 void ClipEditor::editNote (const juce::String& uuid, juce::DynamicObject::Ptr properties)
@@ -928,6 +967,8 @@ void ClipEditor::toggleSelected (const juce::String& uuid)
 
 void ClipEditor::selectAllNotes()
 {
+    if (refuseIfFrozen())
+        return;
     juce::StringArray uuids;
     for (const auto& note : ClipInfo::getNoteEvents (clipState()))
         if (! stepsMode() || (note.midiNote >= stepBaseNote() && note.midiNote < stepBaseNote() + stepRows()))
@@ -1338,7 +1379,18 @@ void ClipEditor::update()
     lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
     lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
     deleteNoteButton.setEnabledLook (selectedNote.isNotEmpty());
-    freezeButton.setLabel (info.freezing ? "Freezing" : info.frozen ? "Unfreeze" : "Freeze");
+    // Frozen: with how much faster or slower than when frozen it plays (its audio stretched)
+    const auto frozenRatio = ClipInfo::ratioLabel (info.frozenTempoRatio (clipState()));
+    freezeButton.setLabel (info.freezing ? "Freezing" : info.frozen ? (frozenRatio.isEmpty() ? juce::String ("Unfreeze") : "Unfreeze\n" + frozenRatio) : "Freeze");
+    for (auto* button : { &recordButton, &quantizeButton, &doubleButton, &generateButton, &expressionButton, &lanesButton })
+        button->setEnabledLook (! info.frozen);
+    if (info.frozen && ! selectedNotes.isEmpty())
+    {
+        selectNote ({});  // Its notes can't be changed
+        return;
+    }
+    if (info.frozen && mode == Mode::generator)
+        setGeneratorShown (false);
     freezeButton.setLed (info.frozen ? ShepherdColours::frozen : ShepherdColours::control, info.freezing);
     freezeButton.setEnabledLook (info.frozen || ! info.isEmpty());
     clearButton.setLabel (selectedNotes.size() > 1 ? "Delete notes" : selectedNote.isNotEmpty() ? "Delete note" : "Clear");  // Delete: the selected notes, or all the clip
@@ -1349,6 +1401,13 @@ void ClipEditor::update()
     if (audio)
     {
         clearButton.setLabel ("Clear");
+        // Following the tempo: how much faster or slower than the audio's tempo it plays
+        const bool follow = clipState().getProperty (AudioClipIDs::audioFollowTempo, false);
+        const double audioBpm = clipState().getProperty (AudioClipIDs::audioBpm, 0.0);
+        const auto followRatio = follow && audioBpm > 0.0 ? ClipInfo::ratioLabel (info.tempo (clipState()) / audioBpm) : juce::String();
+        followTempoButton.setLabel ("Follow\ntempo" + (followRatio.isNotEmpty() ? " " + followRatio : juce::String()));
+        followTempoButton.setLed (follow ? colour.darker (0.3f) : ShepherdColours::control);
+        audioBpmControl.setAlpha (follow ? 1.0f : 0.5f);
         const bool loading = isAudioLoading != nullptr && isAudioLoading (track, scene);
         loadAudioButton.setLed (loading ? colour.darker (0.3f) : ShepherdColours::control, loading);
         // The input meter: only while the clip records or is armed
@@ -2034,7 +2093,8 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
     }
 
-    // The handle to change the length, at the top of the end line
+    // The handle to change the length, at the top of the end line (not for frozen clips)
+    if (! info.frozen)
     {
         const auto handle = lengthHandle();
         if (handle.getRight() > area.getX() && handle.getX() < area.getRight())
@@ -2113,6 +2173,24 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             g.setColour (ShepherdColours::white);
             g.fillRect (x - 1.0f, area.getY(), 2.0f, (float) getHeight());
         }
+    }
+
+    // Frozen: its tempo then, and how much faster or slower it plays now
+    if (info.frozen)
+    {
+        auto text = juce::String ("Frozen");
+        if (info.frozenBpm > 0.0)
+            text << " at " << juce::String (info.frozenBpm * 1.0, 1) << " BPM";
+        if (const auto ratio = ClipInfo::ratioLabel (info.frozenTempoRatio (owner.clipState())); ratio.isNotEmpty())
+            text << ", stretched to " << ratio;
+        text << ": unfreeze to edit";
+        g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+        const auto box = juce::Rectangle<float> ((float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 16.0f, 20.0f)
+                             .withPosition (area.getX() + 8.0f, area.getY() + 16.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (ShepherdColours::frozen);
+        g.drawText (text, box, juce::Justification::centred);
     }
 
     // Shift + drag: the rectangle that selects the notes
@@ -2198,8 +2276,10 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         owner.showPlayFromMenu (beatForX (e.position.x), localPointToGlobal (e.position).roundToInt());
         return;
     }
+    // A frozen clip: the view moves, and a long press shows Play from here (its notes can't be changed)
+    const bool frozen = owner.isFrozen();
     // The clip's length: its handle
-    if (lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
+    if (! frozen && lengthHandle().expanded (6.0f, 4.0f).contains (e.position))
     {
         drag = Drag::clipLength;
         lengthDragWasFit = owner.viewScale <= 0.0;
@@ -2208,7 +2288,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         return;
     }
     // The automation lane: move a point, or add one with a tap
-    if (const auto lane = owner.getShownLane(); lane.has_value() && laneArea().contains (e.position))
+    if (const auto lane = owner.getShownLane(); ! frozen && lane.has_value() && laneArea().contains (e.position))
     {
         dragCurve = ClipExpression::parse (lane->points);
         dragPoint = handleAt (dragCurve, e.position, [&] (const ClipExpression::Point& p) { return lanePosition (lane->controller, p); });
@@ -2219,7 +2299,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
         return;
     }
     // The expression of the selected note: move a point, or add one with a tap next to the note
-    if (editsExpression())
+    if (! frozen && editsExpression())
     {
         const auto note = owner.getNote (owner.selectedNote);
         dragCurve = ClipExpression::parse (note->expression[(size_t) owner.expressionDimension]);
@@ -2237,7 +2317,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
     }
     selectionBeforePress = owner.selectedNotes;
     juce::String pressedNote;
-    if (const auto* note = noteAt (e.position))
+    if (const auto* note = frozen ? nullptr : noteAt (e.position))
     {
         // Cmd or Shift + click: the note is added to the selection, or taken out of it
         if (e.mods.isCommandDown() || e.mods.isShiftDown())
@@ -2261,7 +2341,7 @@ void ClipEditor::PianoRoll::mouseDown (const juce::MouseEvent& e)
             owner.selectNote (note->uuid);
         dragNotes = owner.getSelectedNotes();
     }
-    else if (e.mods.isShiftDown() || e.mods.isCommandDown())
+    else if (! frozen && (e.mods.isShiftDown() || e.mods.isCommandDown()))
     {
         // Shift + drag on the empty area: a rectangle selects the notes (Cmd: added to the selection)
         drag = Drag::select;
@@ -2462,6 +2542,8 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
         }
         return;
     }
+    if (owner.isFrozen())
+        return;  // No notes added
     if (owner.stepsMode())
     {
         // As the piano roll: a tap on a note selects it (on the selected one: unselects it), a double tap removes it
@@ -2507,6 +2589,8 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
 
 void ClipEditor::PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (owner.isFrozen())
+        return;
     // Double tap on a point of the lane or of the selected note's expression: delete it
     if (const auto lane = owner.getShownLane(); lane.has_value() && laneArea().contains (e.position))
     {

@@ -34,6 +34,7 @@ struct FreesoundSound
     double duration = 0.0;
     juce::int64 filesize = 0;
     int channels = 0, samplerate = 0;
+    double bpm = 0.0;  // The tempo Freesound estimated (0 if none)
 
     static FreesoundSound fromJson (const juce::var& json);
     /** "CC0", "CC BY" or "CC BY-NC" (the license's short name). */
