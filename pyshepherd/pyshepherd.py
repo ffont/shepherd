@@ -565,7 +565,8 @@ class Session(BaseShepherdClass):
         return self._send_msg_to_app('/scene/copy', [scene_number], wait=wait)
 
     def scene_paste(self, scene_number, wait=True):
-        """Pastes the clips copied with scene_copy into a scene."""
+        """Pastes the clips copied with scene_copy into a scene. Clips that can't be pasted in their track (see
+        Clip.paste) are left as they are (ShepherdActionError, after pasting the others)."""
         return self._send_msg_to_app('/scene/paste', [scene_number], wait=wait)
 
     def set_master_gain(self, decibels, wait=True):
@@ -901,11 +902,13 @@ class Clip(BaseShepherdClass):
         return self._clip_action('/clip/copy', [], wait=wait)
 
     def paste(self, wait=True):
-        """Pastes the clip copied with copy into this one."""
+        """Pastes the clip copied with copy into this one. A note clip can't be pasted in an audio track, nor an audio
+        clip in another track (ShepherdActionError), except a frozen note clip: its frozen audio is pasted as an audio
+        clip (that follows the tempo). Empty clips are pasted anywhere."""
         return self._clip_action('/clip/paste', [], wait=wait)
 
     def copy_to(self, target_clip: Clip, wait=True):
-        """Copies this clip into another (of any track), without changing what is copied."""
+        """Copies this clip into another (of any track, as paste), without changing what is copied."""
         return self._clip_action('/clip/copyTo', [target_clip.track.uuid, target_clip.uuid], wait=wait)
 
     def add_automation_lane(self, controller, points, wait=True) -> Optional[SequenceEvent]:

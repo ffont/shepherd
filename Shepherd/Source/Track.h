@@ -77,6 +77,7 @@ public:
     void setSendMidiToOutputDevice (bool shouldSend) { sendMidiToOutputDevice = shouldSend; }
     /** Audio tracks: their clips record audio, not the MIDI input. */
     void setAudioTrack (bool isAudio) { audioTrack = isAudio; }
+    bool isAudioTrack() const { return audioTrack; }  // Message thread (it is set there)
 
     void clearMidiBuffers();
     juce::MidiBuffer* getLastSliceMidiBuffer();

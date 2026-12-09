@@ -610,17 +610,47 @@ Sequencer::CopiedClip Sequencer::copyOfClip (int trackIndex, int clipIndex)
     if (auto* clip = getClipAt (trackIndex, clipIndex)){
         copied.state = clip->state.createCopy();
         copied.trackUuid = tracks->objects[trackIndex]->getUUID();
+        copied.fromAudioTrack = tracks->objects[trackIndex]->isAudioTrack();
     }
     return copied;
 }
 
-void Sequencer::pasteClipCopy (const CopiedClip& copied, int trackIndex, int clipIndex)
+ActionResult Sequencer::pasteClipCopy (const CopiedClip& copied, int trackIndex, int clipIndex)
 {
     auto* clip = getClipAt (trackIndex, clipIndex);
     if (clip == nullptr || ! copied.state.isValid())
-        return;
+        return ActionResult::fail ("No clip to paste");
+    const bool toAudioTrack = tracks->objects[trackIndex]->isAudioTrack();
+    auto state = copied.state;
+    // An empty clip (no notes nor audio) is pasted anywhere
+    const bool empty = copied.state.getNumChildren() == 0 && copied.state.getProperty (AudioClipIDs::audioFile).toString().isEmpty()
+                       && copied.state.getProperty (ShepherdIDs::frozenAudioFile).toString().isEmpty();
+    if (empty) {}
+    else if (copied.fromAudioTrack && ! toAudioTrack)
+        return ActionResult::fail ("Audio clips can't be copied to note clips");
+    else if (! copied.fromAudioTrack && toAudioTrack)
+    {
+        // A frozen note clip: its frozen audio as an audio clip (the file copied to the audio folder), else nothing
+        const auto frozenName = copied.state.getProperty (ShepherdIDs::frozenAudioFile).toString();
+        const auto frozenFile = getDataLocation().getChildFile ("frozen").getChildFile (frozenName);
+        if (frozenName.isEmpty() || ! frozenFile.existsAsFile())
+            return ActionResult::fail ("Note clips can't be copied to audio clips");
+        const auto audioFile = getDataLocation().getChildFile ("audio").getChildFile (frozenName);
+        if (! audioFile.existsAsFile() && ! (audioFile.getParentDirectory().createDirectory() && frozenFile.copyFileTo (audioFile)))
+            return ActionResult::fail ("Couldn't copy the frozen audio");
+        const double multiplier = copied.state.getProperty (ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier);
+        const double bpm = copied.state.getProperty (ShepherdIDs::frozenBpm, musicalContext->getBpm() * multiplier);  // Clips frozen before frozenBpm: the tempo now
+        state = juce::ValueTree (ShepherdIDs::CLIP);
+        for (const auto& id : { ShepherdIDs::uuid, ShepherdIDs::name, ShepherdIDs::clipLengthInBeats, ShepherdIDs::bpmMultiplier, ShepherdIDs::currentQuantizationStep, ShepherdIDs::wrapEventsAcrossClipLoop })
+            if (copied.state.hasProperty (id))
+                state.setProperty (id, copied.state.getProperty (id), nullptr);
+        state.setProperty (AudioClipIDs::audioFile, frozenName, nullptr);
+        state.setProperty (AudioClipIDs::audioBpm, std::round (bpm * 100.0) / 100.0, nullptr);
+        state.setProperty (AudioClipIDs::audioFollowTempo, true, nullptr);
+    }
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-    clip->pasteFromClipState (copied.state, copied.trackUuid == tracks->objects[trackIndex]->getUUID());
+    clip->pasteFromClipState (state, copied.trackUuid == tracks->objects[trackIndex]->getUUID());
+    return ActionResult::ok();
 }
 
 void Sequencer::copyClip (int trackIndex, int clipIndex)
@@ -629,16 +659,16 @@ void Sequencer::copyClip (int trackIndex, int clipIndex)
     copiedClip = copyOfClip (trackIndex, clipIndex);
 }
 
-void Sequencer::pasteClip (int trackIndex, int clipIndex)
+ActionResult Sequencer::pasteClip (int trackIndex, int clipIndex)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    pasteClipCopy (copiedClip, trackIndex, clipIndex);
+    return pasteClipCopy (copiedClip, trackIndex, clipIndex);
 }
 
-void Sequencer::copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex)
+ActionResult Sequencer::copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    pasteClipCopy (copyOfClip (fromTrackIndex, fromClipIndex), toTrackIndex, toClipIndex);
+    return pasteClipCopy (copyOfClip (fromTrackIndex, fromClipIndex), toTrackIndex, toClipIndex);
 }
 
 void Sequencer::copySceneClips (int sceneIndex)
@@ -651,11 +681,24 @@ void Sequencer::copySceneClips (int sceneIndex)
         copiedSceneClips.push_back (copyOfClip (t, sceneIndex));
 }
 
-void Sequencer::pasteSceneClips (int sceneIndex)
+ActionResult Sequencer::pasteSceneClips (int sceneIndex)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    juce::StringArray notPasted;
+    juce::String reason;
     for (int t = 0; t < (int) copiedSceneClips.size(); ++t)
-        pasteClipCopy (copiedSceneClips[(size_t) t], t, sceneIndex);
+    {
+        const auto result = pasteClipCopy (copiedSceneClips[(size_t) t], t, sceneIndex);
+        if (result.isError() && copiedSceneClips[(size_t) t].state.isValid())
+        {
+            notPasted.add (juce::String (t + 1));
+            reason = result.error;
+        }
+    }
+    if (notPasted.isEmpty())
+        return ActionResult::ok();
+    return ActionResult::fail ((notPasted.size() == 1 ? "Track " : "Tracks ") + notPasted.joinIntoString (", ")
+                               + " not pasted: " + reason.substring (0, 1).toLowerCase() + reason.substring (1));
 }
 
 Clip* Sequencer::getClipAt (int trackIndex, int clipIndex)
@@ -2148,7 +2191,8 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
             copySceneClips(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_PASTE){
             if (!hasCopiedSceneClips()) return ActionResult::fail("No scene was copied");
-            pasteSceneClips(sceneNum);
+            const auto result = pasteSceneClips(sceneNum);
+            if (result.isError()) return result;
         } else {
             return ActionResult::fail("Unknown action: " + action);
         }
@@ -2444,7 +2488,8 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         if (!hasCopiedClip()) return ActionResult::fail("No clip was copied");
         if (clip->isRecording() || clip->isCuedToStartRecording()) return ActionResult::fail("Can't paste into a clip that records");
         const int t = getTrackIndexWithUUID(trackUUID);
-        pasteClip(t, getClipIndexWithUUID(t, clipUUID));
+        const auto result = pasteClip(t, getClipIndexWithUUID(t, clipUUID));
+        if (result.isError()) return result;
     } else if (action == ACTION_ADDRESS_CLIP_COPY_TO){
         if (!needs(4)) return ActionResult::fail("Missing the target track and clip");
         const int toTrack = getTrackIndexWithUUID(parameters[2]);
@@ -2454,7 +2499,8 @@ ActionResult Sequencer::processClipAction (const juce::String& action, const juc
         auto* target = getClipAt(toTrack, toClip);
         if (target->isRecording() || target->isCuedToStartRecording()) return ActionResult::fail("Can't copy into a clip that records");
         const int t = getTrackIndexWithUUID(trackUUID);
-        copyClipTo(t, getClipIndexWithUUID(t, clipUUID), toTrack, toClip);
+        const auto result = copyClipTo(t, getClipIndexWithUUID(t, clipUUID), toTrack, toClip);
+        if (result.isError()) return result;
     } else if (action == ACTION_ADDRESS_CLIP_QUANTIZE){
         if (!needs(3)) return ActionResult::fail("Missing the quantization step");
         double quantizationStep = (double)parameters[2].getFloatValue();

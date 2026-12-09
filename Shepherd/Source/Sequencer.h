@@ -216,16 +216,19 @@ public:
     /** The clip of a track (message thread; nullptr if there is none). */
     Clip* getClipAt (int trackIndex, int clipIndex);
     /** Copy and paste of clips (message thread). The copied clip (a copy of it as it was) replaces the one where it is
-        pasted; its frozen audio is pasted only in the same track (in another track it is pasted as a normal clip). The
-        clips of a scene are copied and pasted the same way, each in its track (not the scene's name). */
+        pasted; its frozen audio is pasted only in the same track (in another track it is pasted as a normal clip). A
+        note clip can't be pasted in an audio track, nor an audio clip in another track (they fail, changing nothing),
+        except a frozen note clip: its frozen audio is pasted in the audio track as an audio clip (that follows the
+        tempo). The clips of a scene are copied and pasted the same way, each in its track (not the scene's name; those
+        that can't be pasted are left as they are, and it fails saying so). */
     void copyClip (int trackIndex, int clipIndex);
     bool hasCopiedClip() const { return copiedClip.state.isValid(); }
-    void pasteClip (int trackIndex, int clipIndex);
+    ActionResult pasteClip (int trackIndex, int clipIndex);
     /** A copy of a clip in another (as copy and paste, without changing what is copied). */
-    void copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex);
+    ActionResult copyClipTo (int fromTrackIndex, int fromClipIndex, int toTrackIndex, int toClipIndex);
     void copySceneClips (int sceneIndex);
     bool hasCopiedSceneClips() const { return ! copiedSceneClips.empty(); }
-    void pasteSceneClips (int sceneIndex);
+    ActionResult pasteSceneClips (int sceneIndex);
     /** For the audio engine of the native app (audio thread, holding the engine lock): the metronome ticks of the last
         slice (note ons, the high note on the first beat of the bar), also during the count in. */
     const juce::MidiBuffer& getLastSliceMetronomeMidiBuffer() const { return midiMetronomeMessages; }
@@ -433,11 +436,11 @@ private:
     juce::String readLastSessionName();
 
     // Copied clips (see copyClip)
-    struct CopiedClip { juce::ValueTree state; juce::String trackUuid; };
+    struct CopiedClip { juce::ValueTree state; juce::String trackUuid; bool fromAudioTrack = false; };
     CopiedClip copiedClip;
     std::vector<CopiedClip> copiedSceneClips;  // By track index
     CopiedClip copyOfClip (int trackIndex, int clipIndex);
-    void pasteClipCopy (const CopiedClip& copied, int trackIndex, int clipIndex);
+    ActionResult pasteClipCopy (const CopiedClip& copied, int trackIndex, int clipIndex);
 
     // Scenes
     void playScene(int sceneN);

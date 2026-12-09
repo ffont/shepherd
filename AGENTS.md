@@ -103,6 +103,9 @@ STATE (settings)
   background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
+- Clips are pasted (`/clip/paste`, `/clip/copyTo`, `/scene/paste`) only into tracks of their kind: a note clip in an
+  audio track or an audio clip in another track fails (the UI shows the error), except a frozen note clip, whose
+  frozen audio becomes an audio clip (`Sequencer::pasteClipCopy`).
 - Session edits are undoable (snapshots, `Sequencer::commitSessionEdit`); volatile properties (playback, recording,
   plugin states) are left out (`isVolatileProperty`).
 - Note expression (`Expression.h`): `pressure`, `slide` and `glide` curves on notes as `time:value` points; lanes are
