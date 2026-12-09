@@ -5,10 +5,11 @@ iPad**. I built it to learn how sequencers
 work and to have an open, hackable environment to experiment with music sequencing. It works in an Ableton Live-like
 style: a session is a grid of clips (tracks in columns, scenes in rows) that you trigger, record, edit and play
 together, sending MIDI to your hardware synths or playing instrument plugins, and its interface follows the one
-I designed for **Ableton's Push 2**.
+I designed for **Ableton's Push 2**. Shepherd works with a **Push 2 or Push 3 as a controller** (pads, buttons,
+encoders and its display), both from the desktop app and from the iPad.
 
 Shepherd started as a backend running on a Raspberry Pi with a Python controller for the Push 2. It is now a native
-app with its own UI, which also drives the Push 2 directly (see [legacy](#legacy)).
+app with its own UI, which also drives the Push directly (see [legacy](#legacy)).
 
 Shepherd is work in progress and will most likely never be finished. It is developed by
 [Rita & Aurora](https://ritaandaurora.github.io/) and released under the **MIT** license (see [License](#license)).
@@ -39,7 +40,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   the silent ones).
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
-- **Ableton Push 2 or Push 3** as a controller: pads, buttons, encoders and its display (see below).
+- **Ableton Push 2 or Push 3** as a controller, on desktop and iPad: pads, buttons, encoders and its display (see
+  [below](#using-a-push-2-or-push-3-as-a-controller)).
 
 
 ## Screenshots
