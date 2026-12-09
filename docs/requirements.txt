@@ -1,0 +1,4 @@
+# The API documentation site (mkdocs.yml): pip install -r docs/requirements.txt, then mkdocs serve
+mkdocs-material>=9.5
+mkdocstrings[python]>=0.26
+ruff  # Formats the signatures in the Python reference

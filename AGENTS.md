@@ -46,7 +46,7 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
 pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests) and examples
 legacy/                    The old README and the Python Push 2 controller (no longer maintained)
-docs/                      Screenshots (docs/app: the app)
+docs/                      The API documentation site (MkDocs, mkdocs.yml; GitHub Pages) and screenshots (docs/app)
 ```
 
 ## Building
@@ -205,6 +205,18 @@ They build pyshepherd's objects from a fixture state, apply updates in the backe
 messages it sends against the addresses in `defines_shepherd.h`. The tests in `test_live.py` run against a running
 Shepherd (e.g. started with `SHEPHERD_DEBUG_DEMO=1`; `SHEPHERD_WS_PORT` sets the port, default 8126) and are skipped if
 none is running; they change the session and put it back.
+
+## API documentation
+
+The site at https://ffont.github.io/shepherd/ is built from `docs/` with MkDocs (`mkdocs.yml`; the Python reference
+comes from pyshepherd's docstrings) by the "API documentation" workflow (`.github/workflows/docs.yml`) on pushes to
+main that change the docs, pyshepherd or `defines_shepherd.h`. A new action goes in `docs/reference/actions.md`
+(`pyshepherd/tests/test_docs.py` fails otherwise), and the guides should show new features. To preview it:
+
+```bash
+pip install -r docs/requirements.txt
+mkdocs serve            # http://127.0.0.1:8000/shepherd/
+```
 
 ## Licenses
 

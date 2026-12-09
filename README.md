@@ -160,7 +160,8 @@ did. These are screenshots of the earlier Python controller with a real Push 2, 
 ## Controlling Shepherd from Python
 
 [pyshepherd](pyshepherd) is a Python package to write scripts that control Shepherd (play clips, edit their notes,
-follow its state) through a WebSocket connection. Each running Shepherd listens for these connections on its own port
+follow its state) through a WebSocket connection. **The [API documentation](https://ffont.github.io/shepherd/)** has
+guides, the Python reference, every action, and the WebSocket protocol (for clients in other languages). Each running Shepherd listens for these connections on its own port
 (8126, or the next free one if another instance uses it). The About panel (tap the logo) shows its address, e.g.
 `ws://localhost:8126/shepherd_coms/`. Only scripts on the same machine can connect, unless you allow other devices
 there (Other devices: allowed): then the address has the machine's IP address, to control Shepherd (on a Mac or an
@@ -202,7 +203,7 @@ Shepherd's reply: when it returns, the local state already shows the change (met
 it), and a failed action raises `ShepherdActionError` (`TimeoutError` without a reply in time). `wait=False` sends
 without waiting, e.g. for a parameter moved many times a second. After `Session.new` or `Session.load` (which return
 the new session) the objects of the old session raise `StaleObjectError`. To follow the state, override
-`on_state_update_received(update)`; its calls don't wait. See the docstrings in [pyshepherd.py](pyshepherd/pyshepherd.py)
+`on_state_update_received(update)`; its calls don't wait. See the [API documentation](https://ffont.github.io/shepherd/)
 for what else it can do, [api_examples.py](pyshepherd/examples/api_examples.py) for longer examples (devices, a session
 with instruments and effects, clips), and [AGENTS.md](AGENTS.md) for its tests.
 

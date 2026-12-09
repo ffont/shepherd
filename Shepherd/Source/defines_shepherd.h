@@ -93,10 +93,10 @@
 #define ACTION_ADDRESS_DEVICE_SEND_MIDI "/device/sendMidi"
 #define ACTION_ADDRESS_DEVICE_SET_NOTES_MAPPING "/device/setNotesMapping"
 #define ACTION_ADDRESS_DEVICE_SET_CC_MAPPING "/device/setCCMapping"
-#define ACTION_ADDRESS_DEVICE_SET_HARDWARE_DEVICES "/device/setHardwareDevices"   // Devices JSON, renamed short names JSON
+#define ACTION_ADDRESS_DEVICE_SET_HARDWARE_DEVICES "/device/setHardwareDevices"   // {"devices": [...], "renamed": {old: new}} (or the list)
 #define ACTION_ADDRESS_DEVICE_SET_MPE "/device/setMpe"
 #define ACTION_ADDRESS_DEVICE_SET_DEFINITION_CHOICE "/device/setDefinitionChoice" // Device, definition ("" for none)
-#define ACTION_ADDRESS_DEVICE_SAVE_DEFINITION "/device/saveDefinition"           // Definition JSON, name
+#define ACTION_ADDRESS_DEVICE_SAVE_DEFINITION "/device/saveDefinition"           // Name, definition JSON; result: definition
 
 #define ACTION_ADDRESS_RECORDING "/recording"
 #define ACTION_ADDRESS_RECORDING_ARM "/recording/arm"                      // 1 or 0 (see SessionRecorder)

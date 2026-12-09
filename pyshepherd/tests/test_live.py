@@ -335,10 +335,12 @@ def test_session_recording(live, tmp_path):
         live.wait_for(lambda: time.time() > started + 1.5, what='a moment of recording')
         session.stop()
         live.wait_for(lambda: state.get_session_recording()['status'] == 'armed', timeout=10, what='armed again')
-        live.wait_for(lambda: state.get_session_recording()['last_files'], timeout=10, what='the files')
+        live.wait_for(lambda: state.get_session_recording()['last_files'] != before['last_files'], timeout=10,
+                      what='the files')
         files = state.get_session_recording()['last_files']
         assert len(files) == 1 + len(session.tracks)
-        assert all(os.path.dirname(f) == str(tmp_path) and f.endswith('.wav') and os.path.getsize(f) > 1000 for f in files)
+        for f in files:
+            assert os.path.dirname(f) == str(tmp_path) and f.endswith('.wav') and os.path.getsize(f) > 1000, (f, str(tmp_path))
         assert os.path.basename(files[1]).startswith(os.path.basename(files[0])[:-4] + '-')
         # Disarmed: the files made ready for the next recording are gone
         state.set_session_recording_armed(False)

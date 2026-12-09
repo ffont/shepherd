@@ -145,6 +145,8 @@ def backend_value_to_python_value(attr_raw_name, value):
     """The value of a property (a string in the backend's state) as its type (str for properties not in
     parameters_data)."""
     attr_type = get_attr_type(attr_raw_name)
+    if value == '' and attr_type in (float, int):
+        return attr_type(0)  # A number cleared (e.g. frozenBpm when the clip is unfrozen)
     try:
         if attr_type == float:
             return float(value)
@@ -268,6 +270,9 @@ class InfoNode(BaseShepherdClass):
 
 
 class State(BaseShepherdClass):
+    """Shepherd's state: the hardware devices, the loaded session (session) and the read-only nodes of what can be
+    chosen (audio devices, MIDI ports, device definitions, plugins, the session recording). It is kept in sync with
+    Shepherd: ShepherdBackendControllerApp.state."""
     hardware_devices: List[HardwareDevice] = []
     session: Optional[Session] = None
     info_nodes: dict = {}  # The read-only nodes (InfoNode) by type
@@ -401,6 +406,7 @@ class State(BaseShepherdClass):
                                  if hardware_device.uuid != hardware_device_uuid]
 
     def render(self, include_attributes=False):
+        """The state as an indented text (for debugging): the session's tracks, clips and events, and the devices."""
         text = 'SHEPHERD BACKEND STATE\n'
         if include_attributes:
             text += self.render_object_attributes()
@@ -440,9 +446,11 @@ class State(BaseShepherdClass):
         return text
 
     def send_controller_ready_message_to_backend(self):
+        """Tells Shepherd a controller has started (it connects to the MIDI inputs again)."""
         self._send_msg_to_app('/shepherdControllerReady', [], wait=False)
 
     def get_input_hardware_device_by_name(self, hardware_device_name):
+        """The input hardware device with that name or short name, or None."""
         for hardware_device in self.hardware_devices:
             if hardware_device.name == hardware_device_name or hardware_device.short_name == hardware_device_name \
                     and hardware_device.type == 0:
@@ -450,6 +458,7 @@ class State(BaseShepherdClass):
         return None
 
     def get_output_hardware_device_by_name(self, hardware_device_name) -> Optional[HardwareDevice]:
+        """The output hardware device with that name or short name, or None."""
         for hardware_device in self.hardware_devices:
             if hardware_device.name == hardware_device_name or hardware_device.short_name == hardware_device_name \
                     and hardware_device.type == 1:
@@ -457,13 +466,17 @@ class State(BaseShepherdClass):
         return None
     
     def get_available_output_hardware_device_names(self) -> List[str]:
+        """The short names of the output hardware devices (what Track.set_output_hardware_device takes)."""
         return [device.short_name for device in self.hardware_devices if device.is_type_output()]
 
     def toggle_shepherd_backend_debug_synth(self, wait=True):
+        """Turns the backend's internal debug synth on or off (builds without the native UI)."""
         return self._send_msg_to_app('/settings/debugSynthOnOff', [], wait=wait)
 
 
 class Session(BaseShepherdClass):
+    """The loaded session: its tracks (each with a clip per scene), tempo, meter, scenes and transport. Scenes are
+    numbered from 0 (scene_number) and are the clips at the same index in every track."""
     tracks: List[Track] = []
 
     bar_count: int
@@ -484,6 +497,7 @@ class Session(BaseShepherdClass):
 
     @property
     def state(self) -> State:
+        """The State the session belongs to."""
         return self._parent
 
     def __init__(self, *args, **kwargs):
@@ -503,6 +517,7 @@ class Session(BaseShepherdClass):
         self.tracks = [track for track in self.tracks if track.uuid != track_uuid]
 
     def get_track_by_idx(self, track_idx=None) -> Optional[Track]:
+        """The track at that index (from 0), or None."""
         try:
             return self.tracks[track_idx]
         except Exception as e:
@@ -511,6 +526,7 @@ class Session(BaseShepherdClass):
         return None
 
     def get_clip_by_idx(self, track_idx=None, clip_idx=None) -> Optional[Clip]:
+        """The clip of a track (index from 0) at a scene (index from 0), or None."""
         try:
             return self.tracks[track_idx].clips[clip_idx]
         except Exception as e:
@@ -534,6 +550,8 @@ class Session(BaseShepherdClass):
         return self.shepherd_backend_interface.wait_for_session(result)
 
     def scene_play(self, scene_number, wait=True):
+        """Plays the clips of a scene (and stops the other clips of their tracks), at the next bar if the transport
+        plays. If the scene has a length, the next scene plays after it."""
         return self._send_msg_to_app('/scene/play', [scene_number], wait=wait)
 
     def scene_duplicate(self, scene_number, wait=True):
@@ -573,31 +591,40 @@ class Session(BaseShepherdClass):
             return []
 
     def get_scene_length(self, scene_number) -> float:
+        """A scene's length in beats (0: none, it plays until another scene plays)."""
         lengths = self.get_scene_lengths()
         return lengths[scene_number] if 0 <= scene_number < len(lengths) else 0.0
 
     def play_stop(self, wait=True):
+        """Starts the transport, or stops it if it is playing."""
         return self._send_msg_to_app('/transport/playStop', [], wait=wait)
 
     def play(self, wait=True):
+        """Starts the transport (the playing clips and those cued to play start)."""
         return self._send_msg_to_app('/transport/play', [], wait=wait)
 
     def stop(self, wait=True):
+        """Stops the transport."""
         return self._send_msg_to_app('/transport/stop', [], wait=wait)
 
     def metronome_on_off(self, wait=True):
+        """Turns the metronome on or off."""
         return self._send_msg_to_app('/metronome/onOff', [], wait=wait)
 
     def set_bpm(self, new_bpm, wait=True):
+        """Sets the tempo (beats per minute)."""
         return self._send_msg_to_app('/transport/setBpm', [new_bpm], wait=wait)
     
     def set_meter(self, new_meter, wait=True):
+        """Sets the meter (beats per bar; not during the count in)."""
         return self._send_msg_to_app('/transport/setMeter', [new_meter], wait=wait)
 
     def set_fix_length_recording_bars(self, new_fixed_length_recording_bars, wait=True):
+        """The length (bars) of the clips recorded from empty (0: they record until stopped)."""
         return self._send_msg_to_app('/settings/fixedLength', [new_fixed_length_recording_bars], wait=wait)
 
     def set_fixed_velocity(self, velocity, wait=True):
+        """The velocity (1-127) of the notes recorded or played from the inputs, -1 for their own."""
         return self._send_msg_to_app('/settings/fixedVelocity', [velocity], wait=wait)
 
     def undo(self, wait=True) -> Optional[bool]:
@@ -606,6 +633,7 @@ class Session(BaseShepherdClass):
         return None if result is None else bool(result.get('done'))
 
     def redo(self, wait=True) -> Optional[bool]:
+        """Redoes the last undone edit of the session; returns whether there was one (None with wait=False)."""
         result = self._send_msg_to_app('/session/redo', [], wait=wait)
         return None if result is None else bool(result.get('done'))
 
@@ -637,13 +665,17 @@ class Session(BaseShepherdClass):
         return self._send_msg_to_app('/scene/paste', [scene_number], wait=wait)
 
     def set_master_gain(self, decibels, wait=True):
+        """The master volume (dB)."""
         return self._send_msg_to_app('/session/setMasterGain', [decibels], wait=wait)
 
     def set_record_automation_on_off(self, wait=True):
+        """Turns on or off the recording of parameter changes (knobs) as automation in the clips that record."""
         return self._send_msg_to_app('/settings/toggleRecordAutomation', [], wait=wait)
         
 
 class Track(BaseShepherdClass):
+    """A track of the session: its clips (one per scene), its MIDI output device, and its audio (audio: the
+    instrument, mixer and effects)."""
     clips: List[Clip] = []
     audio: Optional[TrackAudio] = None  # The track's audio settings (instrument, gain, effects...)
 
@@ -652,7 +684,8 @@ class Track(BaseShepherdClass):
     output_hardware_device_name: str
 
     @property
-    def session(self) -> Session():
+    def session(self) -> Session:
+        """The Session the track belongs to."""
         return self._parent
     
     def __init__(self, *args, **kwargs):
@@ -672,18 +705,23 @@ class Track(BaseShepherdClass):
         self.clips = [clip for clip in self.clips if clip.uuid != clip_uuid]
 
     def get_output_hardware_device(self) -> Optional[HardwareDevice]:
+        """The track's output hardware device (where its MIDI goes), or None."""
         return self.session.state.get_output_hardware_device_by_name(self.output_hardware_device_name)
 
     def set_input_monitoring(self, enabled, wait=True):
+        """Whether the notes played on the inputs go to the track's instrument or device (as for the selected track)."""
         return self._send_msg_to_app('/track/setInputMonitoring', [self.uuid, 1 if enabled else 0], wait=wait)
 
     def set_active_ui_notes_monitoring(self, wait=True):
+        """Makes the track the one whose notes a controller shows as being played."""
         return self._send_msg_to_app('/track/setActiveUiNotesMonitoringTrack', [self.uuid], wait=wait)
 
     def set_output_hardware_device(self, device_name, wait=True):
+        """Sends the track's MIDI to an output hardware device (its short name; '' for none)."""
         return self._send_msg_to_app('/track/setOutputHardwareDevice', [self.uuid, device_name], wait=wait)
 
     def set_name(self, name, wait=True):
+        """Renames the track."""
         return self._send_msg_to_app('/track/setName', [self.uuid, name], wait=wait)
 
     def set_keyboard_layout(self, layout, wait=True):
@@ -714,6 +752,7 @@ class Track(BaseShepherdClass):
         return self._track_action('/track/setInstrumentMpe', [1 if enabled else 0], wait=wait)
 
     def set_gain(self, decibels, wait=True):
+        """The track's volume (dB)."""
         return self._track_action('/track/setGain', [decibels], wait=wait)
 
     def set_pan(self, pan, wait=True):
@@ -721,9 +760,11 @@ class Track(BaseShepherdClass):
         return self._track_action('/track/setPan', [pan], wait=wait)
 
     def set_mute(self, muted, wait=True):
+        """Mutes or unmutes the track."""
         return self._track_action('/track/setMute', [1 if muted else 0], wait=wait)
 
     def set_solo(self, soloed, wait=True):
+        """Solos the track (only the soloed tracks are heard) or unsolos it."""
         return self._track_action('/track/setSolo', [1 if soloed else 0], wait=wait)
 
     def set_parameter(self, controller, value, wait=True):
@@ -766,6 +807,8 @@ class Track(BaseShepherdClass):
 
 
 class Clip(BaseShepherdClass):
+    """A clip: a slot of a track at a scene. It plays a sequence of events (notes, MIDI messages, automation lanes)
+    looped at its length, or, in audio tracks, an audio file. sequence_events are its events."""
     sequence_events: List[SequenceEvent] = []
     step_row_lengths: List[StepRowLength] = []  # Polymeter: the rows with a length of their own
 
@@ -805,7 +848,8 @@ class Clip(BaseShepherdClass):
     wrap_events_across_clip_loop: bool
 
     @property
-    def track(self) -> Track():
+    def track(self) -> Track:
+        """The Track the clip belongs to."""
         return self._parent
 
     def __init__(self, *args, **kwargs):
@@ -851,6 +895,9 @@ class Clip(BaseShepherdClass):
                                 if sequence_event.uuid != sequence_event_uuid]
 
     def get_status(self) -> str:
+        """The clip's status in short: '<play><record><empty>|<length>|<quantization>', with play p (playing), s
+        (stopped), c (cued to play) or C (cued to stop), record r (recording), n (not), w (cued to record) or W (cued
+        to stop recording), and empty E (empty) or e (not empty)."""
         CLIP_STATUS_PLAYING = "p"
         CLIP_STATUS_STOPPED = "s"
         CLIP_STATUS_CUED_TO_PLAY = "c"
@@ -887,18 +934,23 @@ class Clip(BaseShepherdClass):
         return f'{play_status}{record_status}{empty_status}|{self.clip_length_in_beats:.3f}|{self.current_quantization_step}'
 
     def is_empty(self):
+        """Whether the clip has no length (nothing recorded or written)."""
         return 'E' in self.get_status()
 
     def is_audio_clip(self):
+        """Whether the clip plays an audio file."""
         return bool(getattr(self, 'audio_file', ''))
 
     def is_frozen(self):
+        """Whether the clip is frozen (it plays its frozen audio, see freeze)."""
         return bool(getattr(self, 'frozen_audio_file', ''))
 
     def play_stop(self, wait=True):
+        """Plays the clip, or stops it if it plays (cued to the next bar if the transport plays)."""
         return self._send_msg_to_app('/clip/playStop', [self.track.uuid, self.uuid], wait=wait)
 
     def play(self, wait=True):
+        """Plays the clip (at the next bar if the transport plays; the other clips of the track stop)."""
         return self._send_msg_to_app('/clip/play', [self.track.uuid, self.uuid], wait=wait)
 
     def play_from(self, position, wait=True):
@@ -907,12 +959,15 @@ class Clip(BaseShepherdClass):
         return self._send_msg_to_app('/clip/playFrom', [self.track.uuid, self.uuid, position], wait=wait)
 
     def stop(self, wait=True):
+        """Stops the clip (at the next bar if the transport plays)."""
         return self._send_msg_to_app('/clip/stop', [self.track.uuid, self.uuid], wait=wait)
     
     def record_on_off(self, wait=True):
+        """Starts recording into the clip (from the inputs or, in audio tracks, the audio input), or stops it."""
         return self._send_msg_to_app('/clip/recordOnOff', [self.track.uuid, self.uuid], wait=wait)
 
     def clear(self, wait=True):
+        """Removes the clip's events (or audio) and its length."""
         return self._send_msg_to_app('/clip/clear', [self.track.uuid, self.uuid], wait=wait)
 
     def double(self, wait=True):
@@ -920,15 +975,21 @@ class Clip(BaseShepherdClass):
         return self._send_msg_to_app('/clip/double', [self.track.uuid, self.uuid], wait=wait)
 
     def quantize(self, quantization_step, wait=True):
+        """Plays the notes quantized to a step (in beats, e.g. 0.25 for sixteenths; 0 for none). The notes keep
+        their times: it can be changed or undone later."""
         return self._send_msg_to_app('/clip/quantize', [self.track.uuid, self.uuid, quantization_step], wait=wait)
 
     def undo(self, wait=True):
+        """Undoes the clip's last recording or change of its notes and length (its own history; see Session.undo for
+        the session's)."""
         return self._send_msg_to_app('/clip/undo', [self.track.uuid, self.uuid], wait=wait)
 
     def set_length(self, new_length, wait=True):
+        """Sets the clip's length (beats)."""
         return self._send_msg_to_app('/clip/setLength', [self.track.uuid, self.uuid, new_length], wait=wait)
 
     def set_bpm_multiplier(self, new_bpm_multiplier, wait=True):
+        """Plays the clip faster or slower than the session's tempo (2: twice as fast)."""
         return self._send_msg_to_app('/clip/setBpmMultiplier', [self.track.uuid, self.uuid, new_bpm_multiplier], wait=wait)
 
     def _clip_action(self, address, values, wait=True, timeout=None):
@@ -947,6 +1008,7 @@ class Clip(BaseShepherdClass):
         return self._clip_action('/clip/unfreeze', [], wait=wait)
 
     def cancel_freeze(self, wait=True):
+        """Stops a freeze in progress (the clip keeps playing its MIDI)."""
         return self._clip_action('/clip/cancelFreeze', [], wait=wait)
 
     def load_audio_file(self, path, attribution=None, wait=True):
@@ -985,15 +1047,19 @@ class Clip(BaseShepherdClass):
         return self.set_property('editorView', 'steps' if steps else 'roll', wait=wait)
 
     def set_step_rows(self, rows, wait=True):
+        """The number of rows (notes) of the step sequencer."""
         return self.set_property('stepRows', rows, wait=wait)
 
     def set_step_base_note(self, note, wait=True):
+        """The MIDI note of the step sequencer's lowest row."""
         return self.set_property('stepBaseNote', note, wait=wait)
 
     def set_step_size(self, beats, wait=True):
+        """The length of a step of the step sequencer (beats, e.g. 0.25)."""
         return self.set_property('stepSize', beats, wait=wait)
 
     def set_step_drum_names(self, enabled, wait=True):
+        """Whether the step sequencer names its rows as General MIDI drums."""
         return self.set_property('stepDrumNames', bool(enabled), wait=wait)
 
     def set_polymeter(self, on, wait=True):
@@ -1065,6 +1131,7 @@ class Clip(BaseShepherdClass):
         return self._send_msg_to_app("/clip/editSequence", [self.track.uuid, self.uuid, json.dumps(edit_sequence_data)], wait=wait)
 
     def remove_sequence_event(self, event_uuid, wait=True):
+        """Removes an event (by its uuid)."""
         return self.edit_sequence({
             'action': 'removeEvent',
             'eventUUID': event_uuid, 
@@ -1095,6 +1162,7 @@ class Clip(BaseShepherdClass):
         return self._element_from_result(result, 'event')
 
     def add_sequence_midi_event(self, eventMidiBytes, timestamp, wait=True) -> Optional[SequenceEvent]:
+        """Adds a MIDI message (its bytes as a text, e.g. '176,74,100') at a time (beats); returns the new event."""
         result = self.edit_sequence({
             'action': 'addEvent',
             'eventData': {
@@ -1107,6 +1175,8 @@ class Clip(BaseShepherdClass):
 
     def edit_sequence_event(self, event_uuid, midi_note=None, midi_velocity=None, timestamp=None, duration=None,
                             midi_bytes=None, utime=None, chance=None, wait=True):
+        """Changes an event's properties (only those given): a note's midi_note, midi_velocity (0..1), timestamp,
+        duration, utime and chance (0..1), or a MIDI event's timestamp, utime and midi_bytes."""
         event_data = {}
         if midi_note is not None:
             event_data['midiNote'] = midi_note
@@ -1138,11 +1208,14 @@ class StepRowLength(BaseShepherdClass):
 
     @property
     def clip(self) -> Clip:
+        """The Clip the row belongs to."""
         return self._parent
 
 
 class SequenceEvent(BaseShepherdClass):
 
+    """An event of a clip: a note (type 1), a MIDI message (type 0) or an automation lane (type 2). Times are in
+    beats from the start of the clip. utime: a small offset (in beats) from the timestamp, to play it off the grid."""
     chance: float
     duration: float
     midi_bytes: str
@@ -1156,36 +1229,46 @@ class SequenceEvent(BaseShepherdClass):
 
     @property
     def clip(self) -> Clip:
+        """The Clip the event belongs to."""
         return self._parent
 
     def is_type_note(self):
+        """Whether the event is a note."""
         return self.type == 1
 
     def is_type_midi(self):
+        """Whether the event is a MIDI message."""
         return self.type == 0
 
     def is_type_automation(self):
+        """Whether the event is an automation lane."""
         return self.type == 2
 
     def set_timestamp(self, timestamp, wait=True):
+        """Moves the event (beats from the start of the clip)."""
         return self.clip.edit_sequence_event(self.uuid, timestamp=timestamp, wait=wait)
 
     def set_utime(self, utime, wait=True):
+        """The event's offset from its timestamp (beats)."""
         return self.clip.edit_sequence_event(self.uuid, utime=utime, wait=wait)
 
     def set_midi_note(self, midi_note, wait=True):
+        """A note's MIDI note (0-127)."""
         if self.is_type_note():
             return self.clip.edit_sequence_event(self.uuid, midi_note=midi_note, wait=wait)
 
     def set_midi_velocity(self, midi_velocity, wait=True):
+        """A note's velocity (0..1)."""
         if self.is_type_note():
             return self.clip.edit_sequence_event(self.uuid, midi_velocity=midi_velocity, wait=wait)
 
     def set_duration(self, duration, wait=True):
+        """A note's duration (beats)."""
         if self.is_type_note():
             return self.clip.edit_sequence_event(self.uuid, duration=duration, wait=wait)
 
     def set_chance(self, chance, wait=True):
+        """The probability (0..1) that a note plays each time."""
         if self.is_type_note():
             return self.clip.edit_sequence_event(self.uuid, chance=chance, wait=wait)
 
@@ -1206,6 +1289,7 @@ class SequenceEvent(BaseShepherdClass):
         return [tuple(float(x) for x in point.split(':')) for point in str(text).split() if ':' in point]
 
     def set_midibytes(self, midi_bytes, wait=True):
+        """A MIDI event's bytes, as a text (e.g. '176,74,100')."""
         if self.is_type_midi():
             return self.clip.edit_sequence_event(self.uuid, midi_bytes=midi_bytes, wait=wait)
 
@@ -1233,6 +1317,7 @@ class TrackAudio(BaseShepherdClass):
 
     @property
     def track(self) -> Track:
+        """The Track these settings belong to."""
         return self._parent
 
     def __init__(self, *args, **kwargs):
@@ -1266,16 +1351,19 @@ class AudioEffect(BaseShepherdClass):
 
     @property
     def track_audio(self) -> TrackAudio:
+        """The TrackAudio the effect belongs to."""
         return self._parent
 
     @property
     def track(self) -> Track:
+        """The Track the effect belongs to."""
         return self._parent.track
 
     def _effect_action(self, address, values, wait=True):
         return self._send_msg_to_app(address, [self.track.uuid, self.uuid] + list(values), wait=wait)
 
     def remove(self, wait=True):
+        """Removes the effect."""
         return self._effect_action('/track/removeEffect', [], wait=wait)
 
     def move(self, delta, wait=True):
@@ -1283,6 +1371,7 @@ class AudioEffect(BaseShepherdClass):
         return self._effect_action('/track/moveEffect', [delta], wait=wait)
 
     def set_bypassed(self, bypassed, wait=True):
+        """Bypasses the effect (the audio goes through unchanged) or uses it again."""
         return self._effect_action('/track/setEffectBypassed', [1 if bypassed else 0], wait=wait)
 
     def set_parameter(self, parameter, value, wait=True):
@@ -1296,6 +1385,8 @@ class AudioEffect(BaseShepherdClass):
 
 class HardwareDevice(BaseShepherdClass):
 
+    """A hardware device: a MIDI output (type 1) that tracks send their MIDI to, or a MIDI input (type 0) that plays
+    the tracks. Their list is in hardwareDevices.json (see State.set_hardware_devices)."""
     allow_aftertouch_messages: bool
     allow_channel_pressure_messages: bool
     allow_controller_messages: bool
@@ -1320,21 +1411,27 @@ class HardwareDevice(BaseShepherdClass):
     _midi_cc_parameter_values_list_splitted = []
 
     def is_type_output(self):
+        """Whether it is an output device."""
         return self.type == 1
 
     def is_type_input(self):
+        """Whether it is an input device."""
         return self.type == 0
 
     def send_midi(self, msg: 'mido.Message', wait=True):
+        """Sends a MIDI message (a mido.Message, or anything with a bytes() method) to the output device now."""
         return self._send_msg_to_app('/device/sendMidi', [self.name] + msg.bytes(), wait=wait)
 
     def all_notes_off(self, wait=True):
+        """Sends all notes off to the output device."""
         return self._send_msg_to_app('/device/sendAllNotesOff', [self.name], wait=wait)
 
     def load_preset(self, bank, preset, wait=True):
+        """Loads a preset of the output device (a bank select and a program change)."""
         return self._send_msg_to_app('/device/loadDevicePreset', [self.name, bank, preset], wait=wait)
 
     def get_current_midi_cc_parameter_value(self, midi_cc_num) -> int:
+        """The last value (0-127) sent to the output device for a control change number."""
         if self.midi_cc_parameter_values_list != self._midi_cc_parameter_values_list_used_for_splitting:
             self._midi_cc_parameter_values_list_used_for_splitting = self.midi_cc_parameter_values_list
             self._midi_cc_parameter_values_list_splitted = self.midi_cc_parameter_values_list.split(',')
@@ -1345,14 +1442,17 @@ class HardwareDevice(BaseShepherdClass):
         return self._send_msg_to_app('/device/setMpe', [self.name, 1 if enabled else 0], wait=wait)
 
     def set_notes_mapping(self, mapping, wait=True):
+        """How the input device's notes are mapped: 128 MIDI notes (the note each one plays)."""
         return self._send_msg_to_app('/device/setNotesMapping', [self.name, ",".join([str(item) for item in mapping])], wait=wait)
 
     def set_control_change_mapping(self, mapping, wait=True):
+        """How the input device's control changes are mapped: 128 control change numbers."""
         return self._send_msg_to_app('/device/setCCMapping', [self.name, ",".join([str(item) for item in mapping])], wait=wait)
 
 
 class ShepherdBackendInterface(StateSynchronizer):
 
+    """The connection to Shepherd that keeps the State in sync (ShepherdBackendControllerApp.shepherd_interface)."""
     app: Optional[ShepherdBackendControllerApp] = None
     state: Optional[State] = None
     elements_uuids_map = {}
@@ -1381,6 +1481,7 @@ class ShepherdBackendInterface(StateSynchronizer):
         del self.elements_uuids_map[uuid]
 
     def get_element_with_uuid(self, uuid):
+        """The object (Track, Clip, SequenceEvent...) with that uuid, or None."""
         return self.elements_uuids_map[uuid]
 
     def wait_for_session(self, result, timeout=None):
@@ -1696,6 +1797,9 @@ class ShepherdBackendInterface(StateSynchronizer):
 
 class ShepherdBackendControllerApp(object):
 
+    """An app that controls Shepherd: subclass it, write what it does in main() and call run(). Its state and
+    session are kept in sync with Shepherd; the on_... methods are called as things happen (in the connection's
+    thread: actions called there don't wait for their results)."""
     shepherd_interface: ShepherdBackendInterface
 
     def __init__(self, ws_port=8126, verbose_level=1, debugger_port=None, connect=True, ws_host='localhost'):
@@ -1710,6 +1814,7 @@ class ShepherdBackendControllerApp(object):
 
     @property
     def state(self) -> Optional[State]:
+        """The State, kept in sync with Shepherd (None until it is first received)."""
         try:
             return self.shepherd_interface.state
         except AttributeError as e:
@@ -1718,6 +1823,7 @@ class ShepherdBackendControllerApp(object):
 
     @property
     def session(self) -> Optional[Session]:
+        """The loaded Session (None until the state is first received)."""
         try:
             return self.shepherd_interface.state.session
         except AttributeError as e:
@@ -1761,19 +1867,28 @@ class ShepherdBackendControllerApp(object):
                 self.disconnect()
 
     def on_backend_connected(self):
+        """Called when the connection to Shepherd opens (again, after it was lost)."""
         pass
 
     def on_backend_connection_lost(self):
+        """Called when the connection to Shepherd is lost (it tries to connect again)."""
         pass
 
     def on_full_state_received(self):
+        """Called when the full state has been received (the objects were built again)."""
         pass
 
     def on_state_update_received(self, update_data):
+        """Called after each change of the state, with a dict: updateType ('propertyChanged', 'addedChild',
+        'removedChild' or 'movedChild') and, by type, affectedElement, propertyName, oldValue and newValue;
+        parentElement and addedElement; parentElement, removedElementType and removedElementUUID; or parentElement,
+        movedElement, oldIndex and newIndex."""
         pass
 
     def on_state_first_synced(self):
+        """Called once, the first time the state has been received."""
         pass
 
     def on_new_session_loaded(self):
+        """Called when another session is loaded (or a new one started): the objects of the previous one are stale."""
         pass
