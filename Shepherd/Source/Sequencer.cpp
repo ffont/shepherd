@@ -1768,6 +1768,9 @@ void Sequencer::timerCallback()
     // Update musical context stateX members
     musicalContext->updateStateMemberVersions();
 
+    // Scenes with a length: the next one plays at their end
+    updateSceneFollow();
+
     // A step of the session's history once the edits stop for a moment
     if (sessionEditPending && ! restoringSession && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastSessionEditTime >= 0.4){
         commitSessionEdit(false);
@@ -1878,6 +1881,34 @@ void Sequencer::restoreSessionSnapshot (const juce::ValueTree& snapshot)
             track->setOutputHardwareDeviceByName(device);
         copyContentProperties(trackState, trackSnapshot, { ShepherdIDs::outputHardwareDeviceName });
 
+        // The scenes added, removed or moved: the track's clips as in the snapshot (by uuid), then their content
+        {
+            juce::StringArray snapshotUuids;
+            for (const auto& clipSnapshot: trackSnapshot)
+                if (clipSnapshot.hasType(ShepherdIDs::CLIP))
+                    snapshotUuids.add(clipSnapshot.getProperty(ShepherdIDs::uuid).toString());
+            for (int c = track->getNumberOfClips() - 1; c >= 0; c--)
+                if (!snapshotUuids.contains(track->getClipAt(c)->getUUID()))
+                    track->removeClipAt(c);
+            int position = 0;
+            for (const auto& clipSnapshot: trackSnapshot){
+                if (!clipSnapshot.hasType(ShepherdIDs::CLIP))
+                    continue;
+                const auto uuid = clipSnapshot.getProperty(ShepherdIDs::uuid).toString();
+                int current = -1;
+                for (int c = 0; c < track->getNumberOfClips(); c++)
+                    if (track->getClipAt(c)->getUUID() == uuid)
+                        current = c;
+                if (current < 0){
+                    auto copy = clipSnapshot.createCopy();
+                    ShepherdHelpers::addClipPlaybackDefaults(copy);
+                    track->insertClipAt(position, copy);
+                } else if (current != position){
+                    track->moveClip(current, position);
+                }
+                position++;
+            }
+        }
         int clipIndex = 0;
         juce::ValueTree audioSnapshot;
         for (const auto& clipSnapshot: trackSnapshot){
@@ -1929,6 +1960,10 @@ void Sequencer::restoreSessionSnapshot (const juce::ValueTree& snapshot)
             }
         }
     }
+    if (sceneFollow.scene >= getNumScenes()){
+        clearSceneFollowCues();
+        sceneFollow = {};
+    }
     restoringSession = false;
     sessionEditPending = false;
     currentSnapshot = createSessionSnapshot();
@@ -1954,6 +1989,9 @@ juce::String Sequencer::readLastSessionName()
 //==============================================================================
 void Sequencer::playScene(int sceneN)
 {
+    // The cues of the scene that followed another go (this one plays instead); this one follows, if it has a length
+    clearSceneFollowCues();
+    sceneFollow = { sceneN, musicalContext->getNextQuantizedBarPosition(), false };
     if ((tracks->objects.size() > 0)  && (sceneN < tracks->objects[0]->getNumberOfClips())){
         for (auto track: tracks->objects){
             auto clip = track->getClipAt(sceneN);
@@ -1966,63 +2004,289 @@ void Sequencer::playScene(int sceneN)
     }
 }
 
-void Sequencer::duplicateScene(int sceneN)
+ActionResult Sequencer::duplicateScene(int sceneN)
 {
-    // Make sure we're not attempting to duplicate if the selected scene is the very last as there's no more space to accomodate new clips
-    if ((tracks->objects.size() > 0)  && (sceneN < tracks->objects[0]->getNumberOfClips() - 1)){
-        // Make a copy of the sceneN and insert it to the current position of sceneN. This will shift position of current
-        // sceneN.
-        // The scene names move down with their clips
-        auto names = getSceneNames();
-        while ((int)names.size() <= sceneN) names.add("");
-        names.insert(sceneN + 1, names[sceneN]);
-        setSceneNames(names);
-        for (auto track: tracks->objects){
-            // The clip playing (or cued) at or after the scene: its content moves down, and the copy goes on playing it
-            // seamlessly (the new scene plays, without a gap)
-            int playingIndex = -1;
-            for (int c=sceneN; c<track->getNumberOfClips(); c++){
-                auto* clip = track->getClipAt(c);
-                if ((clip->isPlaying() || clip->isCuedToPlay()) && ! clip->isRecording() && ! clip->isCuedToStartRecording()){
-                    playingIndex = c;
-                    break;
-                }
-            }
-            track->duplicateClipAt(sceneN);
-            if (playingIndex >= 0 && playingIndex + 1 < track->getNumberOfClips()){
-                track->getClipAt(playingIndex + 1)->takePlaybackFrom(*track->getClipAt(playingIndex));
-            }
+    // A new scene after it with copies of its clips (and its name and length). The clips of the scene that play (or
+    // are cued) go on playing in the copy, seamlessly (the new scene plays)
+    auto result = addScene(sceneN + 1);
+    if (result.isError())
+        return result;
+    setSceneName(sceneN + 1, getSceneName(sceneN));
+    if (getSceneLength(sceneN) > 0.0)
+        setSceneLength(sceneN + 1, getSceneLength(sceneN));
+    for (auto* track: tracks->objects){
+        auto* original = track->getClipAt(sceneN);
+        auto* copy = track->getClipAt(sceneN + 1);
+        copy->loadStateFromOtherClipState(original->state.createCopy(), true);
+        if ((original->isPlaying() || original->isCuedToPlay()) && !original->isRecording() && !original->isCuedToStartRecording()){
+            copy->takePlaybackFrom(*original);
         }
+    }
+    return result;
+}
+
+juce::Array<juce::var> Sequencer::getSceneList(const juce::Identifier& id)
+{
+    juce::Array<juce::var> values;
+    const auto value = state.getChildWithName(ShepherdIDs::SESSION).getProperty(id).toString();
+    if (value.isNotEmpty()){
+        const auto parsed = juce::JSON::parse(value);  // kept alive: getArray() points into it
+        if (auto* array = parsed.getArray())
+            values.addArray(*array);
+    }
+    return values;
+}
+
+void Sequencer::setSceneList(const juce::Identifier& id, juce::Array<juce::var> values)
+{
+    auto session = state.getChildWithName(ShepherdIDs::SESSION);
+    auto isEmptyValue = [] (const juce::var& v) { return v.isString() ? v.toString().isEmpty() : (v.isVoid() || (double)v == 0.0); };
+    while (! values.isEmpty() && isEmptyValue(values.getLast()))
+        values.removeLast();
+    if (values.isEmpty()){
+        session.removeProperty(id, nullptr);
+        return;
+    }
+    session.setProperty(id, juce::JSON::toString(juce::var(values), true), nullptr);
+}
+
+void Sequencer::insertSceneListEntries(int sceneN)
+{
+    for (const auto& id: { ShepherdIDs::sceneNames, ShepherdIDs::sceneLengths }){
+        auto values = getSceneList(id);
+        if (sceneN < values.size()){
+            values.insert(sceneN, id == ShepherdIDs::sceneNames ? juce::var(juce::String()) : juce::var(0.0));
+            setSceneList(id, values);
+        }
+    }
+}
+
+void Sequencer::removeSceneListEntries(int sceneN)
+{
+    for (const auto& id: { ShepherdIDs::sceneNames, ShepherdIDs::sceneLengths }){
+        auto values = getSceneList(id);
+        if (sceneN < values.size()){
+            values.remove(sceneN);
+            setSceneList(id, values);
+        }
+    }
+}
+
+void Sequencer::moveSceneListEntries(int fromSceneN, int toSceneN)
+{
+    for (const auto& id: { ShepherdIDs::sceneNames, ShepherdIDs::sceneLengths }){
+        auto values = getSceneList(id);
+        if (fromSceneN >= values.size() && toSceneN >= values.size())
+            continue;
+        const bool names = id == ShepherdIDs::sceneNames;
+        while (values.size() <= juce::jmax(fromSceneN, toSceneN))
+            values.add(names ? juce::var(juce::String()) : juce::var(0.0));
+        values.move(fromSceneN, toSceneN);
+        setSceneList(id, values);
     }
 }
 
 juce::StringArray Sequencer::getSceneNames()
 {
     juce::StringArray names;
-    const auto value = state.getChildWithName(ShepherdIDs::SESSION).getProperty(ShepherdIDs::sceneNames).toString();
-    if (value.isNotEmpty()){
-        const auto parsed = juce::JSON::parse(value);  // kept alive: getArray() points into it
-        if (auto* array = parsed.getArray())
-            for (const auto& name: *array)
-                names.add(name.toString());
-    }
+    for (const auto& name: getSceneList(ShepherdIDs::sceneNames))
+        names.add(name.toString());
     return names;
 }
 
 void Sequencer::setSceneNames(const juce::StringArray& names)
 {
-    auto session = state.getChildWithName(ShepherdIDs::SESSION);
-    juce::StringArray trimmed (names);
-    while (! trimmed.isEmpty() && trimmed[trimmed.size() - 1].isEmpty())
-        trimmed.remove(trimmed.size() - 1);
-    if (trimmed.isEmpty()){
-        session.removeProperty(ShepherdIDs::sceneNames, nullptr);
+    juce::Array<juce::var> values;
+    for (const auto& name: names)
+        values.add(name);
+    setSceneList(ShepherdIDs::sceneNames, values);
+}
+
+int Sequencer::getNumScenes()
+{
+    return tracks != nullptr && tracks->objects.size() > 0 ? tracks->objects[0]->getNumberOfClips() : 0;
+}
+
+double Sequencer::getSceneLength(int sceneN)
+{
+    const auto values = getSceneList(ShepherdIDs::sceneLengths);
+    return juce::isPositiveAndBelow(sceneN, values.size()) ? juce::jmax(0.0, (double)values[sceneN]) : 0.0;
+}
+
+void Sequencer::setSceneLength(int sceneN, double beats)
+{
+    auto values = getSceneList(ShepherdIDs::sceneLengths);
+    while (values.size() <= sceneN)
+        values.add(0.0);
+    values.set(sceneN, beats);
+    setSceneList(ShepherdIDs::sceneLengths, values);
+}
+
+ActionResult Sequencer::addScene(int position)
+{
+    const int numScenes = getNumScenes();
+    if (tracks == nullptr || tracks->objects.size() == 0){
+        return ActionResult::fail("The session has no tracks");
+    }
+    if (numScenes >= MAX_NUM_SCENES){
+        return ActionResult::fail("There can't be more than " + juce::String(MAX_NUM_SCENES) + " scenes");
+    }
+    position = juce::jlimit(0, numScenes, position);
+    insertSceneListEntries(position);
+    int trackN = 0;
+    for (auto* track: tracks->objects){
+        ++trackN;
+        track->insertClipAt(position, ShepherdHelpers::createDefaultClip("Clip " + juce::String(trackN) + "-" + juce::String(position + 1)));
+    }
+    if (sceneFollow.scene >= position)
+        sceneFollow.scene++;
+    juce::DynamicObject::Ptr result = new juce::DynamicObject();
+    result->setProperty("scene", position);
+    return ActionResult::ok(juce::var(result.get()));
+}
+
+ActionResult Sequencer::removeScene(int sceneN)
+{
+    if (getNumScenes() <= 1){
+        return ActionResult::fail("The last scene can't be removed");
+    }
+    if (sceneFollow.scene == sceneN || (sceneFollow.nextCued && sceneFollow.scene + 1 == sceneN)){
+        clearSceneFollowCues();
+        sceneFollow = {};
+    } else if (sceneFollow.scene > sceneN){
+        sceneFollow.scene--;
+    }
+    for (auto* track: tracks->objects){
+        track->removeClipAt(sceneN);
+    }
+    removeSceneListEntries(sceneN);
+    return ActionResult::ok();
+}
+
+ActionResult Sequencer::moveScene(int sceneN, int newPosition)
+{
+    const int numScenes = getNumScenes();
+    if (!juce::isPositiveAndBelow(newPosition, numScenes)){
+        return ActionResult::fail("No scene " + juce::String(newPosition));
+    }
+    if (newPosition == sceneN){
+        return ActionResult::ok();
+    }
+    // The scene that follows: the one after it is cued, which may not be the next one anymore
+    if (sceneFollow.scene >= 0){
+        clearSceneFollowCues();
+        sceneFollow.nextCued = false;
+        if (sceneFollow.scene == sceneN)
+            sceneFollow.scene = newPosition;
+        else if (sceneN < sceneFollow.scene && newPosition >= sceneFollow.scene)
+            sceneFollow.scene--;
+        else if (sceneN > sceneFollow.scene && newPosition <= sceneFollow.scene)
+            sceneFollow.scene++;
+    }
+    for (auto* track: tracks->objects){
+        track->moveClip(sceneN, newPosition);
+    }
+    moveSceneListEntries(sceneN, newPosition);
+    return ActionResult::ok();
+}
+
+void Sequencer::playSceneAt(int sceneN, double positionInGlobalPlayhead)
+{
+    for (auto* track: tracks->objects){
+        for (int c = 0; c < track->getNumberOfClips(); c++){
+            auto* clip = track->getClipAt(c);
+            if (c == sceneN){
+                if (clip->isPlaying()){
+                    clip->clearStopCue();
+                } else if (!clip->hasZeroLength()){
+                    clip->clearPlayCue();
+                    clip->playAt(positionInGlobalPlayhead);
+                }
+            } else {
+                if (clip->isCuedToPlay())
+                    clip->clearPlayCue();
+                if (clip->isPlaying() && !clip->isRecording()){
+                    clip->clearStopCue();
+                    clip->stopAt(positionInGlobalPlayhead);
+                }
+            }
+        }
+    }
+}
+
+void Sequencer::stopClipsAt(double positionInGlobalPlayhead)
+{
+    for (auto* track: tracks->objects){
+        for (int c = 0; c < track->getNumberOfClips(); c++){
+            auto* clip = track->getClipAt(c);
+            if (clip->isCuedToPlay() && !clip->isPlaying())
+                clip->clearPlayCue();
+            if (clip->isPlaying() && !clip->isRecording()){
+                clip->clearStopCue();
+                clip->stopAt(positionInGlobalPlayhead);
+            }
+        }
+    }
+}
+
+void Sequencer::clearSceneFollowCues()
+{
+    // The next scene's clips cued to play, and the others cued to stop (at the end of the scene)
+    if (! sceneFollow.nextCued || tracks == nullptr)
+        return;
+    for (auto* track: tracks->objects){
+        for (int c = 0; c < track->getNumberOfClips(); c++){
+            auto* clip = track->getClipAt(c);
+            if (c == sceneFollow.scene + 1 && clip->isCuedToPlay() && !clip->isPlaying())
+                clip->clearPlayCue();
+            if (clip->isPlaying() && clip->isCuedToStop() && !clip->isRecording())
+                clip->clearStopCue();
+        }
+    }
+    sceneFollow.nextCued = false;
+}
+
+void Sequencer::updateSceneFollow()
+{
+    // Timer (holding the engine lock): a bar before the end of the scene (or when it starts, if it is shorter), the
+    // next scene is cued to play at its end; when it starts, it is the scene that follows
+    const bool playing = musicalContext->playheadIsPlaying();
+    if (sceneFollowWasPlaying && !playing){
+        sceneFollow = {};  // Stopped: the playhead starts again from the beginning
+    }
+    sceneFollowWasPlaying = playing;
+    if (sceneFollow.scene < 0 || !playing || musicalContext->playheadIsDoingCountIn() || tracks == nullptr)
+        return;
+    const double position = musicalContext->getPlayheadPositionInBeats();
+    const double length = getSceneLength(sceneFollow.scene);
+    if (length <= 0.0){
+        if (sceneFollow.nextCued)
+            clearSceneFollowCues();  // The length was removed
         return;
     }
-    juce::Array<juce::var> array;
-    for (const auto& name: trimmed)
-        array.add(name);
-    session.setProperty(ShepherdIDs::sceneNames, juce::JSON::toString(juce::var(array), true), nullptr);
+    double end = sceneFollow.start + length;
+    if (!sceneFollow.nextCued){
+        if (position < sceneFollow.start || position < end - (double)musicalContext->getMeter())
+            return;
+        if (end <= position + 0.05){
+            end = std::ceil(position + 0.05);  // Too late (the timer was late): at the next beat
+            sceneFollow.start = end - length;
+        }
+        if (sceneFollow.scene + 1 >= getNumScenes()){
+            stopClipsAt(end);  // The last scene: its clips stop at its end
+        } else {
+            playSceneAt(sceneFollow.scene + 1, end);
+        }
+        sceneFollow.nextCued = true;
+    } else if (position >= end){
+        if (sceneFollow.scene + 1 >= getNumScenes()){
+            sceneFollow = {};  // The last scene stopped
+            return;
+        }
+        sceneFollow = { sceneFollow.scene + 1, end, false };
+        lastAdvancedScene = sceneFollow.scene;
+        sceneAdvanceCount++;
+    }
 }
 
 juce::String Sequencer::getSceneName(int sceneN)
@@ -2179,6 +2443,13 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
         }
         return ActionResult::ok();
     
+    } else if (action == ACTION_ADDRESS_SCENE_ADD) {
+        const int position = parameters.size() > 0 && parameters[0].isNotEmpty() ? parameters[0].getIntValue() : getNumScenes();
+        if (position < 0 || position > getNumScenes()){
+            return ActionResult::fail("No position " + parameters[0]);
+        }
+        return addScene(position);
+
     } else if (action.startsWith(ACTION_ADDRESS_SCENE)) {
         if (parameters.size() < 1){
             return ActionResult::fail("Missing the scene");
@@ -2191,10 +2462,20 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
         if (action == ACTION_ADDRESS_SCENE_PLAY){
             playScene(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_DUPLICATE){
-            duplicateScene(sceneNum);
+            return duplicateScene(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_SET_NAME){
             // "" for the default name ("Scene <n>")
             setSceneName(sceneNum, parameters.size() > 1 ? parameters[1] : juce::String());
+        } else if (action == ACTION_ADDRESS_SCENE_REMOVE){
+            return removeScene(sceneNum);
+        } else if (action == ACTION_ADDRESS_SCENE_MOVE){
+            if (parameters.size() < 2) return ActionResult::fail("Missing the new position");
+            return moveScene(sceneNum, parameters[1].getIntValue());
+        } else if (action == ACTION_ADDRESS_SCENE_SET_LENGTH){
+            if (parameters.size() < 2) return ActionResult::fail("Missing the length");
+            const double beats = parameters[1].getDoubleValue();
+            if (!(beats >= 0.0) || beats > 100000.0) return ActionResult::fail("The length must be 0 (none) or more beats");
+            setSceneLength(sceneNum, beats);
         } else if (action == ACTION_ADDRESS_SCENE_COPY){
             copySceneClips(sceneNum);
         } else if (action == ACTION_ADDRESS_SCENE_PASTE){

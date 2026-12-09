@@ -88,7 +88,7 @@ The state is a `juce::ValueTree` (IDs in `defines_shepherd.h` and `TrackAudioIDs
 ```
 STATE (settings)
   HARDWARE_DEVICES > HARDWARE_DEVICE          MIDI devices (hardwareDevices.json)
-  SESSION (tempo, meter, scene names...)
+  SESSION (tempo, meter, scene names and lengths...)
     TRACK
       CLIP > SEQUENCE_EVENT                   type 0 MIDI, 1 note, 2 automation lane
       CLIP > STEP_ROW_LENGTH                  polymeter: a step sequencer row's length (note, steps)
@@ -115,7 +115,14 @@ STATE (settings)
   audio track or an audio clip in another track fails (the UI shows the error), except a frozen note clip, whose
   frozen audio becomes an audio clip (`Sequencer::pasteClipCopy`).
 - Session edits are undoable (snapshots, `Sequencer::commitSessionEdit`); volatile properties (playback, recording,
-  plugin states) are left out (`isVolatileProperty`).
+  plugin states) are left out (`isVolatileProperty`). Undo matches the clips by uuid (scenes added, removed, moved).
+- Scenes are the clips at the same position in every track (1 to `MAX_NUM_SCENES`; new sessions have 8): added,
+  removed, moved and duplicated (into a new scene after it) with `/scene/add`, `/scene/remove`, `/scene/move`,
+  `/scene/duplicate`. Their names and lengths are JSON lists in the session (`sceneNames`, `sceneLengths`, kept in step
+  by `Sequencer::insertSceneListEntries`...). A scene with a length, played with `/scene/play`, plays for that long from
+  when it starts, then the next one plays, or the clips stop after the last one (`Sequencer::updateSceneFollow`, in the
+  timer: it cues the next scene a bar before the end). A removed clip's notes playing get their note offs in the next
+  slice (`Track::removeClipAt`).
 - Note expression (`Expression.h`): `pressure`, `slide` and `glide` curves on notes as `time:value` points; lanes are
   type 2 events with a `controller` (`cc<n>`, `pitchBend`, `channelPressure`) and `points`.
 - Plugin states are stored in the session when it is saved.
@@ -154,6 +161,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
   `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
 - `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|assign`: a long-press menu or the tempo popup.
+- `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
 - `SHEPHERD_DEBUG_FREESOUND=<query>` (and `SHEPHERD_DEBUG_FREESOUND_SELECT=1|random`), `SHEPHERD_DEBUG_AUDIO_FILE`,

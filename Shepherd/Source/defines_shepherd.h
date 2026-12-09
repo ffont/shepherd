@@ -107,6 +107,10 @@
 #define ACTION_ADDRESS_SCENE_SET_NAME "/scene/setName"
 #define ACTION_ADDRESS_SCENE_COPY "/scene/copy"
 #define ACTION_ADDRESS_SCENE_PASTE "/scene/paste"
+#define ACTION_ADDRESS_SCENE_ADD "/scene/add"                // Position (optional, default: at the end); result: scene
+#define ACTION_ADDRESS_SCENE_REMOVE "/scene/remove"          // Scene (not the last one left)
+#define ACTION_ADDRESS_SCENE_MOVE "/scene/move"              // Scene, new position
+#define ACTION_ADDRESS_SCENE_SET_LENGTH "/scene/setLength"   // Scene, beats (0: none, it plays until another scene plays)
 
 #define ACTION_ADDRESS_SESSION "/session"
 #define ACTION_ADDRESS_SESSION_NEW "/session/new"            // Tracks, scenes; result: session
@@ -149,7 +153,7 @@
 #define DEFAULT_NUM_SCENES 8
 #define DEFAULT_NUM_TRACKS 8
 #define MAX_NUM_TRACKS 16
-#define MAX_NUM_SCENES 32
+#define MAX_NUM_SCENES 64
 
 #define MIDI_SUSTAIN_PEDAL_CC 64
 #define MIDI_BANK_CHANGE_CC 0
@@ -281,6 +285,7 @@ DECLARE_ID (glide)
 DECLARE_ID (controller)
 DECLARE_ID (points)
 DECLARE_ID (sceneNames)
+DECLARE_ID (sceneLengths)  // Session: JSON list of the scenes' lengths in beats (0: none)
 DECLARE_ID (frozenAudioFile)
 DECLARE_ID (frozenBpm)        // The clip's tempo when it was frozen: its audio is stretched to the clip's tempo now
 DECLARE_ID (freezing)

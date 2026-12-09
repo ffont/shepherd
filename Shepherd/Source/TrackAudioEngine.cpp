@@ -1451,7 +1451,8 @@ void TrackAudioEngine::updateAudioClips()
             if (file.isNotEmpty())
                 usedKeys.insert (key);
             auto it = audioClipSignatures.find (clip);
-            if (it != audioClipSignatures.end() && it->second == signature)
+            // (a clip with audio that has none: a new clip where a removed one was, at the same address)
+            if (it != audioClipSignatures.end() && it->second == signature && (signature.isEmpty() || clip->audioPlayback != nullptr))
                 continue;
             if (it == audioClipSignatures.end() && signature.isEmpty() && clip->audioPlayback == nullptr)
                 continue;

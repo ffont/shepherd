@@ -34,13 +34,15 @@ juce::Point<int> ClipGrid::padAt (juce::Point<float> position) const
 {
     const int track = (int) std::floor (position.x / ((float) getWidth() / 8.0f));
     const int scene = (int) std::floor (position.y / ((float) getHeight() / 8.0f));
-    if (! juce::isPositiveAndBelow (track, 8) || ! juce::isPositiveAndBelow (scene, 8))
+    if (! juce::isPositiveAndBelow (track, 8) || ! juce::isPositiveAndBelow (scene, 8) || ! pads[(size_t) scene][(size_t) track].exists)
         return { -1, -1 };
     return { track, scene };
 }
 
 void ClipGrid::paintPad (juce::Graphics& g, const Pad& pad, juce::Rectangle<float> bounds, float pulse) const
 {
+    if (! pad.exists)
+        return;
     auto colour = pad.colour;
     if (pad.pulse)
         colour = colour.withMultipliedBrightness (pulse);
@@ -169,7 +171,7 @@ void ClipGrid::paint (juce::Graphics& g)
     // Pads being pressed
     for (const auto& touch : touches)
     {
-        if (touch.second.pad.x < 0)
+        if (touch.second.pad.x < 0 || touch.second.scrolling)
             continue;
         g.setColour (ShepherdColours::white.withAlpha (0.6f));
         g.drawRoundedRectangle (padBounds (touch.second.pad.x, touch.second.pad.y), 4.0f, 2.5f);
@@ -217,15 +219,27 @@ void ClipGrid::mouseDown (const juce::MouseEvent& e)
 void ClipGrid::mouseDrag (const juce::MouseEvent& e)
 {
     const auto it = touches.find (e.source.getIndex());
-    if (it == touches.end() || it->second.pad.x < 0)
+    if (it == touches.end())
         return;
     auto& touch = it->second;
     touch.position = e.position;
     touch.copy = e.mods.isAltDown();
+    const bool hasClip = touch.pad.x >= 0 && pads[(size_t) touch.pad.y][(size_t) touch.pad.x].colour != ShepherdColours::black;
+    // An empty pad (or where there is no scene) dragged up or down: scrolls the scenes
+    if (! hasClip && ! touch.dragging && onScrollDragged != nullptr
+        && (touch.scrolling || (! touch.longPressed && std::abs (e.position.y - touch.start.y) > 10.0f)))
+    {
+        touch.scrolling = true;
+        touch.longPressed = true;  // No long press, nor tap
+        onScrollDragged (e.position.y - touch.start.y, false);
+        repaint();
+        return;
+    }
+    if (touch.pad.x < 0)
+        return;
     if (! touch.dragging)
     {
         // A clip (not an empty pad) dragged before its long press
-        const bool hasClip = pads[(size_t) touch.pad.y][(size_t) touch.pad.x].colour != ShepherdColours::black;
         if (touch.longPressed || ! hasClip || e.position.getDistanceFrom (touch.start) < 10.0f || onPadDragged == nullptr)
             return;
         touch.dragging = true;
@@ -242,6 +256,12 @@ void ClipGrid::mouseUp (const juce::MouseEvent& e)
     const auto touch = it->second;
     touches.erase (it);
     repaint();
+    if (touch.scrolling)
+    {
+        if (onScrollDragged != nullptr)
+            onScrollDragged (e.position.y - touch.start.y, true);
+        return;
+    }
     if (touch.dragging)
     {
         const auto target = padAt (e.position);
@@ -341,25 +361,32 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
 
         auto& sceneButton = sceneButtons[(size_t) i];
         sceneButton.setLabel ("Scene " + juce::String (i + 1));
-        sceneButton.onTap = [this, i] { sceneTapped (i); };
-        sceneButton.onTouchLongPress = [this, i] { showSceneMenu (i); };
-        sceneButton.onRightClick = [this, i] { showSceneMenu (i); };
+        // The scene shown there (scrolled: firstScene + i)
+        sceneButton.onTap = [this, i] { if (firstScene + i < numScenes()) sceneTapped (firstScene + i); };
+        sceneButton.onTouchLongPress = [this, i] { if (firstScene + i < numScenes()) showSceneMenu (firstScene + i); };
+        sceneButton.onRightClick = [this, i] { if (firstScene + i < numScenes()) showSceneMenu (firstScene + i); };
+        sceneButton.onDragged = [this] (float deltaY, bool ended) { sceneDragged (deltaY, ended); };
         addAndMakeVisible (sceneButton);
     }
     addAndMakeVisible (display);
-    grid.onPadTapped = [this] (int track, int scene) { padTapped (track, scene); };
-    grid.onPadLongPressed = [this] (int track, int scene, bool onScreen)
+    addSceneButton.onTap = [this] { addScene(); };
+    addAndMakeVisible (addSceneButton);
+    // The grid's rows are the scenes from firstScene
+    grid.onPadTapped = [this] (int track, int row) { padTapped (track, firstScene + row); };
+    grid.onPadLongPressed = [this] (int track, int row, bool onScreen)
     {
         // Long press: the clip's menu (on the screen) or edit the clip (a Push 2 pad, as the Push2 controller)
         if (activeModifier() != Modifier::none)
             return;
+        const int scene = firstScene + row;
         if (onScreen)
             showClipMenu (track, scene);
         else
             openClipEditor (track, scene);
     };
-    grid.onPadRightClicked = [this] (int track, int scene) { showClipMenu (track, scene); };
-    grid.onPadDragged = [this] (juce::Point<int> from, juce::Point<int> to, bool copy) { moveClip (from.x, from.y, to.x, to.y, copy); };
+    grid.onPadRightClicked = [this] (int track, int row) { showClipMenu (track, firstScene + row); };
+    grid.onPadDragged = [this] (juce::Point<int> from, juce::Point<int> to, bool copy) { moveClip (from.x, firstScene + from.y, to.x, firstScene + to.y, copy); };
+    grid.onScrollDragged = [this] (float deltaY, bool ended) { sceneDragged (deltaY, ended); };
     addAndMakeVisible (grid);
 
     playButton.onTap = [this] { sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); };
@@ -545,6 +572,19 @@ ShepherdUI::~ShepherdUI()
 void ShepherdUI::paint (juce::Graphics& g)
 {
     g.fillAll (ShepherdColours::background);
+    // More scenes than the grid shows: where the ones shown are, in the gap between the grid and the scene buttons
+    const int count = numScenes();
+    if (count > visibleSceneRows())
+    {
+        const auto gridArea = grid.getBounds().toFloat();
+        const float x = gridArea.getRight() + 1.5f;
+        const float height = gridArea.getHeight() * (float) visibleSceneRows() / 8.0f;
+        g.setColour (ShepherdColours::control);
+        g.fillRoundedRectangle (x, gridArea.getY(), 3.0f, height, 1.5f);
+        g.setColour (ShepherdColours::dimText);
+        g.fillRoundedRectangle (x, gridArea.getY() + height * (float) firstScene / (float) count, 3.0f,
+                                juce::jmax (8.0f, height * (float) visibleSceneRows() / (float) count), 1.5f);
+    }
 }
 
 void ShepherdUI::resized()
@@ -569,14 +609,17 @@ void ShepherdUI::resized()
         knob.setBounds (knobRow.removeFromLeft (knobWidth));
     const int heightBelowKnobs = fullHeight - (b.getY() - left.getY());
     auto trackRow = b.removeFromTop (juce::jlimit (34, 46, heightBelowKnobs / 14));
+    const auto trackRowBounds = trackRow;
     b.removeFromTop (gap);
     const int trackWidth = trackRow.getWidth() / 8;
     for (auto& button : trackButtons)
         button.setBounds (trackRow.removeFromLeft (trackWidth).reduced (3, 0));
     grid.setBounds (b);
 
-    // Right column: tempo and position next to the display and the knobs, scene buttons next to the grid rows
-    auto info = right.removeFromTop (b.getY() - right.getY());
+    // Right column: tempo and position next to the display and the knobs, Add scene next to the track buttons, scene
+    // buttons next to the grid rows
+    auto info = right.removeFromTop (trackRowBounds.getY() - gap - right.getY());
+    addSceneButton.setBounds (right.getX(), trackRowBounds.getY(), right.getWidth(), trackRowBounds.getHeight());
     {
         // The app's load, then the session (number and name, on up to two lines) and its Save button below, above the tempo
         info.removeFromTop (10);  // Room for the system's microphone indicator (iPad: at the top right corner)
@@ -588,7 +631,7 @@ void ShepherdUI::resized()
     }
     const int infoHeight = info.getHeight();
     tempoLabel.setBounds (info.removeFromTop (infoHeight * 2 / 5));
-    meterLabel.setBounds (info.removeFromTop (infoHeight / 5).translated (0, -infoHeight / 10));
+    meterLabel.setBounds (info.removeFromTop (infoHeight / 4).translated (0, -infoHeight / 20));
     positionLabel.setBounds (info);
     const float rowHeight = (float) b.getHeight() / 8.0f;
     for (int i = 0; i < 8; ++i)
@@ -771,6 +814,9 @@ void ShepherdUI::openClipEditor (int track, int scene)
     };
     trackPanelTrack = -1;
     showSheet (std::move (editor));
+    // Its scene among those above the editor
+    if (scene < firstScene || scene >= firstScene + visibleSceneRows())
+        scrollScenesTo (scene, false);
 }
 
 void ShepherdUI::showFreesoundPanel (int track, int scene)
@@ -971,15 +1017,43 @@ void ShepherdUI::update()
     struct TrackRecording { TrackButton::Recording first; float second; float start = 0.0f; };  // State, progress, its start
     std::array<TrackRecording, 8> trackRecording;
     trackRecording.fill ({ TrackButton::Recording::none, -1.0f });
+    // The scenes shown (from firstScene), and the follow of a scene that plays another after it: it is selected
+    if (sequencer.getSceneAdvanceCount() != sceneAdvanceCount)
+    {
+        sceneAdvanceCount = sequencer.getSceneAdvanceCount();
+        selectedScene = sequencer.getLastAdvancedScene();
+        showScene (selectedScene, false);
+    }
+    const int sceneCount = numScenes();
+    selectedScene = juce::jlimit (0, juce::jmax (0, sceneCount - 1), selectedScene);
+    scrollScenesTo (firstScene, false);  // Within the scenes (some were removed, or the sheet closed)
+    if (indicatorShown != std::make_pair (sceneCount, visibleSceneRows()))
+    {
+        indicatorShown = { sceneCount, visibleSceneRows() };
+        repaint();
+    }
+    if (editor != nullptr && editor->getScene() >= sceneCount)
+    {
+        // Its clip was removed (e.g. undo, or an API client)
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->closeSheet(); });
+        editor = nullptr;
+    }
     std::array<std::array<ClipGrid::Pad, 8>, 8> pads {};
+    for (int row = 0; row < 8; ++row)
+        if (firstScene + row >= sceneCount)
+            for (auto& pad : pads[(size_t) row])
+                pad.exists = false;
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
     {
         const auto clips = ShepherdModel::getClips (tracks[(size_t) t]);
         const auto trackColour = ShepherdColours::trackColour (t);
-        for (int s = 0; s < juce::jmin (8, (int) clips.size()); ++s)
+        for (int s = 0; s < (int) clips.size(); ++s)
         {
             const auto clip = ClipInfo::fromState (clips[(size_t) s]);
-            auto& pad = pads[(size_t) s][(size_t) t];
+            // The pad (of a scene shown); the track's recording state, of any scene
+            ClipGrid::Pad hiddenPad;
+            const int row = s - firstScene;
+            auto& pad = juce::isPositiveAndBelow (row, 8) ? pads[(size_t) row][(size_t) t] : hiddenPad;
             pad.colour = clip.isEmpty() ? ShepherdColours::black : ShepherdColours::darker1 (trackColour);
             pad.noteColour = trackColour;
             if (clip.playing)
@@ -1010,10 +1084,10 @@ void ShepherdUI::update()
             pad.playhead = clip.playhead;
             pad.editing = editor != nullptr && editor->getTrack() == t && editor->getScene() == s;
             const bool audioTrack = audioEngine != nullptr && audioEngine->isAudioTrack (t);
-            if (! clip.isEmpty() && ! audioTrack)
+            if (! clip.isEmpty() && ! audioTrack && &pad != &hiddenPad)
                 pad.notes = ClipInfo::getNotes (clips[(size_t) s]);
             // Audio clips: their waveform, from their start to their end
-            if (auto* clipObject = clip.isEmpty() || ! audioTrack ? nullptr : sequencer.getClipAt (t, s))
+            if (auto* clipObject = clip.isEmpty() || ! audioTrack || &pad == &hiddenPad ? nullptr : sequencer.getClipAt (t, s))
             {
                 if (auto playback = clipObject->audioPlayback)
                 {
@@ -1092,10 +1166,25 @@ void ShepherdUI::update()
             name = "Track " + juce::String (t + 1);
         trackButtons[(size_t) t].setTrack (name, output, ShepherdColours::trackColour (t), t == selectedTrack, monitoring);
         trackButtons[(size_t) t].setRecording (trackRecording[(size_t) t].first, trackRecording[(size_t) t].second, trackRecording[(size_t) t].start);
-        sceneButtons[(size_t) t].setLed (t == selectedScene ? ShepherdColours::green : ShepherdColours::control);
-        const auto sceneName = sequencer.getSceneName (t);
-        sceneButtons[(size_t) t].setLabel (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (t + 1));
     }
+    // Scene buttons: the scenes shown, their length (and how much of it played, if the next one plays after it)
+    double followStart = 0.0;
+    const int followedScene = sequencer.getFollowedScene (followStart);
+    for (int row = 0; row < 8; ++row)
+    {
+        const int scene = firstScene + row;
+        auto& button = sceneButtons[(size_t) row];
+        button.setVisible (scene < sceneCount);
+        if (scene >= sceneCount)
+            continue;
+        button.setLed (scene == selectedScene ? ShepherdColours::green : ShepherdColours::control);
+        button.setLabel (sceneName (scene));
+        const double length = sequencer.getSceneLength (scene);
+        button.setBadge (length > 0.0 ? ClipInfo::barsAndBeatsLabel (length, meter) : juce::String());
+        button.setProgress (scene == followedScene && length > 0.0 && playing && position >= followStart
+                                ? (float) juce::jlimit (0.0, 1.0, (position - followStart) / length) : -1.0f);
+    }
+    addSceneButton.setEnabledLook (sceneCount < MAX_NUM_SCENES && ! tracks.empty());
     // Play (Stop while playing) and Rec: their colour in the icon, or in the whole button when active
     playButton.setLed (playing ? ShepherdColours::green : ShepherdColours::control);
     playButton.setLabel (playing ? "Stop" : "Play");
@@ -1288,6 +1377,8 @@ void ShepherdUI::pushButtonPressed (int cc)
                 padsSheet->arrowPressed (cc == Push2::left ? -1 : cc == Push2::right ? 1 : 0, cc == Push2::up ? 1 : cc == Push2::down ? -1 : 0, shift);
                 update();
             }
+            else if (pushPadMode == PushPadMode::clips && (cc == Push2::up || cc == Push2::down))
+                scrollScenesTo (firstScene + (cc == Push2::up ? -1 : 1) * (shift ? visibleSceneRows() : 1));  // Shift: a page
             return;
         case Push2::pageLeft:
         case Push2::pageRight:
@@ -1612,10 +1703,19 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         push.setButtonColour (Push2::clip, pushColour (clipButton->isPressed() ? ShepherdColours::white : clipButton->getLed()));
     else
         push.setButtonColour (Push2::clip, ShepherdColours::black);
-    for (int cc : { (int) Push2::up, (int) Push2::down, (int) Push2::left, (int) Push2::right })
+    // The arrows: the sheet's (the step editor), or up and down scroll the scenes
+    const bool scenesScroll = getPadsSheet() == nullptr && pushPadMode == PushPadMode::clips;
+    for (int cc : { (int) Push2::left, (int) Push2::right })
         push.setButtonColour (cc, getPadsSheet() != nullptr ? ShepherdColours::white : ShepherdColours::black);
-    for (int scene = 0; scene < 8; ++scene)
-        push.setButtonColour (Push2::sceneButton (scene), scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
+    push.setButtonColour (Push2::up, getPadsSheet() != nullptr || (scenesScroll && firstScene > 0) ? ShepherdColours::white : ShepherdColours::black);
+    push.setButtonColour (Push2::down, getPadsSheet() != nullptr || (scenesScroll && firstScene + visibleSceneRows() < numScenes())
+                                           ? ShepherdColours::white : ShepherdColours::black);
+    for (int row = 0; row < 8; ++row)
+    {
+        const int scene = firstScene + row;
+        push.setButtonColour (Push2::sceneButton (row), scene >= numScenes() ? ShepherdColours::black
+                                                        : scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
+    }
     const int numTracks = (int) ShepherdModel::getTracks (state()).size();
     const auto upperRowButtons = sheet != nullptr && page == Page::session ? sheet->getUpperRowButtons() : std::array<LedButton*, 8> {};
     const auto upperRowLabels = getPushUpperRowLabels();
@@ -2015,11 +2115,10 @@ void ShepherdUI::toggleSetup()
     callbacks.setCurrentSession = [this] (const juce::String& name) { sequencer.setCurrentSessionName (name); };
     callbacks.newSession = [this]
     {
-        // As many tracks and scenes as the current one
+        // As many tracks as the current one, and the default scenes
         const auto tracks = ShepherdModel::getTracks (state());
         const int numTracks = juce::jmax (1, (int) tracks.size());
-        const int numScenes = tracks.empty() ? 8 : juce::jmax (1, (int) ShepherdModel::getClips (tracks[0]).size());
-        action (ACTION_ADDRESS_SESSION_NEW, { juce::String (numTracks), juce::String (numScenes) });
+        action (ACTION_ADDRESS_SESSION_NEW, { juce::String (numTracks), juce::String (DEFAULT_NUM_SCENES) });
         notify ("New session");
     };
     callbacks.getHardwareDevices = [this] { return sequencer.getHardwareDeviceDefinitions(); };
@@ -2257,7 +2356,7 @@ void ShepherdUI::showClipMenu (int track, int scene)
             notify ("Pasted clip: " + name);
     });
     menu.addItem ("Clear", hasNotes, false, [this, track, scene, name] { clipAction (ACTION_ADDRESS_CLIP_CLEAR, track, scene); notify ("Cleared clip: " + name); });
-    showMenu (menu, grid.padBounds (track, scene).toNearestInt() + grid.getPosition());
+    showMenu (menu, grid.padBounds (track, juce::jlimit (0, 7, scene - firstScene)).toNearestInt() + grid.getPosition());
 }
 
 void ShepherdUI::moveClip (int fromTrack, int fromScene, int toTrack, int toScene, bool copy)
@@ -2426,10 +2525,30 @@ void ShepherdUI::renameScene (int scene)
 void ShepherdUI::showSceneMenu (int scene)
 {
     juce::PopupMenu menu;
-    const auto sceneName = sequencer.getSceneName (scene);
-    menu.addSectionHeader (sceneName.isNotEmpty() ? sceneName : "Scene " + juce::String (scene + 1));
+    const int count = numScenes();
+    menu.addSectionHeader (sceneName (scene));
     menu.addItem ("Play", [this, scene] { sceneTapped (scene); });
     menu.addItem ("Rename...", [this, scene] { renameScene (scene); });
+    // Its length: then the next scene plays after it
+    {
+        const int meter = juce::jmax (1, (int) session().getProperty (ShepherdIDs::meter, 4));
+        const double length = sequencer.getSceneLength (scene);
+        juce::PopupMenu lengthMenu;
+        lengthMenu.addItem ("None (plays until another scene plays)", true, length <= 0.0, [this, scene] { setSceneLength (scene, 0.0); });
+        lengthMenu.addSeparator();
+        bool listed = length <= 0.0;
+        for (int bars : { 1, 2, 4, 8, 16, 32 })
+        {
+            const double beats = bars * meter;
+            listed = listed || std::abs (beats - length) < 1.0e-6;
+            lengthMenu.addItem (ClipInfo::barsAndBeatsLabel (beats, meter), true, std::abs (beats - length) < 1.0e-6,
+                                [this, scene, beats] { setSceneLength (scene, beats); });
+        }
+        lengthMenu.addSeparator();
+        lengthMenu.addItem (listed ? juce::String ("Other...") : "Other (" + ClipInfo::barsAndBeatsLabel (length, meter) + ")...", true, ! listed,
+                            [this, scene] { askSceneLength (scene); });
+        menu.addSubMenu (length > 0.0 ? "Length: " + ClipInfo::barsAndBeatsLabel (length, meter) : juce::String ("Length: none"), lengthMenu);
+    }
     menu.addItem ("Stop its clips", [this, scene]
     {
         const auto all = ShepherdModel::getTracks (state());
@@ -2440,9 +2559,30 @@ void ShepherdUI::showSceneMenu (int scene)
                 clipAction (ACTION_ADDRESS_CLIP_STOP, t, scene);
         }
     });
-    menu.addItem ("Duplicate", scene < 7, false, [this, scene] { duplicateScene (scene); });
+    menu.addItem ("Duplicate", count < MAX_NUM_SCENES, false, [this, scene] { duplicateScene (scene); });
+    // Moving it: up, down, or before or after another scene
+    {
+        juce::PopupMenu moveMenu, beforeMenu, afterMenu;
+        moveMenu.addItem ("Up", scene > 0, false, [this, scene] { moveScene (scene, scene - 1); });
+        moveMenu.addItem ("Down", scene < count - 1, false, [this, scene] { moveScene (scene, scene + 1); });
+        for (int other = 0; other < count; ++other)
+        {
+            if (other == scene)
+                continue;
+            const auto label = juce::String (other + 1) + ": " + sceneName (other);
+            // The position it takes (the others move up when it leaves its place)
+            const int before = other > scene ? other - 1 : other;
+            const int after = other > scene ? other : other + 1;
+            beforeMenu.addItem (label, before != scene, false, [this, scene, before] { moveScene (scene, before); });
+            afterMenu.addItem (label, after != scene, false, [this, scene, after] { moveScene (scene, after); });
+        }
+        moveMenu.addSeparator();
+        moveMenu.addSubMenu ("Before scene...", beforeMenu, count > 1);
+        moveMenu.addSubMenu ("After scene...", afterMenu, count > 1);
+        menu.addSubMenu ("Move...", moveMenu, count > 1);
+    }
     menu.addSeparator();
-    const auto sceneLabel = sceneName.isNotEmpty() ? sceneName : "scene " + juce::String (scene + 1);
+    const auto sceneLabel = sequencer.getSceneName (scene).isNotEmpty() ? sequencer.getSceneName (scene) : "scene " + juce::String (scene + 1);
     menu.addItem ("Copy clips", [this, scene, sceneLabel] { if (action (ACTION_ADDRESS_SCENE_COPY, { juce::String (scene) }).isOk()) notify ("Copied the clips of " + sceneLabel); });
     menu.addItem ("Paste clips", sequencer.hasCopiedSceneClips(), false, [this, scene, sceneLabel]
     {
@@ -2466,7 +2606,185 @@ void ShepherdUI::showSceneMenu (int scene)
             safe->notify ("Cleared scene " + juce::String (scene + 1));
         });
     });
-    showMenu (menu, sceneButtons[(size_t) scene].getBounds());
+    menu.addItem ("Remove scene", count > 1, false, [this, scene] { removeScene (scene); });
+    const int row = scene - firstScene;
+    showMenu (menu, juce::isPositiveAndBelow (row, 8) ? sceneButtons[(size_t) row].getBounds() : grid.getBounds());
+}
+
+juce::String ShepherdUI::sceneName (int scene) const
+{
+    const auto name = sequencer.getSceneName (scene);
+    return name.isNotEmpty() ? name : "Scene " + juce::String (scene + 1);
+}
+
+int ShepherdUI::numScenes() const
+{
+    return sequencer.getNumScenes();
+}
+
+int ShepherdUI::visibleSceneRows() const
+{
+    // The sheet covers the rows below the first 3 (all of them when expanded: then it doesn't matter)
+    return sheet != nullptr && ! sheet->isExpanded() ? 3 : 8;
+}
+
+void ShepherdUI::scrollScenesTo (int newFirstScene, bool updateNow)
+{
+    newFirstScene = juce::jlimit (0, juce::jmax (0, numScenes() - visibleSceneRows()), newFirstScene);
+    if (newFirstScene == firstScene)
+        return;
+    firstScene = newFirstScene;
+    repaint();  // The scroll indicator
+    if (updateNow)
+        update();
+}
+
+void ShepherdUI::showScene (int scene, bool updateNow)
+{
+    if (scene < firstScene)
+        scrollScenesTo (scene, updateNow);
+    else if (scene >= firstScene + visibleSceneRows())
+        scrollScenesTo (scene - visibleSceneRows() + 1, updateNow);
+}
+
+void ShepherdUI::sceneDragged (float deltaY, bool ended)
+{
+    // Dragged up: the scenes below come up (by whole rows)
+    if (! sceneDragging)
+    {
+        sceneDragging = true;
+        sceneDragStart = firstScene;
+    }
+    const float rowHeight = juce::jmax (1.0f, (float) grid.getHeight() / 8.0f);
+    scrollScenesTo (sceneDragStart - (int) std::round (deltaY / rowHeight));
+    if (ended)
+        sceneDragging = false;
+}
+
+void ShepherdUI::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    // Over the grid or the scene buttons (the trackpad: a row for a bit of scrolling)
+    const auto position = e.getEventRelativeTo (this).position.toInt();
+    const auto area = grid.getBounds().getUnion (sceneButtons.front().getBounds()).getUnion (sceneButtons.back().getBounds());
+    if (! area.contains (position))
+        return;
+    wheelScenes -= wheel.deltaY * (wheel.isReversed ? -1.0f : 1.0f) * 8.0f;
+    const int rows = (int) wheelScenes;
+    if (rows != 0)
+    {
+        wheelScenes -= (float) rows;
+        scrollScenesTo (firstScene + rows);
+    }
+}
+
+void ShepherdUI::addScene()
+{
+    if (action (ACTION_ADDRESS_SCENE_ADD).isOk())
+    {
+        const int scene = numScenes() - 1;
+        showScene (scene);
+        notify ("Added scene " + juce::String (scene + 1));
+        update();
+    }
+}
+
+void ShepherdUI::removeScene (int scene)
+{
+    auto remove = [safe = juce::Component::SafePointer<ShepherdUI> (this), scene]
+    {
+        if (safe == nullptr)
+            return;
+        const auto name = safe->sceneName (scene);
+        if (auto* editor = safe->getClipEditor(); editor != nullptr && editor->getScene() >= scene)
+        {
+            // The clip edited is removed or moves up
+            if (editor->getScene() == scene)
+                safe->closeSheet();
+            else
+                safe->openClipEditor (editor->getTrack(), editor->getScene() - 1);
+        }
+        if (safe->action (ACTION_ADDRESS_SCENE_REMOVE, { juce::String (scene) }).isOk())
+        {
+            if (safe->selectedScene > scene)
+                safe->selectedScene--;
+            safe->notify ("Removed " + name);
+            safe->update();
+        }
+    };
+    // With clips: asked first
+    bool hasClips = false;
+    const auto all = ShepherdModel::getTracks (state());
+    for (int t = 0; t < (int) all.size(); ++t)
+        hasClips = hasClips || ! ClipInfo::fromState (ShepherdModel::getClip (state(), t, scene)).isEmpty();
+    if (! hasClips)
+    {
+        remove();
+        return;
+    }
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Remove scene")
+                                      .withMessage ("Remove " + sceneName (scene) + " and its clips? (Undo brings it back.)")
+                                      .withButton ("Remove", 1).withButton ("Cancel", 0),
+                                  [remove] (int result) { if (result == 1) remove(); });
+}
+
+void ShepherdUI::moveScene (int scene, int newPosition)
+{
+    if (! action (ACTION_ADDRESS_SCENE_MOVE, { juce::String (scene), juce::String (newPosition) }).isOk())
+        return;
+    // What was selected or edited goes with its scene
+    auto movedTo = [scene, newPosition] (int index)
+    {
+        if (index == scene)
+            return newPosition;
+        if (scene < index && newPosition >= index)
+            return index - 1;
+        if (scene > index && newPosition <= index)
+            return index + 1;
+        return index;
+    };
+    selectedScene = movedTo (selectedScene);
+    if (auto* editor = getClipEditor(); editor != nullptr && movedTo (editor->getScene()) != editor->getScene())
+        openClipEditor (editor->getTrack(), movedTo (editor->getScene()));
+    showScene (newPosition);
+    notify (sceneName (newPosition) + " is now scene " + juce::String (newPosition + 1));
+    update();
+}
+
+void ShepherdUI::setSceneLength (int scene, double beats)
+{
+    if (! action (ACTION_ADDRESS_SCENE_SET_LENGTH, { juce::String (scene), juce::String (beats) }).isOk())
+        return;
+    const int meter = juce::jmax (1, (int) session().getProperty (ShepherdIDs::meter, 4));
+    notify (beats > 0.0 ? sceneName (scene) + " plays for " + ClipInfo::barsAndBeatsLabel (beats, meter)
+                              + (scene + 1 < numScenes() ? ", then the next scene" : ", then its clips stop")
+                        : sceneName (scene) + " has no length");
+    update();
+}
+
+void ShepherdUI::askSceneLength (int scene)
+{
+    const int meter = juce::jmax (1, (int) session().getProperty (ShepherdIDs::meter, 4));
+    const double length = sequencer.getSceneLength (scene);
+    const int bars = (int) std::floor (length / meter + 1.0e-9);
+    const double beats = length - bars * meter;
+    auto* window = new juce::AlertWindow ("Length of " + sceneName (scene),
+                                          "It plays for this long, then the next scene plays (after the last scene, the clips stop). 0 bars and 0 beats: no length.",
+                                          juce::MessageBoxIconType::NoIcon);
+    window->addTextEditor ("bars", juce::String (bars), "Bars");
+    window->addTextEditor ("beats", juce::String (beats, beats == std::floor (beats) ? 0 : 2), "Beats (" + juce::String (meter) + " in a bar)");
+    for (const auto* name : { "bars", "beats" })
+        if (auto* editor = window->getTextEditor (name))
+            editor->setInputRestrictions (8, "0123456789.");
+    window->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ShepherdUI> (this), window, scene, meter] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const double newLength = window->getTextEditorContents ("bars").getIntValue() * meter
+                                 + juce::jmax (0.0, window->getTextEditorContents ("beats").getDoubleValue());
+        safe->setSceneLength (scene, newLength);
+    }), true);
 }
 
 ActionResult ShepherdUI::clipAction (const juce::String& address, int track, int scene, juce::StringArray extra)
@@ -2546,12 +2864,16 @@ void ShepherdUI::padTapped (int track, int scene)
 
 void ShepherdUI::duplicateScene (int scene)
 {
-    // Into the next scene (which is selected)
-    if (! juce::isPositiveAndBelow (scene, 7))
+    // Into a new scene after it (which is selected)
+    if (! juce::isPositiveAndBelow (scene, numScenes()))
         return;
-    sequencer.performAction (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) });
+    if (! action (ACTION_ADDRESS_SCENE_DUPLICATE, { juce::String (scene) }).isOk())
+        return;
+    if (auto* editor = getClipEditor(); editor != nullptr && editor->getScene() > scene)
+        openClipEditor (editor->getTrack(), editor->getScene() + 1);
     selectedScene = scene + 1;
-    notify ("Duplicated scene " + juce::String (scene + 1) + " into " + juce::String (scene + 2));
+    showScene (selectedScene);
+    notify ("Duplicated scene " + juce::String (scene + 1) + " into a new scene " + juce::String (scene + 2));
     update();
 }
 
@@ -3052,7 +3374,20 @@ void ShepherdUI::debugStressStep (juce::Random& random)
         }
         case 5: clipAction (random.nextBool() ? ACTION_ADDRESS_CLIP_DOUBLE : ACTION_ADDRESS_CLIP_UNDO, track, scene); break;
         case 6: clipAction (ACTION_ADDRESS_CLIP_QUANTIZE, track, scene, { random.nextBool() ? "0.25" : "0" }); break;
-        case 7: sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { juce::String (scene) }); break;
+        case 7:
+        {
+            // Scenes: played (some with a length, then the next one plays), added, removed (keeping 4 at least), moved
+            const int count = numScenes();
+            switch (random.nextInt (6))
+            {
+                case 0: sequencer.performAction (ACTION_ADDRESS_SCENE_SET_LENGTH, { juce::String (scene), juce::String (random.nextInt (3) * 2) }); break;
+                case 1: if (count < 12) sequencer.performAction (ACTION_ADDRESS_SCENE_ADD, { juce::String (random.nextInt (count + 1)) }); break;
+                case 2: if (count > 4) sequencer.performAction (ACTION_ADDRESS_SCENE_REMOVE, { juce::String (random.nextInt (count)) }); break;
+                case 3: sequencer.performAction (ACTION_ADDRESS_SCENE_MOVE, { juce::String (random.nextInt (count)), juce::String (random.nextInt (count)) }); break;
+                default: sequencer.performAction (ACTION_ADDRESS_SCENE_PLAY, { juce::String (scene) }); break;
+            }
+            break;
+        }
         case 8: if (random.nextInt (20) == 0) sequencer.performAction (ACTION_ADDRESS_TRANSPORT_PLAY_STOP, {}); break;
         case 9:
             if (audioEngine != nullptr)
@@ -3127,6 +3462,23 @@ void ShepherdUI::setUpDebugHooks()
     //                                             of its 2nd parameter knob (after 5 s)
     // SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>: edits the device's definition (as Setup > Edit > Edit controls)
     // SHEPHERD_DEBUG_ABOUT=1: opens the About panel
+    // SHEPHERD_DEBUG_SCENES=<n>[,<first>]: adds (or removes) scenes at the end until there are n, gives scene 1 a length
+    //                                     of 2 bars and scene 2 of 1 bar, and shows them from scene <first> (from 1)
+    if (const auto scenes = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_SCENES", {}), ",", {});
+        scenes.size() >= 1 && scenes[0].getIntValue() > 0)
+        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ShepherdUI> (this), scenes]
+        {
+            if (safe == nullptr)
+                return;
+            const int count = scenes[0].getIntValue();
+            while (safe->numScenes() < count && safe->action (ACTION_ADDRESS_SCENE_ADD).isOk()) {}
+            while (safe->numScenes() > count && safe->action (ACTION_ADDRESS_SCENE_REMOVE, { juce::String (safe->numScenes() - 1) }).isOk()) {}
+            const int meter = juce::jmax (1, (int) safe->session().getProperty (ShepherdIDs::meter, 4));
+            safe->action (ACTION_ADDRESS_SCENE_SET_LENGTH, { "0", juce::String (2 * meter) });
+            safe->action (ACTION_ADDRESS_SCENE_SET_LENGTH, { "1", juce::String (meter) });
+            safe->scrollScenesTo (scenes[1].getIntValue() - 1);
+            safe->update();
+        });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_ABOUT", {}) == "1")
         juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ShepherdUI> (this)]
         {

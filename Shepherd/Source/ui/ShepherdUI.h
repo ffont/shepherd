@@ -17,7 +17,13 @@
       the selected one: open the track panel. Long press: input monitoring.
     - The 8x8 clip grid (tracks in columns, scenes in rows) with the clip
       states of the Push2 pads, the notes of each clip, a playhead and the
-      length; and a button per scene to play it. Long press a clip to edit it.
+      length; and a button per scene to play it (with its length, if it has
+      one, and how much of it played). Long press a clip to edit it. There
+      can be more (or fewer) than 8 scenes: the grid shows 8 of them, scrolled
+      with the mouse wheel, by dragging the scene buttons or an empty pad, or
+      with the Push 2's up and down arrows; "+ Add scene", next to the track
+      buttons, adds one at the end. The scene menu (long press) sets its
+      length, moves, duplicates and removes it.
     - Transport and action buttons: Play, Rec (tap to latch, or hold, then
       tap a clip: record on/off in that clip; tap while recording: stop
       recording), Metronome, Fixed length, Setup, and Delete, Double,
@@ -91,6 +97,7 @@ public:
         juce::Colour colour = ShepherdColours::black;  // Black: empty
         juce::Colour noteColour = ShepherdColours::white;
         bool pulse = false, playing = false, editing = false;
+        bool exists = true;  // False: past the last scene (nothing drawn)
         bool frozen = false, freezing = false;  // A snowflake (blinking while freezing)
         juce::String frozenRatio;               // Next to it: how much faster or slower than when frozen ("x1.05")
         double length = 0.0, playhead = 0.0;
@@ -111,6 +118,8 @@ public:
     void padUp (int source);
 
     juce::Rectangle<float> padBounds (int track, int scene) const;
+    /** An empty pad (or where there is no scene) dragged up or down: the distance, and whether the drag ends. */
+    std::function<void (float deltaY, bool ended)> onScrollDragged;
 
 private:
     juce::Point<int> padAt (juce::Point<float> position) const;  // (track, scene), -1 if none
@@ -126,6 +135,7 @@ private:
         // Dragging the pad's clip (to move it, or copy it with alt)
         juce::Point<float> start, position;
         bool dragging = false, copy = false;
+        bool scrolling = false;  // An empty pad dragged: scrolls the scenes
     };
     std::map<int, Touch> touches;  // Per mouse source
 };
@@ -261,6 +271,26 @@ private:
     void toggleFreeze (int track, int scene, bool confirmed = false);
     void showTrackMenu (int track);
     void showSceneMenu (int scene);
+    // Scenes: the grid shows 8 of them from firstScene (scrolled with the mouse wheel or the trackpad, by dragging the
+    // scene buttons or an empty pad, or with the Push 2's up and down arrows); there can be more or fewer than 8
+    int firstScene = 0;
+    int numScenes() const;
+    int visibleSceneRows() const;  // 8, or those above the open sheet
+    void scrollScenesTo (int newFirstScene, bool updateNow = true);
+    void showScene (int scene, bool updateNow = true);  // Scrolled so that it is visible
+    std::pair<int, int> indicatorShown { -1, -1 };  // The scenes and rows the scroll indicator was painted for
+    int sceneDragStart = 0;
+    bool sceneDragging = false;
+    float wheelScenes = 0.0f;
+    void sceneDragged (float deltaY, bool ended);
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    juce::String sceneName (int scene) const;  // Its name, or "Scene <n>"
+    void addScene();
+    void removeScene (int scene);
+    void moveScene (int scene, int newPosition);
+    void setSceneLength (int scene, double beats);
+    void askSceneLength (int scene);  // Bars and beats
+    int sceneAdvanceCount = 0;  // The sequencer's: a scene played after another (selected then)
     void renameTrack (int track);
     void renameScene (int scene);
     /** The keyboard layout of a track (TRACK's keyboardLayout: "keys", "4x4" or "grid"), if it has one, and applying
@@ -292,6 +322,7 @@ private:
     std::array<TrackButton, 8> trackButtons;
     ClipGrid grid;
     std::array<LedButton, 8> sceneButtons;
+    LedButton addSceneButton { "+ Add scene" };  // Next to the track buttons (above the scenes)
     using Icon = LedButton::Icon;
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, metronomeButton { "Metro", Icon::metronome };
     LedButton fixedLengthButton { "Fix len" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };

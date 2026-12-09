@@ -169,6 +169,11 @@ CLIP_SCENE_SESSION_COMMANDS = [
     (lambda app: app.session.scene_set_name(1, 'Verse'), '/scene/setName:1;Verse'),
     (lambda app: app.session.scene_copy(0), '/scene/copy:0'),
     (lambda app: app.session.scene_paste(1), '/scene/paste:1'),
+    (lambda app: app.session.scene_add(), '/scene/add:'),
+    (lambda app: app.session.scene_add(2), '/scene/add:2'),
+    (lambda app: app.session.scene_remove(1), '/scene/remove:1'),
+    (lambda app: app.session.scene_move(0, 1), '/scene/move:0;1'),
+    (lambda app: app.session.scene_set_length(1, 16), '/scene/setLength:1;16'),
     (lambda app: app.session.tracks[0].set_name('Bass'), '/track/setName:{};Bass'.format(T1)),
     (lambda app: app.session.tracks[0].set_keyboard_layout('4x4'), '/track/setKeyboardLayout:{};4x4'.format(T1)),
     (lambda app: app.session.tracks[0].set_fixed_velocity(True), '/track/setFixedVelocity:{};1'.format(T1)),
@@ -209,6 +214,14 @@ def test_clip_scene_and_session_messages(app, command, expected):
 def test_scene_names(app):
     app.session.scene_names = '["Intro","","Chorus"]'
     assert app.session.get_scene_names() == ['Intro', '', 'Chorus']
+
+
+def test_scene_lengths(app):
+    assert app.session.get_scene_lengths() == [] and app.session.get_scene_length(0) == 0.0
+    app.session.scene_lengths = '[8.0, 0.0, 6]'
+    assert app.session.get_scene_lengths() == [8.0, 0.0, 6.0]
+    assert app.session.get_scene_length(2) == 6.0 and app.session.get_scene_length(5) == 0.0
+    assert app.session.get_num_scenes() == len(app.session.tracks[0].clips)
 
 
 def test_curves(app):

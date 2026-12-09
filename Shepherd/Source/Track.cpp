@@ -173,6 +173,10 @@ void Track::processInputMessagesFromInputHardwareDevice(HardwareDevice* inputDev
 
 void Track::clipsProcessSlice()
 {
+    if (! removedClipsNoteOffs.isEmpty()){
+        lastSliceMidiBuffer.addEvents(removedClipsNoteOffs, 0, -1, 0);
+        removedClipsNoteOffs.clear();
+    }
     const bool audio = audioTrack.load();
     for (auto clip: clips->objects){
         clip->processSlice(audio ? noMidi : incomingMidiBuffer, &lastSliceMidiBuffer, audio ? noNoteOnMessages : lastMidiNoteOnMessages);
@@ -324,6 +328,40 @@ void Track::duplicateClipAt(int clipN)
             previousClipState = previousClipStateAux;
         }
     }
+}
+
+void Track::insertClipAt(int clipN, juce::ValueTree clipState)
+{
+    // In the track's tree: before the clip now at that position, or after the last clip
+    if (! clipState.isValid()){
+        clipState = ShepherdHelpers::createDefaultClip("Clip");
+    }
+    int index = 0;
+    if (clipN < clips->objects.size()){
+        index = state.indexOf(clips->objects[juce::jmax(0, clipN)]->state);
+    } else if (clips->objects.size() > 0){
+        index = state.indexOf(clips->objects.getLast()->state) + 1;
+    }
+    state.addChild(clipState, index, nullptr);
+}
+
+void Track::removeClipAt(int clipN)
+{
+    if (!juce::isPositiveAndBelow(clipN, clips->objects.size())){
+        return;
+    }
+    auto* clip = clips->objects[clipN];
+    clip->stopClipNowAndClearAllCues();
+    clip->renderRemainingNoteOffsIntoMidiBuffer(&removedClipsNoteOffs, 0);
+    state.removeChild(clip->state, nullptr);
+}
+
+void Track::moveClip(int fromClipN, int toClipN)
+{
+    if (!juce::isPositiveAndBelow(fromClipN, clips->objects.size()) || !juce::isPositiveAndBelow(toClipN, clips->objects.size()) || fromClipN == toClipN){
+        return;
+    }
+    state.moveChild(state.indexOf(clips->objects[fromClipN]->state), state.indexOf(clips->objects[toClipN]->state), nullptr);
 }
 
 bool Track::hasClipsCuedToRecord()

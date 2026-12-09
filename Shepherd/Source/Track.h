@@ -66,6 +66,11 @@ public:
     void stopAllPlayingClipsExceptFor(juce::String clipUUID, bool now, bool deCue, bool reCue);
     std::vector<int> getCurrentlyPlayingClipsIndex();
     void duplicateClipAt(int clipN);
+    /** Scenes (message thread, holding the engine lock): a clip inserted at a position (its state, a new one if it
+        is not valid), removed (its notes playing are stopped in the next slice), or moved to another position. */
+    void insertClipAt(int clipN, juce::ValueTree clipState = {});
+    void removeClipAt(int clipN);
+    void moveClip(int fromClipN, int toClipN);
     
     bool hasClipsCuedToRecord();
     bool hasClipsCuedToRecordOrRecording();
@@ -105,6 +110,7 @@ private:
     
     juce::MidiBuffer lastSliceMidiBuffer;
     juce::MidiBuffer incomingMidiBuffer;
+    juce::MidiBuffer removedClipsNoteOffs;  // The note offs of the clips removed, sent in the next slice
     
     // Used to keep track of last notes that could be potentially recorded in clip
     int lastMidiNoteOnMessagesToStore = 20;

@@ -101,6 +101,7 @@ parameters_data = {
     'renderedendtimestamp': (float, "rendered_end_timestamp"),
     'renderedstarttimestamp': (float, "rendered_start_timestamp"),
     'renderwithinternalsynth': (bool, "render_with_internal_synth"),
+    'scenelengths': (str, "scene_lengths"),
     'scenenames': (str, "scene_names"),
     'shouldtoggleisplaying': (bool, "should_toggle_is_playing"),
     'shownparameters': (str, "shown_parameters"),
@@ -455,6 +456,7 @@ class Session(BaseShepherdClass):
     name: str
     playing: bool
     record_automation_enabled: bool
+    scene_lengths: str
     scene_names: str
     version: str
 
@@ -513,7 +515,44 @@ class Session(BaseShepherdClass):
         return self._send_msg_to_app('/scene/play', [scene_number], wait=wait)
 
     def scene_duplicate(self, scene_number, wait=True):
+        """Copies a scene's clips (and its name and length) into a new scene after it."""
         return self._send_msg_to_app('/scene/duplicate', [scene_number], wait=wait)
+
+    def get_num_scenes(self) -> int:
+        """The number of scenes (the clips of each track)."""
+        return len(self.tracks[0].clips) if self.tracks else 0
+
+    def scene_add(self, position=None, wait=True) -> Optional[int]:
+        """Adds an empty scene (at the end, or before the scene at that position); returns its number (None with
+        wait=False)."""
+        result = self._send_msg_to_app('/scene/add', [] if position is None else [position], wait=wait)
+        return None if result is None else int(result.get('scene'))
+
+    def scene_remove(self, scene_number, wait=True):
+        """Removes a scene and its clips (not the last scene left: ShepherdActionError)."""
+        return self._send_msg_to_app('/scene/remove', [scene_number], wait=wait)
+
+    def scene_move(self, scene_number, new_position, wait=True):
+        """Moves a scene (its clips, name and length) to another position."""
+        return self._send_msg_to_app('/scene/move', [scene_number, new_position], wait=wait)
+
+    def scene_set_length(self, scene_number, beats, wait=True):
+        """A scene's length in beats (0: none). Played with scene_play, a scene with a length plays for that long from
+        when it starts, then the next scene plays (after the last one, the clips stop)."""
+        return self._send_msg_to_app('/scene/setLength', [scene_number, beats], wait=wait)
+
+    def get_scene_lengths(self) -> List[float]:
+        """The lengths of the scenes in beats (0: none); the list may be shorter than the number of scenes."""
+        text = getattr(self, 'scene_lengths', '') or ''
+        try:
+            lengths = json.loads(text)
+            return [float(length) for length in lengths] if isinstance(lengths, list) else []
+        except ValueError:
+            return []
+
+    def get_scene_length(self, scene_number) -> float:
+        lengths = self.get_scene_lengths()
+        return lengths[scene_number] if 0 <= scene_number < len(lengths) else 0.0
 
     def play_stop(self, wait=True):
         return self._send_msg_to_app('/transport/playStop', [], wait=wait)

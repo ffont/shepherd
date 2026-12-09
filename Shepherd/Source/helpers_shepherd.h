@@ -62,6 +62,38 @@ namespace ShepherdHelpers
         return state;
     }
 
+    /** The playback properties of a clip, set to their defaults where they are missing (a clip from a session
+        snapshot, which has none). */
+    inline void addClipPlaybackDefaults (juce::ValueTree c)
+    {
+        auto setIfMissing = [&c] (const juce::Identifier& id, const juce::var& value)
+        {
+            if (! c.hasProperty (id))
+                c.setProperty (id, value, nullptr);
+        };
+        setIfMissing (ShepherdIDs::recording, ShepherdDefaults::recording);
+        setIfMissing (ShepherdIDs::willStartRecordingAt, ShepherdDefaults::willStartRecordingAt);
+        setIfMissing (ShepherdIDs::willStopRecordingAt, ShepherdDefaults::willStopRecordingAt);
+        setIfMissing (ShepherdIDs::playing, ShepherdDefaults::playing);
+        setIfMissing (ShepherdIDs::willPlayAt, ShepherdDefaults::willPlayAt);
+        setIfMissing (ShepherdIDs::willStopAt, ShepherdDefaults::willStopAt);
+        setIfMissing (ShepherdIDs::playheadPositionInBeats, ShepherdDefaults::playheadPosition);
+    }
+
+    /** An empty clip (of a new session or a new scene). */
+    inline juce::ValueTree createDefaultClip (const juce::String& name)
+    {
+        juce::ValueTree c (ShepherdIDs::CLIP);
+        ShepherdHelpers::createUuidProperty (c);
+        c.setProperty (ShepherdIDs::name, name, nullptr);
+        c.setProperty (ShepherdIDs::clipLengthInBeats, ShepherdDefaults::clipLengthInBeats, nullptr);
+        c.setProperty (ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier, nullptr);
+        c.setProperty (ShepherdIDs::currentQuantizationStep, ShepherdDefaults::currentQuantizationStep, nullptr);
+        c.setProperty (ShepherdIDs::wrapEventsAcrossClipLoop, ShepherdDefaults::wrapEventsAcrossClipLoop, nullptr);
+        addClipPlaybackDefaults (c);
+        return c;
+    }
+
     inline juce::ValueTree createDefaultSession(juce::StringArray availableHardwareDeviceNames, int numTracks, int numScenes)
     {
         if (numTracks > MAX_NUM_TRACKS){
@@ -103,25 +135,7 @@ namespace ShepherdHelpers
             
             // Now add clips to track (for now clips are still empty and disabled)
             for (int cn = 0; cn < numScenes; ++cn)
-            {
-                juce::ValueTree c (ShepherdIDs::CLIP);
-                ShepherdHelpers::createUuidProperty (c);
-                c.setProperty (ShepherdIDs::name, "Clip " + juce::String (tn + 1) + "-" + juce::String (cn + 1), nullptr);
-                c.setProperty (ShepherdIDs::clipLengthInBeats, ShepherdDefaults::clipLengthInBeats, nullptr);
-                c.setProperty (ShepherdIDs::bpmMultiplier, ShepherdDefaults::bpmMultiplier, nullptr);
-                c.setProperty (ShepherdIDs::currentQuantizationStep, ShepherdDefaults::currentQuantizationStep, nullptr);
-                c.setProperty (ShepherdIDs::wrapEventsAcrossClipLoop, ShepherdDefaults::wrapEventsAcrossClipLoop, nullptr);
-                
-                c.setProperty (ShepherdIDs::recording, ShepherdDefaults::recording, nullptr);
-                c.setProperty (ShepherdIDs::willStartRecordingAt, ShepherdDefaults::willStartRecordingAt, nullptr);
-                c.setProperty (ShepherdIDs::willStopRecordingAt, ShepherdDefaults::willStopRecordingAt, nullptr);
-                c.setProperty (ShepherdIDs::playing, ShepherdDefaults::playing, nullptr);
-                c.setProperty (ShepherdIDs::willPlayAt, ShepherdDefaults::willPlayAt, nullptr);
-                c.setProperty (ShepherdIDs::willStopAt, ShepherdDefaults::willStopAt, nullptr);
-                c.setProperty (ShepherdIDs::playheadPositionInBeats, ShepherdDefaults::playheadPosition, nullptr);
-
-                t.addChild (c, -1, nullptr);
-            }
+                t.addChild (createDefaultClip ("Clip " + juce::String (tn + 1) + "-" + juce::String (cn + 1)), -1, nullptr);
             juce::ValueTree audio (juce::Identifier ("TRACK_AUDIO"));
             audio.setProperty ("source", "none", nullptr);
             audio.setProperty ("gain", 0.0f, nullptr);

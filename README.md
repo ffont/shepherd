@@ -21,8 +21,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 
 ## Features
 
-- **Session grid** of 8 tracks by 8 scenes, with Live-like clip and scene launching, fixed
-  length recording, count in and metronome.
+- **Session grid** of 8 tracks by 8 scenes (more can be added, and scrolled), with Live-like clip and scene launching,
+  scene lengths (a scene plays for its length, then the next one), fixed length recording, count in and metronome.
 - **MIDI clips**: record from MIDI controllers or the on-screen keyboard, overdub, quantize, double, undo/redo, copy
   and paste clips and scenes.
 - **Clip editor**: piano roll, step sequencer (with drum rows and polymeter: each row loops at its own length),
@@ -122,6 +122,9 @@ Freesound login.
 A few things that help:
 
 - Tap a clip to play it, tap a scene to play its clips. Long press a clip (or right click) for its menu.
+- Long press a scene for its menu: its length (then the next scene plays after it, or the clips
+  stop after the last one), move, duplicate, remove. "+ Add
+  scene" adds one at the end; drag the scene buttons (or an empty pad), or scroll, to see the others.
 - Tap the selected track's button to open its track panel (instrument, effects, gain).
 - Delete, ×2, Quantize, Rec and Duplicate work while held: hold one and tap a clip (or a scene, for Duplicate).
 - A tap on Rec records in the selected track's clip (another tap stops); Fix len sets the length of new recordings.

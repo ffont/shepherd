@@ -122,6 +122,16 @@ def test_added_clip_with_events(app):
     assert app.shepherd_interface.get_element_with_uuid('event00000000000000000000000097').clip is track.clips[1]
 
 
+def test_moved_clips(app):
+    # A scene moved: the clip moves in each track (indexes in the track's tree, where the clips come first)
+    track = app.session.tracks[0]
+    names = [clip.name for clip in track.clips]
+    app.feed('/state_update:movedChild;8;{};TRACK;0;1'.format(TRACK_1))
+    assert [clip.name for clip in track.clips] == names[::-1]
+    assert updates(app)[0]['movedElement'] is track.clips[1]
+    assert not app.shepherd_interface.should_request_full_state
+
+
 def test_removed_children(app):
     clip = app.session.tracks[0].clips[0]
     event_uuid = clip.sequence_events[1].uuid

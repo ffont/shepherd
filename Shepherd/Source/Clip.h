@@ -85,6 +85,7 @@ public:
     void playAt(double positionInGlobalPlayhead);
     void playFrom(double positionInClip, double positionInGlobalPlayhead);  // Plays from that position of the clip, at that global position
     void stopNow();
+    void stopClipNowAndClearAllCues();
     void stopAt(double positionInGlobalPlayhead);
     void togglePlayStop();
     void clearPlayCue();
@@ -242,7 +243,6 @@ private:
     std::function<MusicalContext*()> getMusicalContext;
     
     void clearAllCues();
-    void stopClipNowAndClearAllCues();
 
     // Pre-processing of MIDI sequence
     double findNearestQuantizedBeatPosition(double beatPosition, double quantizationStep);

@@ -121,6 +121,23 @@ struct ClipInfo
         return std::abs (ratio - 1.0) < 0.005 ? juce::String() : juce::String::fromUTF8 ("\xc3\x97") + juce::String (ratio, 2);
     }
 
+    /** A length in beats as bars and beats: "4 bars", "3 beats", "2 bars 1 beat" (fractions of a beat: "2.5 beats"). */
+    static juce::String barsAndBeatsLabel (double beats, int meter)
+    {
+        meter = juce::jmax (1, meter);
+        const int bars = (int) std::floor (beats / meter + 1.0e-9);
+        const double rest = beats - bars * meter;
+        auto plural = [] (double n, const char* word)
+        {
+            const bool whole = std::abs (n - std::round (n)) < 1.0e-6;
+            return (whole ? juce::String ((int) std::round (n)) : juce::String (n, 2).trimCharactersAtEnd ("0"))
+                   + " " + word + (whole && std::round (n) == 1.0 ? "" : "s");
+        };
+        if (rest < 1.0e-6)
+            return plural (bars, "bar");
+        return bars == 0 ? plural (rest, "beat") : plural (bars, "bar") + " " + plural (rest, "beat");
+    }
+
     static ClipInfo fromState (const juce::ValueTree& clip)
     {
         ClipInfo info;

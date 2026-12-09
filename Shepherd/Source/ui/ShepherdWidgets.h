@@ -182,6 +182,13 @@ public:
     std::function<void()> onTouchLongPress;  // Held on the screen (not pressed by a Push 2); if none, onLongPress
     std::function<void()> onRightClick;      // A right click (or control-click) with the mouse: as a long press on the screen
     std::function<void (bool)> onPressedChanged;
+    /** Dragged (vertically, more than a few pixels): no tap or long press then. The distance from where it was pressed,
+        and whether the drag ends (e.g. to scroll what the button is part of). */
+    std::function<void (float deltaY, bool ended)> onDragged;
+
+    /** A small text at the bottom right (e.g. a scene's length), and a bar at the bottom (0..1, -1: none). */
+    void setBadge (const juce::String& text) { if (text != badge) { badge = text; repaint(); } }
+    void setProgress (float newProgress) { if (std::abs (newProgress - progress) > 0.002f) { progress = newProgress; repaint(); } }
 
     void setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
     const juce::String& getLabel() const { return label; }
@@ -204,6 +211,7 @@ public:
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
 
     static constexpr double longPressSeconds = 0.5;
 
@@ -214,7 +222,10 @@ private:
     std::optional<juce::Colour> led;
     juce::Colour labelColour = ShepherdColours::white;
     bool pulse = false, pressed = false, longPressTriggered = false, enabledLook = true, pressedByTouch = false, rightClicked = false;
+    bool dragging = false;
     double pressTime = 0.0;
+    juce::String badge;
+    float progress = -1.0f;
 };
 
 

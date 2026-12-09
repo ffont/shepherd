@@ -288,6 +288,17 @@ public:
     /** The names of the scenes (stored in the session; empty: none). Message thread. */
     juce::String getSceneName(int sceneN);
     void setSceneName(int sceneN, const juce::String& newName);
+    /** The number of scenes (the clips of each track). Message thread. */
+    int getNumScenes();
+    /** A scene's length in beats (stored in the session; 0: none). A scene with a length, played with /scene/play,
+        plays for that long from when it starts, and then the next scene plays (after the last one, the clips stop). */
+    double getSceneLength(int sceneN);
+    /** The scene that played last by itself, at the end of the one before (and how many times that happened, to
+        notice it). Message thread. */
+    int getLastAdvancedScene() const { return lastAdvancedScene; }
+    /** The scene played with a length (-1: none), and where it started in the global playhead. */
+    int getFollowedScene (double& start) const { start = sceneFollow.start; return sceneFollow.scene; }
+    int getSceneAdvanceCount() const { return sceneAdvanceCount; }
 
     // Other useful public functions
     juce::File getDataLocation();
@@ -444,9 +455,31 @@ private:
 
     // Scenes
     void playScene(int sceneN);
-    void duplicateScene(int sceneN);
+    ActionResult duplicateScene(int sceneN);  // Into a new scene after it
     juce::StringArray getSceneNames();
     void setSceneNames(const juce::StringArray& names);
+    // A list of the session with a value per scene, as JSON (names, lengths): read, written (without the empty
+    // values at the end), and kept in step when scenes are added, removed or moved
+    juce::Array<juce::var> getSceneList(const juce::Identifier& id);
+    void setSceneList(const juce::Identifier& id, juce::Array<juce::var> values);
+    void insertSceneListEntries(int sceneN);
+    void removeSceneListEntries(int sceneN);
+    void moveSceneListEntries(int fromSceneN, int toSceneN);
+    void setSceneLength(int sceneN, double beats);
+    ActionResult addScene(int position);
+    ActionResult removeScene(int sceneN);
+    ActionResult moveScene(int sceneN, int newPosition);
+    /** Plays a scene at a position of the global playhead (stopping the other clips there). */
+    void playSceneAt(int sceneN, double positionInGlobalPlayhead);
+    void stopClipsAt(double positionInGlobalPlayhead);  // Those playing (not recording), and uncues the others
+    // The scene played with a length: when it starts, and whether the next one is cued (at its end)
+    struct SceneFollow { int scene = -1; double start = 0.0; bool nextCued = false; };
+    SceneFollow sceneFollow;
+    bool sceneFollowWasPlaying = false;
+    int lastAdvancedScene = -1, sceneAdvanceCount = 0;
+    void updateSceneFollow();
+    /** The clips cued by the scene that follows: their cues cleared (another scene plays). */
+    void clearSceneFollowCues();
 
     // Recurring tasks
     void timerCallback() override;  // Callback used to update UI components

@@ -225,6 +225,97 @@ def test_polymeter(live):
                       what='the clip to be as it was')
 
 
+def test_scenes(live):
+    # A scene added, named, given a length, moved to the top and back, removed; the removal undone and redone
+    session = live.session
+    count, names, lengths = session.get_num_scenes(), session.get_scene_names(), session.get_scene_lengths()
+    uuids = [clip.uuid for clip in session.tracks[0].clips]
+    added = None
+    try:
+        session.scene_add()
+        live.wait_for(lambda: session.get_num_scenes() == count + 1, what='the new scene')
+        added = session.tracks[0].clips[count].uuid
+        session.scene_set_name(count, 'Added')
+        session.scene_set_length(count, 8)
+        live.wait_for(lambda: session.get_scene_length(count) == 8.0 and session.get_scene_names()[count:] == ['Added'],
+                      what='the name and length')
+        session.scene_move(count, 0)
+        live.wait_for(lambda: session.tracks[0].clips[0].uuid == added and session.get_scene_names()[0] == 'Added'
+                      and session.get_scene_length(0) == 8.0, what='the scene moved')
+        assert all(len(track.clips) == count + 1 for track in session.tracks)
+        session.scene_move(0, count)
+        live.wait_for(lambda: session.tracks[0].clips[count].uuid == added, what='the scene moved back')
+        time.sleep(0.6)  # A step of its own in the session's history
+        session.scene_remove(count)
+        live.wait_for(lambda: session.get_num_scenes() == count, what='the scene removed')
+        time.sleep(0.6)
+        session.undo()
+        live.wait_for(lambda: session.get_num_scenes() == count + 1 and session.tracks[0].clips[count].uuid == added
+                      and session.get_scene_names()[count:] == ['Added'] and session.get_scene_length(count) == 8.0,
+                      what='the removal undone')
+        session.redo()
+        live.wait_for(lambda: session.get_num_scenes() == count, what='the removal redone')
+    finally:
+        # The scene added, wherever it is
+        uuids = [clip.uuid for clip in session.tracks[0].clips]
+        if session.get_num_scenes() > count and added in uuids:
+            session.scene_remove(uuids.index(added))
+            live.wait_for(lambda: session.get_num_scenes() == count, what='the scene removed')
+    assert session.get_scene_names() == names and session.get_scene_lengths() == lengths
+    assert [clip.uuid for clip in session.tracks[0].clips] == uuids
+
+
+def test_scene_follow(live):
+    # A scene with a length of a bar: the next scene plays after it
+    session = live.session
+    first, second = session.tracks[0].clips[0], session.tracks[0].clips[1]
+    if not first.sequence_events or not second.sequence_events:
+        pytest.skip('Needs clips in the first two scenes of track 1 (e.g. SHEPHERD_DEBUG_DEMO=1)')
+    was_playing = session.playing
+    try:
+        session.scene_set_length(0, session.meter)
+        session.scene_play(0)
+        if not session.playing:
+            session.play()
+        live.wait_for(lambda: first.playing, timeout=15, what='the first scene to play')
+        live.wait_for(lambda: second.playing and not first.playing, timeout=15, what='the next scene to play')
+    finally:
+        session.scene_set_length(0, 0)
+        session.scene_play(0)
+        if not was_playing:
+            session.stop()
+        live.wait_for(lambda: session.get_scene_length(0) == 0.0, what='no length')
+
+
+def test_last_scene_stops(live):
+    # The last scene with a length of a bar (a copy of the first, moved to the end): its clips stop after it
+    session = live.session
+    if not session.tracks[0].clips[0].sequence_events:
+        pytest.skip('Needs a clip in the first scene of track 1 (e.g. SHEPHERD_DEBUG_DEMO=1)')
+    count, was_playing = session.get_num_scenes(), session.playing
+    session.scene_duplicate(0)
+    live.wait_for(lambda: session.get_num_scenes() == count + 1, what='the copy')
+    copy = session.tracks[0].clips[1]
+    try:
+        session.scene_move(1, count)
+        live.wait_for(lambda: session.tracks[0].clips[count] is copy, what='the copy at the end')
+        session.scene_set_length(count, session.meter)
+        session.scene_play(count)
+        if not session.playing:
+            session.play()
+        live.wait_for(lambda: copy.playing, timeout=15, what='the last scene to play')
+        live.wait_for(lambda: not copy.playing and not any(track.clips[count].playing for track in session.tracks),
+                      timeout=15, what='the last scene to stop')
+    finally:
+        uuids = [clip.uuid for clip in session.tracks[0].clips]
+        if copy.uuid in uuids:
+            session.scene_remove(uuids.index(copy.uuid))
+            live.wait_for(lambda: session.get_num_scenes() == count, what='the copy removed')
+        session.scene_play(0)
+        if not was_playing:
+            session.stop()
+
+
 def test_session_properties(live):
     session = live.session
     bpm = session.bpm
@@ -293,6 +384,10 @@ def test_errors_of_actions(connected):
         track.clips[0].set_property('polymeterLengthInBeats', 4)  # Read-only (computed)
     with pytest.raises(ps.ShepherdActionError, match='The note must be'):
         track.clips[0].set_step_row_length(200, 3)
+    with pytest.raises(ps.ShepherdActionError, match='No scene 999'):
+        connected.session.scene_move(0, 999)
+    with pytest.raises(ps.ShepherdActionError, match='The length must be'):
+        connected.session.scene_set_length(0, -4)
 
 
 def test_track_mixer_and_effects(connected):

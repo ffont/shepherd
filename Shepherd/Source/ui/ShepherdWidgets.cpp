@@ -174,9 +174,26 @@ void LedButton::paint (juce::Graphics& g)
         drawIcon (g, icon, juce::Rectangle<float> (size, size).withCentre (bounds.getCentre()), textColour);
         return;
     }
+    if (progress >= 0.0f)
+    {
+        auto bar = bounds.reduced (5.0f, 0.0f).removeFromBottom (3.0f).translated (0.0f, -3.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (bar, 1.5f);
+        g.setColour (textColour.withAlpha (0.85f));
+        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress)), 1.5f);
+    }
+    auto labelArea = bounds.reduced (4.0f);
+    if (badge.isNotEmpty())
+    {
+        g.setColour (textColour.withAlpha (0.75f));
+        g.setFont (juce::Font (juce::FontOptions (juce::jlimit (9.0f, 11.0f, bounds.getHeight() * 0.2f))));
+        const float badgeHeight = g.getCurrentFont().getHeight();
+        g.drawText (badge, bounds.reduced (6.0f, progress >= 0.0f ? 8.0f : 4.0f).removeFromBottom (badgeHeight), juce::Justification::bottomRight, true);
+        labelArea.removeFromBottom (badgeHeight * 0.5f);
+    }
     g.setColour (textColour);
     g.setFont (juce::Font (juce::FontOptions (juce::jlimit (11.0f, 16.0f, bounds.getHeight() * 0.32f), juce::Font::bold)));
-    g.drawFittedText (label, bounds.reduced (4.0f).toNearestInt(), juce::Justification::centred, 2);
+    g.drawFittedText (label, labelArea.toNearestInt(), juce::Justification::centred, 2);
 }
 
 void LedButton::drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour colour)
@@ -399,7 +416,34 @@ void LedButton::mouseDown (const juce::MouseEvent& e)
     rightClicked = false;
     press (true);
 }
-void LedButton::mouseUp (const juce::MouseEvent&) { if (! rightClicked) release(); rightClicked = false; }
+void LedButton::mouseUp (const juce::MouseEvent& e)
+{
+    if (dragging)
+    {
+        dragging = false;
+        if (onDragged)
+            onDragged ((float) e.getDistanceFromDragStartY(), true);
+        return;
+    }
+    if (! rightClicked)
+        release();
+    rightClicked = false;
+}
+
+void LedButton::mouseDrag (const juce::MouseEvent& e)
+{
+    if (onDragged == nullptr || rightClicked)
+        return;
+    if (! dragging && std::abs (e.getDistanceFromDragStartY()) > 8)
+    {
+        // A drag, not a press: released without a tap
+        dragging = true;
+        longPressTriggered = true;
+        release();
+    }
+    if (dragging)
+        onDragged ((float) e.getDistanceFromDragStartY(), false);
+}
 
 void LedButton::press (bool byTouch)
 {
