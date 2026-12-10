@@ -1,0 +1,367 @@
+/*
+  ==============================================================================
+
+    PushPages.h
+
+    The pages of the Push (see push/PushPage.h) and the menus they share with
+    the screen:
+
+    - MenuModel: a menu built once (items, checked, disabled, submenus,
+      separators and headers), shown on the screen as a juce::PopupMenu or on
+      the Push as a MenuPage. The clip, scene and track menus use it.
+    - MenuPage: a menu on the Push. Its items are the upper row (a page of 8;
+      Page left/right for the others; in a submenu the first one is Back),
+      their full names on the display below them, the title and a message
+      (a confirmation: Cancel and the action). Select closes it.
+    - ScenePage (Select + scene button): the scene's length and position on
+      the encoders, its actions in the upper row (play, stop its clips,
+      duplicate, copy, paste, clear, rename, remove), its clips below.
+    - DevicePage (Device), MixerPage (Mix), TextPage (a name to type),
+      SetupPage (Setup), FreesoundPage and BrowsePage (an audio clip's file):
+      see their comments.
+
+    ShepherdUI keeps them in a stack (openPushPage, closePushPage): the top
+    one gets the Push's encoders, rows and the buttons it uses, and draws on
+    the display over the clips. A menu, confirmation or text asked while
+    acting on the Push (ShepherdUI::actingFromPush) opens here; asked from the
+    window, it opens on the screen.
+
+  ==============================================================================
+*/
+
+#pragma once
+
+#include <JuceHeader.h>
+#include "push/PushPage.h"
+#include "FreesoundClient.h"
+
+class ShepherdUI;
+
+
+/** A menu for the screen (PopupMenu) or the Push (MenuPage), built with the same calls as a juce::PopupMenu. */
+class MenuModel
+{
+public:
+    struct Item
+    {
+        enum class Kind { item, separator, header };
+        Kind kind = Kind::item;
+        juce::String label;
+        bool enabled = true, checked = false;
+        std::function<void()> action;
+        std::vector<Item> submenu;
+        bool hasSubmenu = false;
+    };
+
+    void addSectionHeader (const juce::String& title) { items.push_back ({ Item::Kind::header, title }); }
+    void addSeparator() { items.push_back ({ Item::Kind::separator }); }
+    void addItem (const juce::String& label, std::function<void()> action) { addItem (label, true, false, std::move (action)); }
+    void addItem (const juce::String& label, bool enabled, bool checked, std::function<void()> action)
+    {
+        Item item;
+        item.label = label;
+        item.enabled = enabled && action != nullptr;
+        item.checked = checked;
+        item.action = std::move (action);
+        items.push_back (std::move (item));
+    }
+    void addSubMenu (const juce::String& label, const MenuModel& submenu, bool enabled = true)
+    {
+        Item item;
+        item.label = label;
+        item.enabled = enabled;
+        item.submenu = submenu.items;
+        item.hasSubmenu = true;
+        items.push_back (std::move (item));
+    }
+
+    /** The title: the first header (if any). */
+    juce::String getTitle() const
+    {
+        for (const auto& item : items)
+            if (item.kind == Item::Kind::header)
+                return item.label;
+        return {};
+    }
+
+    juce::PopupMenu toPopupMenu() const { return toPopupMenu (items); }
+    static juce::PopupMenu toPopupMenu (const std::vector<Item>& itemsToShow)
+    {
+        juce::PopupMenu menu;
+        for (const auto& item : itemsToShow)
+        {
+            if (item.kind == Item::Kind::header)
+                menu.addSectionHeader (item.label);
+            else if (item.kind == Item::Kind::separator)
+                menu.addSeparator();
+            else if (item.hasSubmenu)
+                menu.addSubMenu (item.label, toPopupMenu (item.submenu), item.enabled);
+            else
+                menu.addItem (item.label, item.enabled, item.checked, item.action);
+        }
+        return menu;
+    }
+
+    std::vector<Item> items;
+};
+
+
+/** A menu on the Push (or a confirmation: a message and its choices). */
+class MenuPage : public PushPage
+{
+public:
+    MenuPage (const MenuModel& menu, const juce::String& messageToShow = {});
+
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+
+private:
+    struct Level
+    {
+        juce::String title;
+        std::vector<MenuModel::Item> items;  // Without separators and headers
+        int page = 0;
+    };
+    std::vector<Level> levels;  // The menu, then the submenus opened
+    juce::String message;
+    /** The items of the page shown (in a submenu, the first is Back: nullptr). */
+    std::vector<const MenuModel::Item*> shownItems() const;
+    int numPages() const;
+    int perPage() const { return levels.size() > 1 ? 7 : 8; }
+};
+
+
+/** A scene (Select + scene button): its length and position, its actions, its clips. */
+class ScenePage : public PushPage
+{
+public:
+    ScenePage (ShepherdUI& uiToUse, int sceneToShow) : ui (uiToUse), scene (sceneToShow) {}
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    void draw (juce::Graphics& g) override;
+    void update() override;
+
+private:
+    ShepherdUI& ui;
+    int scene;
+};
+
+
+/** The selected track's devices (Device): its instrument (the source) and its effects in the upper row, the
+    parameters of the one selected on the encoders (Page left/right: more), the chain and the effect's
+    visualization below. Add Device: add an effect; Browse: the instrument (source, plugin or device); Delete +
+    effect: remove it; Mute + effect: bypass it; Shift + Left/Right: move it; Select + touch a knob: assign that
+    parameter to a master knob. */
+class DevicePage : public PushPage
+{
+public:
+    DevicePage (ShepherdUI& uiToUse, int trackToShow) : ui (uiToUse), track (trackToShow) {}
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    void knobTouched (int knob, bool touched) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+    bool isAnimating() const override { return true; }  // Levels in the visualizations
+    void update() override;
+
+    void showAddMenu();
+    void showSourceMenu();
+    juce::String recordSourceName (const juce::String& input) const;
+
+private:
+    struct Slot
+    {
+        juce::String name, effectUuid, type;  // No uuid: the instrument
+        bool bypassed = false;
+    };
+    std::vector<Slot> getSlots() const;
+    juce::StringArray getControllers();  // Of the selected slot, its page shown
+    int numPages();
+    juce::String sourceName() const;
+
+    ShepherdUI& ui;
+    int track;
+    int selected = 0;
+    std::map<juce::String, int> builtInPages;  // The page shown of the built-in effects with more than 8 parameters
+};
+
+
+/** The mixer (Mix): the volume (Mix again: the pan) of each track on the encoders, their mute in the upper row,
+    their levels on the display. Mute or Solo + a track's lower row button: mute or solo it. */
+class MixerPage : public PushPage
+{
+public:
+    explicit MixerPage (ShepherdUI& uiToUse) : ui (uiToUse) {}
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    void knobTouched (int knob, bool touched) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+    bool isAnimating() const override { return true; }
+    void update() override;
+
+private:
+    int numTracks() const;
+    ShepherdUI& ui;
+    bool panMode = false;
+    std::array<float, 9> levels {};  // Peak levels (decaying), the master's last
+};
+
+
+/** Text on the Push (a name to type): each of the 8 encoders is a character, turned through the letters, digits
+    and symbols (Shift: a group at a time); Page left/right shows the next or previous 8 characters. The upper row
+    has suggestions; the lower row: Cancel, Insert (a space where the knob touched last is), Delete (that
+    character), Clear, Done. */
+class TextPage : public PushPage
+{
+public:
+    TextPage (const juce::String& titleToShow, const juce::String& initialText, const juce::StringArray& suggestionsToShow,
+              std::function<void (const juce::String&)> onDoneToCall);
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    void knobTouched (int knob, bool touched) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool usesLowerRow() const override { return true; }
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+
+    static const juce::String& characters();
+    std::function<bool()> isShiftHeld;
+
+private:
+    juce::String title, text;
+    juce::StringArray suggestions;
+    std::function<void (const juce::String&)> onDone;
+    int offset = 0, cursor = 0;  // The first character shown; the one touched last
+};
+
+
+/** The setup on the Push (Setup): its tabs in the upper row (General, Sessions, Recording, Devices, Audio, Network,
+    Push, About), their settings on the encoders and their actions in the lower row. */
+class SetupPage : public PushPage
+{
+public:
+    SetupPage (ShepherdUI& uiToUse, int tabToShow = 0);
+
+    enum Tab { general, sessions, recording, devices, audio, network, pushTab, about, numTabs };
+    static juce::StringArray tabNames() { return { "General", "Sessions", "Recording", "Devices", "Audio", "Network", "Push", "About" }; }
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool usesLowerRow() const override { return true; }
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+    void update() override;
+
+private:
+    void refresh();  // Reads the sessions and devices again
+    juce::var audioValue (const juce::String& property) const;  // The audio setup, with the changes not applied yet
+    juce::var info (const juce::Identifier& node, const juce::String& property) const;  // A read-only info node's JSON
+    void saveDevices (const juce::String& message);
+    void addDevice (bool output);
+
+    ShepherdUI& ui;
+    int tab = general;
+    std::vector<juce::File> sessionFiles;
+    int sessionIndex = 0;
+    juce::Array<juce::var> deviceList;
+    int deviceIndex = 0;
+    double devicesChangedTime = 0.0;  // Saved a moment after the last change
+    juce::NamedValueSet audioChanges;
+    double audioChangedTime = 0.0;    // Applied a moment after the last change
+};
+
+
+/** Freesound on the Push (an audio clip's "Import from Freesound"): the search's results in the upper row (8 at a
+    time; the first encoder scrolls them), sort, license and maximum duration on the encoders; the lower row:
+    Search (a query to type), Preview, Stop, Random, Load (into the clip). Page left/right: the results' pages. */
+class FreesoundPage : public PushPage
+{
+public:
+    FreesoundPage (ShepherdUI& uiToUse, int trackToUse, int sceneToUse) : ui (uiToUse), track (trackToUse), scene (sceneToUse) {}
+
+    void search (const juce::String& newQuery);
+    void askQuery();
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool usesLowerRow() const override { return true; }
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+    bool isAnimating() const override { return searching; }
+
+private:
+    void runSearch();
+    void preview();
+
+    ShepherdUI& ui;
+    int track, scene;
+    FreesoundSearchOptions options;
+    std::vector<FreesoundSound> results;
+    int numMatching = 0, selected = 0;
+    bool searching = false;
+    juce::String status;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);  // For the callbacks after it closed
+};
+
+
+/** Audio files on the Push (an audio clip's "Load audio file"): places (the session's audio, Music, Downloads...),
+    then their folders and audio files, in the upper row (8 at a time; the first encoder scrolls); a folder opens,
+    a file is selected and previewed. Lower row: Up (the folder above), Preview, Stop, Load (into the clip). */
+class BrowsePage : public PushPage
+{
+public:
+    BrowsePage (ShepherdUI& uiToUse, int trackToUse, int sceneToUse);
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool usesLowerRow() const override { return true; }
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    void draw (juce::Graphics& g) override;
+
+private:
+    void open (const juce::File& folder);  // An invalid file: the places
+    void preview();
+    juce::String nameOf (const juce::File& file) const;
+
+    ShepherdUI& ui;
+    int track, scene;
+    juce::File folder;
+    std::vector<juce::File> entries;
+    std::vector<std::pair<juce::String, juce::File>> places;
+    int selected = 0;
+};

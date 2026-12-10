@@ -44,7 +44,7 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (audioRecordMode)    // Audio tracks: "replace" (default) or "overdub"
     DECLARE_TRACK_AUDIO_ID (pluginDescription)  // PluginDescription as XML
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
-    DECLARE_TRACK_AUDIO_ID (audioInput)         // "" (the device's), "none", "1", "1-2"...
+    DECLARE_TRACK_AUDIO_ID (audioInput)         // "" (the device's), "none", "1", "1-2"... or "track:<uuid>" (audio tracks)
     DECLARE_TRACK_AUDIO_ID (gain)               // dB
     DECLARE_TRACK_AUDIO_ID (pan)                // -1 (left) .. 1 (right)
     DECLARE_TRACK_AUDIO_ID (mute)
@@ -230,6 +230,9 @@ public:
     void setSolo (int trackIndex, bool shouldBeSoloed);
     void setMasterGain (float decibels);
     float getMasterGain() const;  // dB
+    /** The metronome's volume (dB, -60: silent, up to +6; a property of the session, not an undo step). */
+    void setMetronomeVolume (float decibels);
+    float getMetronomeVolume() const;
     juce::String addEffect (int trackIndex, const juce::String& type, const juce::PluginDescription* plugin = nullptr);
     void removeEffect (int trackIndex, const juce::String& effectUuid);
     void moveEffect (int trackIndex, const juce::String& effectUuid, int delta);
@@ -436,7 +439,8 @@ private:
     void updateAudioClips();
     void updateAudioTakes();
     bool composeTake (AudioTake& take);
-    void recordTake (AudioTake& take, Clip& clip, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples);
+    void recordTrackInput (TrackRender& track, const juce::AudioBuffer<float>& source, std::pair<int, int> channels, int inputs, int numSamples);
+    void recordTake (AudioTake& take, Clip& clip, const juce::AudioBuffer<float>& source, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples);
 
     // Parameter automation (message thread)
     void playAutomation();
@@ -473,7 +477,7 @@ private:
     std::atomic<bool> previewPlaying { false };
 
     // Master bus
-    std::atomic<float> masterGain { 1.0f };
+    std::atomic<float> masterGain { 1.0f }, metronomeGain { 1.0f };
     juce::SmoothedValue<float> smoothedMasterGain { 1.0f };
     std::atomic<float> masterPeakLeft { 0.0f }, masterPeakRight { 0.0f };
     juce::String lastDeviceSignature;
@@ -482,7 +486,7 @@ private:
     struct MetronomeClick
     {
         void start (bool high, double sampleRate);
-        void render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels);
+        void render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels, float gain);
         double phase = 0.0, phaseIncrement = 0.0;
         float level = 0.0f, decay = 0.0f;
         int samplesLeft = 0;

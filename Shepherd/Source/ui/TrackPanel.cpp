@@ -385,6 +385,9 @@ juce::String TrackPanel::getStructureSignature() const
                            + engine.getInputChannelNames().joinIntoString (",") + "|"
                            + audio.getProperty (TrackAudioIDs::parameterPage).toString() + "|"
                            + audio.getProperty (TrackAudioIDs::masterKnobs).toString() + "|";  // Page and "->K3" labels
+    if (audio.getProperty (TrackAudioIDs::source).toString() == "audio")  // The tracks it can record
+        for (const auto& other : ShepherdModel::getTracks (sequencer.getState()))
+            signature << other.getProperty (ShepherdIDs::name).toString() << ",";
     if (auto slot = engine.getInstrumentSlot (track))
         signature << (slot->instance != nullptr ? "ok" : slot->loading ? "loading" : "error");
     if (deviceDefinitions != nullptr)
@@ -472,10 +475,22 @@ void TrackPanel::rebuildCards()
                 values.add (juce::String (i + 1));
                 inputs->addItem ("Input " + juce::String (i + 1) + " (" + channelNames[i] + ")", values.size());
             }
+            // Other tracks: what they play, after their effects (this track's input is never heard, so recording
+            // another track can't feed back)
+            const auto tracks = ShepherdModel::getTracks (sequencer.getState());
+            for (int t = 0; t < (int) tracks.size(); ++t)
+            {
+                if (t == track)
+                    continue;
+                if (inputs->getNumItems() > 0 && t == (track == 0 ? 1 : 0))
+                    inputs->addSeparator();
+                values.add ("track:" + tracks[(size_t) t].getProperty (ShepherdIDs::uuid).toString());
+                inputs->addItem ("Track " + juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString(), values.size());
+            }
             if (! values.contains (own))
             {
                 values.add (own);
-                inputs->addItem ("Inputs " + own + " (not available)", values.size());
+                inputs->addItem (own.startsWith ("track:") ? juce::String ("Track (removed)") : "Inputs " + own + " (not available)", values.size());
             }
             inputs->setSelectedId (values.indexOf (own) + 1, juce::dontSendNotification);
             inputs->onChange = [this, inputs, values]

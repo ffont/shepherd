@@ -109,6 +109,7 @@ track.set_name('Bass')
 track.set_input_monitoring(True)       # The inputs play the track's instrument
 track.set_keyboard_layout('4x4')       # The on-screen keyboard: 'keys', '4x4', 'grid'
 track.set_fixed_velocity(True)         # All its notes at velocity 127
-track.set_audio_input('1-2')           # Audio tracks: the input they record ('' for the device's, 'none', '1', '1-2')
+track.set_audio_input('1-2')           # Audio tracks: the input they record ('' for the device's, 'none', '1', '1-2',
+                                       # or another track: session.tracks[0], after its effects)
 track.set_audio_record_mode('overdub') # Or 'replace'
 ```

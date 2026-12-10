@@ -87,6 +87,7 @@ target_sources(Shepherd PRIVATE
     Source/ui/FreesoundPanel.cpp
     Source/ui/DefinitionEditor.cpp
     Source/ui/ShepherdUI.cpp
+    Source/ui/PushPages.cpp
     Source/ui/TrackPanel.cpp
     Source/ui/PushDisplay.cpp
     Source/ui/ShepherdWidgets.cpp

@@ -7,6 +7,7 @@
 */
 
 #include "ClipEditor.h"
+#include "PushPages.h"
 #include "AudioFilePicker.h"
 
 namespace
@@ -232,6 +233,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
 
     // Audio clips: the file, gain, speed, stretch and pitch
     loadAudioButton.onTap = [this] { loadAudioFile(); };
+    automateButton.onTap = [this] { toggleAutomate(); };
     freesoundButton.onTap = [this] { if (onImportFromFreesound) onImportFromFreesound (track, scene); };
     auto clipValue = [this] (const juce::Identifier& id, double defaultValue) { return (double) clipState().getProperty (id, defaultValue); };
     gainControl.getText = [clipValue] { const double db = clipValue (AudioClipIDs::audioGain, 0.0); return (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB"; };
@@ -842,6 +844,12 @@ std::vector<NoteEvent> ClipEditor::notesInPad (int column, int row) const
 
 std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getPads()
 {
+    if (audioMode())
+        return getAudioPads();
+    if (padView == PadView::expression && getNote (selectedNote).has_value())
+        return getCurvePads();
+    if (padView == PadView::lane && getShownLane().has_value())
+        return getCurvePads();
     std::array<std::array<PadLed, 8>, 8> pads {};
     const auto info = clipInfo();
     const auto trackColour = ShepherdColours::trackColour (track);
@@ -879,6 +887,17 @@ std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getPads()
 
 void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
 {
+    if (audioMode())
+    {
+        audioPadPressed (column, row, longPress);
+        return;
+    }
+    if ((padView == PadView::expression && getNote (selectedNote).has_value()) || (padView == PadView::lane && getShownLane().has_value()))
+    {
+        curvePadPressed (column, row, longPress);
+        update();
+        return;
+    }
     const auto notes = notesInPad (column, row);
     if (! notes.empty())
     {
@@ -929,7 +948,135 @@ LedButton* ClipEditor::getPushActionButton (const juce::String& name)
     if (name == "delete") return &clearButton;
     if (name == "record") return &recordButton;
     if (name == "clip") return &generateButton;
+    if (name == "automate") return audioMode() ? nullptr : &automateButton;
+    if (name == "layout") return audioMode() ? nullptr : &viewButton;
     return nullptr;
+}
+
+void ClipEditor::togglePadSelection (int column, int row)
+{
+    if (audioMode() || padView != PadView::notes)
+        return;
+    const auto notes = notesInPad (column, row);
+    if (notes.empty())
+        return;
+    auto selection = selectedNotes;
+    const auto uuid = notes.front().uuid;
+    if (selection.contains (uuid))
+        selection.removeString (uuid);
+    else
+        selection.add (uuid);
+    setSelection (selection, selection.contains (selectedNote) ? selectedNote : selection[selection.size() - 1]);
+    if (notify)
+        notify (juce::String (selection.size()) + (selection.size() == 1 ? " note selected" : " notes selected"));
+}
+
+void ClipEditor::toggleAutomate()
+{
+    // Notes -> the selected note's expression (or the lane) -> notes
+    if (padView != PadView::notes)
+        padView = PadView::notes;
+    else if (selectedNote.isNotEmpty())
+        padView = PadView::expression;
+    else
+    {
+        if (shownLane.isEmpty())
+        {
+            const auto lanes = ClipInfo::getAutomationLanes (clipState());
+            if (lanes.empty())
+            {
+                laneForPads = true;
+                showLanesMenu();  // A lane to add first
+                return;
+            }
+            shownLane = lanes.front().controller;
+            resized();
+        }
+        padView = PadView::lane;
+    }
+    if (notify)
+        notify (padView == PadView::notes ? juce::String ("Pads: notes")
+                : padView == PadView::expression ? "Pads: the note's " + ClipExpression::name (expressionDimension).toLowerCase() + " (the knob EXPRESSION picks it)"
+                : "Pads: the " + ClipExpression::controllerName (shownLane) + " lane");
+    update();
+}
+
+std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getCurvePads()
+{
+    // A column per point (the note's: along it; the lane's: the pads' steps), lit up to its value
+    std::array<std::array<PadLed, 8>, 8> pads {};
+    const auto colour = ShepherdColours::trackColour (track);
+    ClipExpression::Curve curve;
+    float minimum = 0.0f, maximum = 1.0f, neutral = 0.0f;
+    std::function<double (int)> timeOf;
+    if (padView == PadView::expression)
+    {
+        const auto note = getNote (selectedNote);
+        if (! note.has_value())
+            return pads;
+        curve = ClipExpression::parse (note->expression[(size_t) expressionDimension]);
+        minimum = ClipExpression::minimum (expressionDimension);
+        maximum = ClipExpression::maximum (expressionDimension);
+        neutral = ClipExpression::neutral (expressionDimension);
+        const double duration = note->duration;
+        timeOf = [duration] (int column) { return duration * column / 7.0; };
+    }
+    else
+    {
+        const auto lane = getShownLane();
+        if (! lane.has_value())
+            return pads;
+        curve = ClipExpression::parse (lane->points);
+        minimum = ClipExpression::controllerMinimum (lane->controller);
+        neutral = minimum < 0.0f ? 0.0f : minimum;
+        timeOf = [this] (int column) { return padsBeatOffset + column * padStep(); };
+    }
+    for (int column = 0; column < 8; ++column)
+    {
+        const float value = ClipExpression::valueAt (curve, timeOf (column), neutral);
+        const int level = juce::jlimit (0, 7, juce::roundToInt ((value - minimum) / (maximum - minimum) * 7.0f));
+        bool hasPoint = false;
+        for (const auto& point : curve)
+            hasPoint = hasPoint || std::abs (point.time - timeOf (column)) < 1.0e-4;
+        for (int row = 0; row < 8; ++row)
+        {
+            const int rowLevel = 7 - row;
+            if (rowLevel < level)
+                pads[(size_t) row][(size_t) column] = { ShepherdColours::darker1 (colour), false };
+            else if (rowLevel == level)
+                pads[(size_t) row][(size_t) column] = { hasPoint ? ShepherdColours::white : colour, false };
+        }
+    }
+    return pads;
+}
+
+void ClipEditor::curvePadPressed (int column, int row, bool longPress)
+{
+    // A tap: a point at the column (the row's value); a long press: the column's point removed
+    const float level = (float) (7 - row) / 7.0f;
+    auto edit = [column, longPress, level] (ClipExpression::Curve curve, double time, float minimum, float maximum)
+    {
+        curve.erase (std::remove_if (curve.begin(), curve.end(), [time] (const auto& point) { return std::abs (point.time - time) < 1.0e-4; }), curve.end());
+        if (! longPress)
+            curve.push_back ({ time, minimum + level * (maximum - minimum) });
+        std::sort (curve.begin(), curve.end(), [] (const auto& a, const auto& b) { return a.time < b.time; });
+        juce::ignoreUnused (column);
+        return curve;
+    };
+    if (padView == PadView::expression)
+    {
+        const auto note = getNote (selectedNote);
+        if (! note.has_value())
+            return;
+        const auto curve = ClipExpression::parse (note->expression[(size_t) expressionDimension]);
+        setNoteExpression (selectedNote, expressionDimension, edit (curve, note->duration * column / 7.0,
+                                                                     ClipExpression::minimum (expressionDimension), ClipExpression::maximum (expressionDimension)));
+    }
+    else if (const auto lane = getShownLane())
+    {
+        const auto curve = ClipExpression::parse (lane->points);
+        setLanePoints (lane->uuid, edit (curve, padsBeatOffset + column * padStep(), ClipExpression::controllerMinimum (lane->controller), 1.0f));
+    }
 }
 
 juce::ValueTree ClipEditor::clipState() const
@@ -1351,6 +1498,8 @@ void ClipEditor::setLanePoints (const juce::String& uuid, const ClipExpression::
 void ClipEditor::addLane (const juce::String& controller)
 {
     shownLane = controller;
+    if (std::exchange (laneForPads, false))
+        padView = PadView::lane;  // Added for the pads (Automate)
     for (const auto& lane : ClipInfo::getAutomationLanes (clipState()))
         if (lane.controller == controller)
             return update();
@@ -1402,7 +1551,7 @@ void ClipEditor::showExpressionMenu()
 
 void ClipEditor::showLanesMenu()
 {
-    juce::PopupMenu menu;
+    MenuModel menu;
     menu.addSectionHeader ("Automation lane shown");
     const auto lanes = ClipInfo::getAutomationLanes (clipState());
     menu.addItem ("None", true, shownLane.isEmpty(), [this] { shownLane.clear(); update(); resized(); });
@@ -1416,7 +1565,7 @@ void ClipEditor::showLanesMenu()
             resized();
         });
     }
-    juce::PopupMenu add, otherCcs;
+    MenuModel add, otherCcs;
     for (const auto& [controller, name] : std::vector<std::pair<juce::String, juce::String>> {
              { "pitchBend", "Pitch bend" }, { "channelPressure", "Channel pressure" }, { "cc1", "CC 1 (modulation)" }, { "cc7", "CC 7 (volume)" },
              { "cc10", "CC 10 (pan)" }, { "cc11", "CC 11 (expression)" }, { "cc64", "CC 64 (sustain)" }, { "cc71", "CC 71 (resonance)" },
@@ -1441,7 +1590,9 @@ void ClipEditor::showLanesMenu()
             resized();
         });
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lanesButton).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (8));
+    if (showMenuOnPush && showMenuOnPush (menu))
+        return;
+    menu.toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lanesButton).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (8));
 }
 
 void ClipEditor::update()
@@ -1449,6 +1600,7 @@ void ClipEditor::update()
     const auto clip = clipState();
     if (! clip.isValid())
         return;
+    applyPendingAudioValues();
     lastState = clip;
     const auto info = ClipInfo::fromState (clip);
     if (! selectedNotes.isEmpty())
@@ -1513,6 +1665,7 @@ void ClipEditor::update()
         shownLane.clear();
     lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
     lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
+    automateButton.setLed (padView != PadView::notes ? colour : ShepherdColours::grayDark);
     deleteNoteButton.setEnabledLook (selectedNote.isNotEmpty());
     // Frozen: with how much faster or slower than when frozen it plays (its audio stretched)
     const auto frozenRatio = ClipInfo::ratioLabel (info.frozenTempoRatio (clipState()));
@@ -1566,6 +1719,8 @@ void ClipEditor::update()
 
 std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
 {
+    if (audioMode() && mode != Mode::generator)
+        return getAudioKnobs();
     const auto info = clipInfo();
     const auto colour = ShepherdColours::trackColour (track);
     if (mode == Mode::generator)
@@ -1592,7 +1747,9 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
                 { "CHANCE", juce::String (juce::roundToInt (note->chance * 100.0f)) + "%", colour, note->chance },
                 { "VELOCITY", juce::String (juce::roundToInt (note->velocity * 127.0f)), colour, note->velocity },
                 { "EXPRESSION", ClipExpression::name (expressionDimension), colour, (float) expressionDimension / 2.0f },
-                { "VIEW", noteName (lowestNote) + "+" },
+                polymeter() ? PushDisplay::KnobInfo { "ROW LENGTH", Polymeter::rowSteps (clipState(), note->midiNote) > 0
+                                                                       ? juce::String (Polymeter::rowSteps (clipState(), note->midiNote)) + " steps" : juce::String ("Clip's"), colour }
+                            : PushDisplay::KnobInfo { "VIEW", noteName (lowestNote) + "+" },
             }};
         }
     }
@@ -1610,6 +1767,18 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
 
 void ClipEditor::knobIncrement (int knob, int increment)
 {
+    if (audioMode() && mode != Mode::generator)
+    {
+        audioKnobIncrement (knob, increment);
+        return;
+    }
+    if (knob == 7 && mode == Mode::note && polymeter())
+    {
+        // Polymeter: the length of the selected note's row, in steps (0: the clip's)
+        if (const auto note = getNote (selectedNote))
+            setRowLength (note->midiNote, juce::jlimit (0, 1024, Polymeter::rowSteps (clipState(), note->midiNote) + (increment > 0 ? 1 : -1)));
+        return;
+    }
     if (knob == 7 && mode != Mode::generator)
     {
         lowestNote += increment;
@@ -1707,6 +1876,11 @@ void ClipEditor::knobIncrement (int knob, int increment)
 
 void ClipEditor::knobTapped (int knob)
 {
+    if (audioMode() && mode != Mode::generator)
+    {
+        audioKnobTapped (knob);
+        return;
+    }
     if (mode == Mode::generator && (knob == 0 || knob == 7))
         generateSequence();
     else if (mode == Mode::clip && knob == 0)
@@ -3101,6 +3275,8 @@ void ClipEditor::PianoRoll::mouseMagnify (const juce::MouseEvent& e, float scale
 
 void ClipEditor::loadAudioFile()
 {
+    if (onBrowseAudioFile && onBrowseAudioFile (track, scene))
+        return;
    #if JUCE_IOS
     // The system's picker (audio files, a copy in the app's sandbox)
     AudioFilePicker::pick ([safe = juce::Component::SafePointer<ClipEditor> (this)] (const juce::File& file)
@@ -3486,4 +3662,220 @@ void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition,
         }
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
+}
+
+//==============================================================================
+// Audio clips on the Push
+
+ClipEditor::AudioPosition ClipEditor::getAudioPosition() const
+{
+    AudioPosition position;
+    auto* clip = sequencer.getClipAt (track, scene);
+    if (clip == nullptr)
+        return position;
+    position.playback = clip->audioPlayback;
+    const double speed = position.playback != nullptr ? position.playback->speed : (double) clipState().getProperty (AudioClipIDs::audioSpeed, 1.0);
+    position.secondsPerBeat = 60.0 / juce::jmax (1.0, clip->getClipBpm()) * speed;
+    if (position.playback != nullptr && position.playback->source != nullptr && position.playback->source->audio != nullptr)
+    {
+        const auto& source = *position.playback->source;
+        position.total = source.audio->getNumSamples() / source.sampleRate;
+        position.start = position.playback->start * source.stretch;
+    }
+    return position;
+}
+
+std::array<PushDisplay::KnobInfo, 8> ClipEditor::getAudioKnobs()
+{
+    const auto state = clipState();
+    const auto info = clipInfo();
+    const auto colour = ShepherdColours::trackColour (track);
+    auto value = [&state] (const juce::Identifier& id, double defaultValue) { return (double) state.getProperty (id, defaultValue); };
+    const double gain = value (AudioClipIDs::audioGain, 0.0), speed = value (AudioClipIDs::audioSpeed, 1.0);
+    const double stretch = pendingStretch > 0.0f ? (double) pendingStretch : value (AudioClipIDs::audioStretch, 1.0);
+    const double pitch = pendingPitch > -50.0f ? (double) pendingPitch : value (AudioClipIDs::audioPitch, 0.0);
+    const double bpm = pendingAudioBpm > 0.0f ? (double) pendingAudioBpm : value (AudioClipIDs::audioBpm, info.tempo (state));
+    const bool follow = state.getProperty (AudioClipIDs::audioFollowTempo, false);
+    const auto audio = getAudioPosition();
+    const double start = value (AudioClipIDs::audioStart, 0.0);
+    const double fileSeconds = audio.playback != nullptr ? audio.playback->source->originalSeconds : 0.0;
+    return {{
+        { "START", juce::String (start, 2) + " s", colour, fileSeconds > 0.0 ? (float) (start / fileSeconds) : 0.0f },
+        { "LENGTH", std::fmod (info.length, (double) juce::jmax (1, meter())) == 0.0 ? juce::String ((int) (info.length / juce::jmax (1, meter()))) + " bars"
+                                                                                  : juce::String (info.length, 1) + " beats",
+          colour, (float) juce::jmin (1.0, info.length / 64.0) },
+        { "GAIN", (gain > 0.0 ? "+" : "") + juce::String (gain, 1) + " dB", colour, (float) ((gain + 60.0) / 72.0) },
+        { "SPEED", "x" + juce::String (speed, 3), ShepherdColours::white, (float) (0.5 + std::log2 (speed) / 4.0) },
+        { "STRETCH", "x" + juce::String (stretch, 3), ShepherdColours::white, (float) (0.5 + std::log2 (stretch) / 4.0) },
+        { "PITCH", (pitch > 0.0 ? "+" : "") + juce::String (pitch, 1) + " st", ShepherdColours::white, (float) ((pitch + 24.0) / 48.0) },
+        { "AUDIO BPM", juce::String (bpm, 1), follow ? colour : ShepherdColours::white },
+        { "FOLLOW TEMPO", follow ? "On" : "Off", follow ? colour : ShepherdColours::white, follow ? 1.0f : 0.0f },
+    }};
+}
+
+void ClipEditor::audioKnobIncrement (int knob, int increment)
+{
+    const auto state = clipState();
+    auto value = [&state] (const juce::Identifier& id, double defaultValue) { return (double) state.getProperty (id, defaultValue); };
+    switch (knob)
+    {
+        case 0:
+        {
+            // A 400th of the file per step (the audio's seconds before stretching)
+            const auto audio = getAudioPosition();
+            if (audio.playback == nullptr)
+                return;
+            const double fileSeconds = audio.playback->source->originalSeconds;
+            setClipProperty (AudioClipIDs::audioStart, juce::jlimit (0.0, fileSeconds, value (AudioClipIDs::audioStart, 0.0) + increment * fileSeconds / 400.0));
+            break;
+        }
+        case 1:
+            if (! refuseIfFrozen())
+                setLength (juce::jlimit (1.0, 1024.0, clipInfo().length + increment));
+            break;
+        case 2: setClipProperty (AudioClipIDs::audioGain, juce::jlimit (-60.0, 12.0, value (AudioClipIDs::audioGain, 0.0) + 0.5 * increment)); break;
+        case 3: setClipProperty (AudioClipIDs::audioSpeed, juce::jlimit (0.25, 4.0, std::round (value (AudioClipIDs::audioSpeed, 1.0) * std::pow (2.0, increment / 96.0) * 1000.0) / 1000.0)); break;
+        // Stretch, pitch and audio BPM take a while to apply (the audio is stretched again): applied when they stop
+        case 4:
+            pendingStretch = (float) juce::jlimit (0.25, 4.0, (pendingStretch > 0.0f ? (double) pendingStretch : value (AudioClipIDs::audioStretch, 1.0)) * std::pow (2.0, increment / 96.0));
+            lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            break;
+        case 5:
+            pendingPitch = (float) juce::jlimit (-24.0, 24.0, (pendingPitch > -50.0f ? (double) pendingPitch : value (AudioClipIDs::audioPitch, 0.0)) + 0.1 * increment);
+            lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            break;
+        case 6:
+            pendingAudioBpm = (float) juce::jlimit (10.0, 999.0, (pendingAudioBpm > 0.0f ? (double) pendingAudioBpm : value (AudioClipIDs::audioBpm, clipInfo().tempo (state))) + 0.1 * increment);
+            lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            break;
+        case 7:
+            if ((increment > 0) != (bool) state.getProperty (AudioClipIDs::audioFollowTempo, false))
+                followTempoButton.onTap();
+            break;
+        default: break;
+    }
+    audioView.repaint();
+}
+
+void ClipEditor::audioKnobTapped (int knob)
+{
+    // Shift + touch: back to the default (audio BPM: the tempo now)
+    switch (knob)
+    {
+        case 0: setClipProperty (AudioClipIDs::audioStart, 0.0); break;
+        case 2: gainControl.onReset(); break;
+        case 3: speedControl.onReset(); break;
+        case 4: stretchControl.onReset(); break;
+        case 5: pitchControl.onReset(); break;
+        case 6: audioBpmControl.onReset(); break;
+        case 7: followTempoButton.onTap(); break;
+        default: break;
+    }
+    audioView.repaint();
+}
+
+void ClipEditor::applyPendingAudioValues()
+{
+    if (lastPushAudioTurn <= 0.0 || juce::Time::getMillisecondCounterHiRes() * 0.001 - lastPushAudioTurn < 0.6)
+        return;
+    lastPushAudioTurn = 0.0;
+    if (pendingStretch > 0.0f)
+        stretchControl.onRelease();
+    if (pendingPitch > -50.0f)
+        pitchControl.onRelease();
+    if (pendingAudioBpm > 0.0f)
+        audioBpmControl.onRelease();
+}
+
+std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getAudioPads()
+{
+    // 64 points along the clip (from the top left), as bright as the audio there; the playhead white
+    std::array<std::array<PadLed, 8>, 8> pads {};
+    const auto info = clipInfo();
+    const auto audio = getAudioPosition();
+    const auto colour = ShepherdColours::trackColour (track);
+    if (audio.playback == nullptr || info.length <= 0.0)
+        return pads;
+    const int playheadPad = info.playing ? (int) std::floor (std::fmod (info.playhead, info.length) / info.length * 64.0) : -1;
+    for (int i = 0; i < 64; ++i)
+    {
+        const double from = info.length * i / 64.0 * audio.secondsPerBeat, to = info.length * (i + 1) / 64.0 * audio.secondsPerBeat;
+        const float peak = audio.playback->peakBetween (from, to);
+        auto& pad = pads[(size_t) (i / 8)][(size_t) (i % 8)];
+        pad.colour = i == playheadPad ? ShepherdColours::white
+                   : peak > 0.5f ? colour : peak > 0.12f ? ShepherdColours::darker1 (colour) : ShepherdColours::darker2 (colour);
+    }
+    return pads;
+}
+
+void ClipEditor::audioPadPressed (int column, int row, bool longPress)
+{
+    const auto info = clipInfo();
+    if (info.length <= 0.0)
+        return;
+    const double beat = info.length * (row * 8 + column) / 64.0;
+    if (! longPress)
+    {
+        clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, { juce::String (beat) });
+        return;
+    }
+    // The clip starts there (in the file: the audio's seconds before stretching)
+    const auto audio = getAudioPosition();
+    if (audio.playback == nullptr)
+        return;
+    const double stretch = juce::jmax (0.01, (double) audio.playback->source->stretch);
+    const double start = juce::jlimit (0.0, audio.playback->source->originalSeconds, audio.playback->start + beat * audio.secondsPerBeat / stretch);
+    setClipProperty (AudioClipIDs::audioStart, start);
+    if (notify)
+        notify ("Clip starts at " + juce::String (start, 2) + " s");
+    audioView.repaint();
+}
+
+void ClipEditor::drawPushDisplay (juce::Graphics& g)
+{
+    if (! audioMode() || mode == Mode::generator)
+        return;
+    // Below the knobs: the whole (stretched) audio, the clip's part lit, its start, its bars and the playhead
+    const juce::Rectangle<float> area (6.0f, 90.0f, 948.0f, 46.0f);
+    const auto colour = ShepherdColours::trackColour (track);
+    const auto info = clipInfo();
+    const auto audio = getAudioPosition();
+    if (audio.playback == nullptr || audio.total <= 0.0)
+    {
+        PushDrawing::text (g, info.recording ? "Recording the audio input..." : "No audio: load a file, or record the audio input (Rec)",
+                           area, 15.0f, ShepherdColours::grayLight, juce::Justification::centred);
+        return;
+    }
+    const double clipEnd = audio.start + info.length * audio.secondsPerBeat;
+    const double from = juce::jmin (0.0, audio.start), to = juce::jmax (audio.total, clipEnd) * 1.01;
+    auto x = [&] (double seconds) { return area.getX() + (float) ((seconds - from) / (to - from)) * area.getWidth(); };
+    const auto& source = *audio.playback->source;
+    constexpr int columns = 316;
+    std::vector<float> peaks ((size_t) columns, 0.0f);
+    for (int i = 0; i < columns; ++i)
+    {
+        const double a = from + (to - from) * i / columns, b = from + (to - from) * (i + 1) / columns;
+        const int first = juce::jmax (0, (int) (a * source.sampleRate / AudioClipSource::peakBlock));
+        const int last = juce::jmin ((int) source.peaks.size(), (int) std::ceil (b * source.sampleRate / AudioClipSource::peakBlock));
+        for (int p = first; p < last; ++p)
+            peaks[(size_t) i] = juce::jmax (peaks[(size_t) i], source.peaks[(size_t) p] * audio.playback->gain);
+    }
+    const float litFrom = (float) ((audio.start - from) / (to - from)), litTo = (float) ((clipEnd - from) / (to - from));
+    PushDrawing::waveform (g, peaks, area, colour, { litFrom, litTo }, ShepherdColours::control);
+    // The bars of the clip (beats shorter), its start and end
+    const int meterBeats = juce::jmax (1, meter());
+    for (int beat = 0; beat <= (int) info.length; ++beat)
+    {
+        g.setColour (ShepherdColours::grayLight);
+        g.fillRect (x (audio.start + beat * audio.secondsPerBeat), area.getBottom() - (beat % meterBeats == 0 ? 6.0f : 3.0f), 1.0f, beat % meterBeats == 0 ? 6.0f : 3.0f);
+    }
+    g.setColour (ShepherdColours::white);
+    g.fillRect (x (audio.start) - 1.0f, area.getY(), 2.0f, area.getHeight());
+    g.setColour (ShepherdColours::grayLight);
+    g.fillRect (x (clipEnd) - 1.0f, area.getY(), 2.0f, area.getHeight());
+    if (info.playing && info.length > 0.0)
+    {
+        g.setColour (ShepherdColours::white);
+        g.fillRect (x (audio.start + std::fmod (info.playhead, info.length) * audio.secondsPerBeat) - 1.0f, area.getY(), 2.0f, area.getHeight());
+    }
 }

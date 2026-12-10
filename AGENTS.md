@@ -30,10 +30,12 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
                            MpeConverter, MusicalContext, Playhead, DeviceDefinitions (the controls of hardware
                            devices), ActionResult, defines_shepherd.h (state IDs, action addresses)
   Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor, TrackPanel,
-                           MixerPanel, KeyboardPanel, SetupPanel, FreesoundPanel, DefinitionEditor, AboutPanel,
+                           MixerPanel, KeyboardPanel, SetupPanel, PushPages (the Push's menus and pages),
+                           FreesoundPanel, DefinitionEditor, AboutPanel,
                            ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
-  Source/push/             Push 2 and Push 3 support (protocol, display renderer, the real Push: its MIDI ports and
-                           its display over USB with IOKit, usbfs or WinUSB, simulator window on macOS)
+  Source/push/             Push 2 and Push 3 support (protocol, display renderer, PushPage: a page on the Push, the
+                           real Push: its MIDI ports and its display over USB with IOKit, usbfs or WinUSB, simulator
+                           window on macOS)
   Source/freesound/        Freesound client and OAuth login
   Source/common/           Fifo (SPSC queue), ReleasePool, ValueTreeObjectList
   Source/ios/              iPad-only code (audio file picker; PushDisplayDriver: the DriverKit extension of the Push
@@ -154,7 +156,7 @@ STATE (settings)
   `audioDeviceSettings.xml` (the audio device chosen last, with `/audio/setDevice`).
 
 The WebSocket server (`ShepherdWebSocketsServer` in `Sequencer.h`) listens on 127.0.0.1, or on 0.0.0.0 if other
-devices are allowed (About > Other devices, saved as `allowOtherDevicesToConnect` in `backendSettings.json`; switching
+devices are allowed (About > Allow connections from external devices, saved as `allowOtherDevicesToConnect` in `backendSettings.json`; switching
 restarts the server on the same port), on the first port from 8126 where nothing listens (each running instance has
 its own; the About panel shows the address), at `ws://<host>:<port>/shepherd_coms/`. Its
 handshake uses `Source/common/WebSocketCrypto.h` instead of OpenSSL (it must be included before `server_ws.hpp`).
@@ -189,6 +191,8 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
+  `SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound` opens
+  that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
   A real Push is used when Setup > Push is on (`pushEnabled` in `backendSettings.json`; the Push's
   ports are found by name, `Push2Hardware::findPushPort`; use `SHEPHERD_DEBUG_DATA_LOCATION` to try it without changing yours). Both can be connected at once (Push2Device
   sends to all its transports).

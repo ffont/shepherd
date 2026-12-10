@@ -133,6 +133,7 @@ A few things that help:
 - Tap the selected track's button to open its track panel (instrument, effects, gain).
 - Delete, ×2, Quantize, Rec and Duplicate work while held: hold one and tap a clip (or a scene, for Duplicate).
 - A tap on Rec records in the selected track's clip (another tap stops); Fix len sets the length of new recordings.
+  An audio track records an audio input or another track (after its effects): choose it in its track panel.
 - The small record button next to Save records the session: tapped, it blinks (armed), and each time the session
   plays it records until it stops, in a new file named with the date, time and session name (`20261209-1304 My
   session.wav`). Tap it again to stop. Long press it (or right click) to choose the folder (by default `recordings` in
@@ -150,6 +151,30 @@ shows the clips playing and the knobs of what is open:
 <img src="docs/app/push2_display_session.png" width="640"/><br/>
 <img src="docs/app/push2_display_clip_editor.png" width="640"/>
 </p>
+
+Almost everything the app's window does can be done from the Push alone. Pages open on its display over the clips
+(Session closes them all, Select closes one): their settings on the encoders, their choices in the upper row and, on
+some, their actions in the lower row.
+
+| On the Push | What it does |
+|---|---|
+| Select + Metronome | The setup's General tab: the 6th knob is the metronome's volume |
+| Select + pad, scene button or track button | The clip's menu, the scene's page (length, position, play, duplicate, copy, paste, clear, rename, remove) or the track's menu, on the display |
+| Duplicate + pad, then pad | Copies the clip there (Duplicate + scene button: duplicates the scene; a tap: the selected scene) |
+| Convert + pad / Undo + pad | Freezes (or unfreezes) the clip / undoes the clip's last change |
+| Stop + track or scene button, Shift + Stop | Stops their clips, all the clips |
+| Mute or Solo + track button | Mutes or solos the track |
+| Delete + scene button, New | Clears the scene (asks first), adds a scene after the selected one |
+| Shift + Record | Arms the session recording |
+| Device, Add Device, Browse | The track's instrument and effects (parameters on the encoders, a page at a time; Delete or Mute + effect removes or bypasses it, Shift + Left/Right moves it, Select + touch a knob assigns it to a master knob), add an effect, choose the instrument |
+| Mix | Volume of each track (Mix again: pan), mute in the upper row, levels |
+| Setup | General, Sessions (new, save, save as, load, delete), Recording, Devices, Audio, Network, Push (pad expression and curves), About |
+| Clip editor | Layout: steps or notes; Automate: the pads edit the selected note's expression or an automation lane; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
+
+Names are typed with the encoders: each one turns through the characters of a letter (Shift: a group at a time),
+Page left/right shows the next 8, and the upper row has suggestions. Confirmations and menus asked from the Push
+appear on its display, the ones asked from the window on the screen. The pads send their pressure (and slide and
+glide, on a Push 3) as MPE to MPE instruments and as polyphonic aftertouch to the others (Setup > Push on the Push).
 
 To use a **Push 2 or Push 3**, connect it with USB and turn on **Setup > Push > Use Push as controller**. Shepherd
 finds the Push's User port by itself (also when the Push is connected later), and puts the Push in User mode, so Ableton Live can run at the same time
@@ -186,7 +211,7 @@ follow its state) through a WebSocket connection. **The [API documentation](http
 guides, the Python reference, every action, and the WebSocket protocol (for clients in other languages). Each running Shepherd listens for these connections on its own port
 (8126, or the next free one if another instance uses it). The About panel (tap the logo) shows its address, e.g.
 `ws://localhost:8126/shepherd_coms/`. Only scripts on the same machine can connect, unless you allow other devices
-there (Other devices: allowed): then the address has the machine's IP address, to control Shepherd (on a Mac or an
+there (Allow connections from external devices: on): then the address has the machine's IP address, to control Shepherd (on a Mac or an
 iPad) from a computer in the same network.
 
 pyshepherd needs `websocket-client` (`pip install websocket-client`). This script, run from the repository's root

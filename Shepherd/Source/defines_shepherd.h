@@ -84,7 +84,7 @@
 #define ACTION_ADDRESS_TRACK_SET_MASTER_KNOB "/track/setMasterKnob"           // Knob 0..7, controller ("" for none)
 #define ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME "/track/setMasterKnobName"
 #define ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS "/track/resetMasterKnobs"     // Controllers ("|"-separated; none: defaults)
-#define ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT "/track/setAudioInput"           // "", "none", "1", "1-2"...
+#define ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT "/track/setAudioInput"           // "", "none", "1", "1-2"..., "track:<uuid>"
 #define ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE "/track/setAudioRecordMode" // replace or overdub
 
 #define ACTION_ADDRESS_DEVICE "/device"
@@ -129,6 +129,7 @@
 #define ACTION_ADDRESS_METRONOME_ON "/metronome/on"
 #define ACTION_ADDRESS_METRONOME_OFF "/metronome/off"
 #define ACTION_ADDRESS_METRONOME_ON_OFF "/metronome/onOff"
+#define ACTION_ADDRESS_METRONOME_SET_VOLUME "/metronome/setVolume"  // dB (-60: silent, up to +6)
 
 #define ACTION_ADDRESS_SETTINGS "/settings"
 #define ACTION_ADDRESS_SETTINGS_LOAD_SESSION "/settings/load"   // Aliases of /session/load, save and new
@@ -247,6 +248,7 @@ DECLARE_ID (bpmMultiplier)
 DECLARE_ID (meter)
 DECLARE_ID (barCount)
 DECLARE_ID (metronomeOn)
+DECLARE_ID (metronomeVolume)  // dB (a property of the SESSION; 0 by default)
 DECLARE_ID (inputMonitoring)
 DECLARE_ID (outputHardwareDeviceName)
 DECLARE_ID (clipLengthInBeats)

@@ -29,7 +29,7 @@ parameters_data = {
     'audiofollowtempo': (bool, "audio_follow_tempo"),  # Audio clips: stretched by audio_bpm / the clip's tempo
     'audiofreesoundid': (int, "audio_freesound_id"),
     'audiogain': (float, "audio_gain"),  # dB
-    'audioinput': (str, "audio_input"),  # Track audio: "" (the device's), "none", "1", "1-2"...
+    'audioinput': (str, "audio_input"),  # Track audio: "" (the device's), "none", "1", "1-2"..., "track:<uuid>"
     'audioinputchannels': (str, "audio_input_channels"),
     'audiopitch': (float, "audio_pitch"),  # Semitones
     'audiorecordmode': (str, "audio_record_mode"),  # Audio tracks: "replace" or "overdub"
@@ -76,6 +76,7 @@ parameters_data = {
     'mastergain': (float, "master_gain"),  # Session: dB
     'meter': (int, "meter"),
     'metronomeon': (bool, "metronome_on"),
+    'metronomevolume': (float, "metronome_volume"),  # Session: dB
     'midiccparametervalueslist': (str, "midi_cc_parameter_values_list"),
     'midichannel': (int, "midi_channel"),
     'mididevicename': (str, "midi_device_name"),
@@ -492,6 +493,7 @@ class Session(BaseShepherdClass):
     master_gain: float
     meter: int
     metronome_on: bool
+    metronome_volume: float = 0.0  # (not in the state until it is set)
     name: str
     playing: bool
     record_automation_enabled: bool
@@ -616,6 +618,10 @@ class Session(BaseShepherdClass):
     def metronome_on_off(self, wait=True):
         """Turns the metronome on or off."""
         return self._send_msg_to_app('/metronome/onOff', [], wait=wait)
+
+    def set_metronome_volume(self, decibels, wait=True):
+        """The metronome's volume in dB (-60: silent, up to +6; 0 by default). Not an undo step."""
+        return self._send_msg_to_app('/metronome/setVolume', [decibels], wait=wait)
 
     def set_bpm(self, new_bpm, wait=True):
         """Sets the tempo (beats per minute)."""
@@ -800,7 +806,11 @@ class Track(BaseShepherdClass):
         return self._track_action('/track/resetMasterKnobs', ['|'.join(controllers or [])], wait=wait)
 
     def set_audio_input(self, channels, wait=True):
-        """The audio input an audio track records: '' (its device's), 'none', '1' or '1-2' (channels from 1)."""
+        """The audio input an audio track records: '' (its device's), 'none', '1' or '1-2' (channels from 1), or
+        another track (a Track or 'track:<uuid>'; audio tracks only): what it plays after its effects, before its
+        gain, pan and mute. A track can't record itself."""
+        if hasattr(channels, 'uuid'):
+            channels = 'track:' + channels.uuid
         return self._track_action('/track/setAudioInput', [channels], wait=wait)
 
     def set_audio_record_mode(self, mode, wait=True):

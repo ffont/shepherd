@@ -9,9 +9,11 @@ session.play_stop()
 session.set_bpm(120)
 session.set_meter(3)          # Beats per bar
 session.metronome_on_off()
+session.set_metronome_volume(-12)  # dB (-60: silent, up to +6)
 ```
 
-`session.playing`, `session.bpm`, `session.meter`, `session.bar_count` and `session.metronome_on` follow them.
+`session.playing`, `session.bpm`, `session.meter`, `session.bar_count`, `session.metronome_on` and
+`session.metronome_volume` follow them.
 `doing_count_in` is true during the count in before recording.
 
 ## Scenes

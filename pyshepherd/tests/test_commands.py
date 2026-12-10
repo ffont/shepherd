@@ -116,6 +116,7 @@ TRACK_AUDIO_COMMANDS = [
     (lambda app: app.session.tracks[1].audio.effects[0].set_parameter_page(1),
      '/track/setParameterPage:{};{};1'.format(T2, FX1)),
     (lambda app: app.session.set_master_gain(-2.5), '/session/setMasterGain:-2.5'),
+    (lambda app: app.session.set_metronome_volume(-12), '/metronome/setVolume:-12'),
 ]
 
 

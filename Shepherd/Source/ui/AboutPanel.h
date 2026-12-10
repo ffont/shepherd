@@ -150,9 +150,10 @@ public:
         sourceLink.setBounds (row.withWidth (juce::jmin (row.getWidth(), 260)));
         row = b.removeFromTop (28);
         remoteArea = row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font, remoteText) + 6);
-        otherDevicesButton.setBounds (row.removeFromRight (200).reduced (0, 1));
-        row.removeFromRight (8);
         remoteAddress.setBounds (row.reduced (0, 2));
+        b.removeFromTop (4);
+        row = b.removeFromTop (28);
+        otherDevicesButton.setBounds (row.withWidth (juce::jmin (row.getWidth(), 340)).reduced (0, 1));
         b.removeFromTop (12);
         licensesLabelArea = b.removeFromTop (22);
         licenses.setBounds (b);
@@ -171,7 +172,7 @@ private:
         const auto text = port > 0 ? "ws://" + host + ":" + juce::String (port) + "/shepherd_coms/" : juce::String ("not available");
         if (remoteAddress.getText() != text)
             remoteAddress.setText (text, false);
-        otherDevicesButton.setLabel (otherDevices ? "Other devices: allowed" : "Other devices: no");
+        otherDevicesButton.setLabel (otherDevices ? "Allow connections from external devices: on" : "Allow connections from external devices: off");
         otherDevicesButton.setLed (otherDevices ? ShepherdColours::green.darker (0.3f) : ShepherdColours::control);
     }
 

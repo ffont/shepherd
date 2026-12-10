@@ -19,6 +19,7 @@ action. Actions marked *long* reply `started` before they finish.
 | `/metronome/on` | | |
 | `/metronome/off` | | |
 | `/metronome/onOff` | | `Session.metronome_on_off` |
+| `/metronome/setVolume` | dB (-60: silent, up to +6) | `Session.set_metronome_volume` |
 
 ## Session
 
@@ -170,7 +171,7 @@ All take the track first.
 | `/track/setMasterKnob` | knob 0..7, controller (`""` for none) | `Track.set_master_knob` |
 | `/track/setMasterKnobName` | knob 0..7, name (`""` for the parameter's) | `Track.set_master_knob_name` |
 | `/track/resetMasterKnobs` | controllers separated by &#124; (none: the first 8 parameters) | `Track.reset_master_knobs` |
-| `/track/setAudioInput` | `""` (the device's), `none`, `1`, `1-2`... (channels from 1) | `Track.set_audio_input` |
+| `/track/setAudioInput` | `""` (the device's), `none`, `1`, `1-2`... (channels from 1), or `track:<uuid>` (audio tracks: another track, after its effects) | `Track.set_audio_input` |
 | `/track/setAudioRecordMode` | `replace` or `overdub` | `Track.set_audio_record_mode` |
 
 ## Hardware devices

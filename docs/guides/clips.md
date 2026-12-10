@@ -154,4 +154,7 @@ clip.set_property('audioPitch', -2) # Semitones
 
 Their settings are `set_property` names: `audioGain` (dB), `audioSpeed`, `audioStretch` (2: twice as long),
 `audioPitch` (semitones), `audioStart` (seconds), `audioBpm` (the tempo of the audio) and `audioFollowTempo`.
-Recording into a clip of an audio track records its audio input (`track.set_audio_input('1-2')`).
+Recording into a clip of an audio track records its audio input (`track.set_audio_input('1-2')`), or another track
+(`track.set_audio_input(session.tracks[0])`): what it plays after its effects, before its volume, pan and mute (so it
+can be muted while it is recorded). The input of an audio track is never heard, so a track can't feed back into what it
+records.

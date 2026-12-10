@@ -77,9 +77,11 @@ namespace
 }
 
 void Push2DisplayRenderer::update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
-                                   const std::array<juce::String, 8>& newUpperRowLabels, const juce::String& newPadModeText)
+                                   const std::array<PushButtonInfo, 8>& newUpperRow, const juce::String& newPadModeText,
+                                   std::optional<std::array<PushButtonInfo, 8>> newLowerRow)
 {
-    upperRowLabels = newUpperRowLabels;
+    upperRow = newUpperRow;
+    lowerRow = std::move (newLowerRow);
     padModeText = newPadModeText;
     state = newState;
     showClips = newShowClips;
@@ -108,6 +110,11 @@ void Push2DisplayRenderer::draw (juce::Graphics& g)
         drawSessionPage (g);
     else
         drawKnobs (g);
+    if (drawExtra != nullptr)
+    {
+        juce::Graphics::ScopedSaveState saved (g);
+        drawExtra (g);
+    }
     if (padModeText.isNotEmpty())
     {
         // The note mode of the pads, above the track labels
@@ -115,42 +122,69 @@ void Push2DisplayRenderer::draw (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawText (padModeText, juce::Rectangle<float> (6.0f, (float) height - 38.0f, (float) width - 12.0f, 16.0f), juce::Justification::centredRight, true);
     }
-    drawTrackLabels (g);
+    if (lowerRow.has_value())
+        drawLowerRow (g);
+    else
+        drawTrackLabels (g);
     drawNotification (g);
 }
 
 void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
 {
-    // For each track, the clip that is playing (or cued to stop) or, if none, the one cued to play
+    // For each track, the clip that is playing (or cued to stop) or, if none, the one cued to play: its number, its
+    // notes or its waveform, the playhead, and a progress bar with the position and the length
     const auto tracks = ShepherdModel::getTracks (state);
     for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
     {
+        const float x = partWidth * (float) t;
+        const auto trackColour = ShepherdColours::trackColour (t);
         const int clipIndex = ShepherdModel::getPlayingOrCuedClipIndex (tracks[(size_t) t]);
         if (clipIndex < 0)
+        {
+            PushDrawing::text (g, juce::String (t + 1) + "-", { x + 6.0f, 2.0f, partWidth - 12.0f, 16.0f }, 13.0f, ShepherdColours::grayDark);
             continue;
+        }
         const auto clipState = ShepherdModel::getClips (tracks[(size_t) t])[(size_t) clipIndex];
         auto clip = ClipInfo::fromState (clipState);
         clip.playhead = movingPlayhead (t, clip);
-        const auto trackColour = ShepherdColours::trackColour (t);
-        const auto fontColour = ShepherdColours::darker1 (trackColour);
-        const float barHeight = (float) height - 20.0f;
-        const float position = clip.length > 0.0 ? (float) juce::jmin (1.0, clip.playhead / clip.length) : 0.0f;
-        const auto text = clip.length > 0.0 ? juce::String (clip.playhead, 1) + "\n(" + juce::String (clip.length, 1) + ")"
-                                            : juce::String (clip.playhead, 1);
-        // Progress bar with the position and the length
-        showText (g, t, 0.0f, text, barHeight, fontColour, trackColour, 0.2f, true, true, position);
-        // Track number - clip number
-        showText (g, t, 0.0f, juce::String (t + 1) + "-" + juce::String (clipIndex + 1), barHeight, fontColour, {}, 0.15f, false, false);
-        // The notes of the clip
-        if (clip.length > 0.0)
-            drawClip (g, clip, ClipInfo::getNotes (clipState),
-                      { partWidth * (float) t, 0.0f, partWidth, (float) height * 0.87f }, ShepherdColours::darker1 (trackColour), ShepherdColours::white);
+        const double loop = clip.playLength > 0.0 ? clip.playLength : clip.length;
+        const float position = loop > 0.0 ? (float) juce::jlimit (0.0, 1.0, std::fmod (clip.playhead, loop) / loop) : 0.0f;
+        const bool active = clip.playing || clip.cuedToPlay;
+        PushDrawing::text (g, juce::String (t + 1) + "-" + juce::String (clipIndex + 1) + (clip.frozen ? "  frozen" : ""),
+                           { x + 6.0f, 2.0f, partWidth - 12.0f, 16.0f }, 13.0f, active ? trackColour : ShepherdColours::darker1 (trackColour),
+                           juce::Justification::centredLeft, true);
+        const juce::Rectangle<float> frame (x + 6.0f, 22.0f, partWidth - 12.0f, 92.0f);
+        const auto contentColour = active ? trackColour : ShepherdColours::darker1 (trackColour);
+        if (! sessionWaveforms[(size_t) t].empty())
+            PushDrawing::waveform (g, sessionWaveforms[(size_t) t], frame, contentColour);
+        else if (loop > 0.0)
+        {
+            auto notesClip = clip;
+            notesClip.length = loop;
+            drawClip (g, notesClip, ClipInfo::getNotes (clipState), frame, contentColour, ShepherdColours::white);
+        }
+        if (clip.playing && loop > 0.0)
+        {
+            g.setColour (ShepherdColours::white);
+            g.fillRect (frame.getX() + frame.getWidth() * position - 1.0f, frame.getY(), 2.0f, frame.getHeight());
+        }
+        // Progress bar, position and length
+        const juce::Rectangle<float> bar (x + 6.0f, 119.0f, partWidth - 12.0f, 4.0f);
+        g.setColour (ShepherdColours::control);
+        g.fillRect (bar);
+        g.setColour (contentColour);
+        g.fillRect (bar.withWidth (bar.getWidth() * position));
+        const auto text = loop > 0.0 ? juce::String (std::fmod (clip.playhead, loop), 1) + " / " + juce::String (loop, 1)
+                                     : juce::String (clip.playhead, 1);
+        PushDrawing::text (g, text, { x + 6.0f, 124.0f, partWidth - 12.0f, 14.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredRight);
     }
 }
 
 bool Push2DisplayRenderer::isAnimating() const
 {
     if (notificationText.isNotEmpty())
+        return true;
+    if (isExtraAnimating != nullptr && isExtraAnimating())
         return true;
     if (! showClips)
         return false;
@@ -184,18 +218,20 @@ void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
 {
     // What the upper row buttons do (they are above the display), then a title (utils.show_title) and a value
     // (utils.show_value) for each encoder, and a bar with its position
-    const bool hasUpperRow = std::any_of (upperRowLabels.begin(), upperRowLabels.end(), [] (const auto& label) { return label.isNotEmpty(); });
+    const bool hasUpperRow = std::any_of (upperRow.begin(), upperRow.end(), [] (const auto& button) { return button.label.isNotEmpty(); });
     const float top = hasUpperRow ? 18.0f : 0.0f;
     for (int i = 0; i < 8 && hasUpperRow; ++i)
     {
-        if (upperRowLabels[(size_t) i].isEmpty())
+        const auto& button = upperRow[(size_t) i];
+        if (button.label.isEmpty())
             continue;
         const auto area = juce::Rectangle<float> (partWidth * (float) i + 2.0f, 0.0f, partWidth - 4.0f, 15.0f);
-        g.setColour (ShepherdColours::grayDark);
+        const bool coloured = button.colour.getSaturation() > 0.1f && button.colour.getBrightness() > 0.3f;
+        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : ShepherdColours::grayDark);
         g.fillRect (area);
-        g.setColour (ShepherdColours::white);
+        g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText (upperRowLabels[(size_t) i], area, juce::Justification::centred, true);
+        g.drawText (button.label, area, juce::Justification::centred, true);
     }
     for (int i = 0; i < 8; ++i)
     {
@@ -238,6 +274,21 @@ void Push2DisplayRenderer::drawTrackLabels (juce::Graphics& g)
             name = "+" + name;
         showText (g, t, (float) height - labelHeight, name, labelHeight, selected ? ShepherdColours::black : trackColour,
                   selected ? std::optional<juce::Colour> (trackColour) : std::optional<juce::Colour> (ShepherdColours::black));
+    }
+}
+
+void Push2DisplayRenderer::drawLowerRow (juce::Graphics& g)
+{
+    // The page's lower row buttons: their labels, highlighted ones inverted
+    const float labelHeight = 20.0f;
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto& button = (*lowerRow)[(size_t) i];
+        if (button.label.isEmpty())
+            continue;
+        const auto colour = button.colour == ShepherdColours::black ? ShepherdColours::white : button.colour;
+        showText (g, i, (float) height - labelHeight, button.label, labelHeight, button.highlighted ? ShepherdColours::black : colour,
+                  button.highlighted ? std::optional<juce::Colour> (colour) : std::optional<juce::Colour> (ShepherdColours::black));
     }
 }
 

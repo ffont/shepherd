@@ -20,8 +20,8 @@ Start Shepherd. Each running Shepherd listens for WebSocket connections on its o
 if another instance uses it. The About panel (tap the logo at the top left) shows the address, e.g.
 `ws://localhost:8126/shepherd_coms/`.
 
-Only scripts on the same machine can connect, unless you allow other devices in the About panel (Other devices:
-allowed). The address then has the machine's IP address, so you can control Shepherd, on a Mac or an iPad, from a
+Only scripts on the same machine can connect, unless you allow other devices in the About panel (Allow connections
+from external devices: on). The address then has the machine's IP address, so you can control Shepherd, on a Mac or an iPad, from a
 computer in the same network:
 
 ```python

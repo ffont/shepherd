@@ -62,7 +62,7 @@ namespace
             ShepherdIDs::willStartRecordingAt, ShepherdIDs::willStopRecordingAt, ShepherdIDs::playheadPositionInBeats,
             ShepherdIDs::doingCountIn, ShepherdIDs::countInPlayheadPositionInBeats, ShepherdIDs::barCount,
             ShepherdIDs::inputMonitoring, ShepherdIDs::shouldToggleIsPlaying, ShepherdIDs::fixedLengthRecordingBars,
-            ShepherdIDs::recordAutomationEnabled, ShepherdIDs::metronomeOn, ShepherdIDs::version,
+            ShepherdIDs::recordAutomationEnabled, ShepherdIDs::metronomeOn, ShepherdIDs::metronomeVolume, ShepherdIDs::version,
             ShepherdIDs::renderedStartTimestamp, ShepherdIDs::renderedEndTimestamp, "pluginState", "freezing",
             ShepherdIDs::cycleLengthInBeats, ShepherdIDs::polymeterLengthInBeats };
         for (const auto& volatileId : ids)

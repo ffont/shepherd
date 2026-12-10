@@ -8,8 +8,8 @@
     display of the app's window (PushDisplay), which only has the knobs:
 
     - Session page: for each track, the clip that is playing (or cued to play)
-      with a progress bar, its position and length, and its notes (as in
-      ClipTriggeringMode).
+      with its notes (as in ClipTriggeringMode) or, for audio clips and frozen
+      clips, its waveform; a playhead, a progress bar, its position and length.
     - Other pages (setup, clip editor, track panel, mixer): a title and a value
       for each of the 8 encoders, with a bar for the values that have a
       position, and at the top what the upper row buttons do (if anything).
@@ -17,6 +17,8 @@
     - Track labels at the bottom (TrackSelectionMode): the name of each
       track, "+" if it monitors its input; the selected track inverted.
     - Notifications (e.g. "Tempo: 120 bpm"), fading out in 3 seconds.
+    - The open Push page (PushPage.h) or sheet can draw over the knobs
+      (drawExtra), and use the lower row (its labels instead of the tracks).
 
     It can render more often than the state changes (the clips' playheads
     are updated in it 20 times per second): between updates, the playheads of
@@ -31,6 +33,7 @@
 #include "ShepherdModel.h"
 #include "PushDisplay.h"
 #include "Push2Device.h"
+#include "PushPage.h"
 
 
 class Push2DisplayRenderer
@@ -40,7 +43,14 @@ public:
 
     /** What to draw. showClips: the session page (otherwise, the knobs). */
     void update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
-                 const std::array<juce::String, 8>& newUpperRowLabels = {}, const juce::String& newPadModeText = {});
+                 const std::array<PushButtonInfo, 8>& newUpperRow = {}, const juce::String& newPadModeText = {},
+                 std::optional<std::array<PushButtonInfo, 8>> newLowerRow = {});
+    /** The session page: the waveform (peaks 0..1, from the clip's start to its end) of the clip shown in each track,
+        for audio clips and frozen clips (empty: its notes). */
+    void setSessionWaveforms (std::array<std::vector<float>, 8> newWaveforms) { sessionWaveforms = std::move (newWaveforms); }
+    /** Drawn after the knobs (the open page's or sheet's drawing), and whether it moves by itself. */
+    std::function<void (juce::Graphics&)> drawExtra;
+    std::function<bool()> isExtraAnimating;
     void showNotification (const juce::String& text);
     void clearNotification() { notificationText.clear(); }
 
@@ -56,13 +66,16 @@ private:
     void drawSessionPage (juce::Graphics& g);
     void drawKnobs (juce::Graphics& g);
     void drawTrackLabels (juce::Graphics& g);
+    void drawLowerRow (juce::Graphics& g);
     void drawNotification (juce::Graphics& g);
 
     juce::ValueTree state;
     bool showClips = true;
     int selectedTrack = 0;
     std::array<PushDisplay::KnobInfo, 8> knobs;
-    std::array<juce::String, 8> upperRowLabels;
+    std::array<PushButtonInfo, 8> upperRow;
+    std::optional<std::array<PushButtonInfo, 8>> lowerRow;
+    std::array<std::vector<float>, 8> sessionWaveforms;
     juce::String padModeText;
     juce::String notificationText;
     double notificationTime = 0.0;

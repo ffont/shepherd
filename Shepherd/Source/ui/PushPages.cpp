@@ -1,0 +1,2071 @@
+/*
+  ==============================================================================
+
+    PushPages.cpp
+
+  ==============================================================================
+*/
+
+#include "PushPages.h"
+#include "ShepherdUI.h"
+#include "TrackControllers.h"
+#include "FxVisualizations.h"
+#include "MixerPanel.h"
+#include "SetupPanel.h"
+
+using namespace PushDrawing;
+
+namespace
+{
+    /** A button's label, shortened to fit the upper row. */
+    juce::String shortLabel (const juce::String& label)
+    {
+        auto text = label.replace ("\n", " ").replace ("...", "").trim();
+        return text.length() > 16 ? text.substring (0, 15) + "." : text;
+    }
+
+    /** The notes of a clip, small (for the pages that show several clips). */
+    void drawNotes (juce::Graphics& g, const std::vector<NoteInfo>& notes, double length, juce::Rectangle<float> area, juce::Colour colour)
+    {
+        if (notes.empty() || length <= 0.0)
+            return;
+        int lowest = 127, highest = 0;
+        for (const auto& note : notes)
+        {
+            lowest = juce::jmin (lowest, note.midiNote);
+            highest = juce::jmax (highest, note.midiNote);
+        }
+        const int rows = juce::jmax (4, highest - lowest + 1);
+        const float rowHeight = area.getHeight() / (float) rows;
+        g.setColour (colour);
+        for (const auto& note : notes)
+        {
+            const float x = area.getX() + (float) (note.start / length) * area.getWidth();
+            const float w = juce::jmax (1.5f, (float) ((note.end > note.start ? note.end - note.start : length - note.start) / length) * area.getWidth());
+            g.fillRect (x, area.getBottom() - (float) (note.midiNote - lowest + 1) * rowHeight, w, juce::jmax (1.0f, rowHeight - 1.0f));
+        }
+    }
+}
+
+//==============================================================================
+// MenuPage
+
+MenuPage::MenuPage (const MenuModel& menu, const juce::String& messageToShow) : message (messageToShow)
+{
+    Level level { menu.getTitle(), {} };
+    for (const auto& item : menu.items)
+        if (item.kind == MenuModel::Item::Kind::item)
+            level.items.push_back (item);
+    levels.push_back (std::move (level));
+}
+
+int MenuPage::numPages() const
+{
+    return juce::jmax (1, ((int) levels.back().items.size() + perPage() - 1) / perPage());
+}
+
+std::vector<const MenuModel::Item*> MenuPage::shownItems() const
+{
+    std::vector<const MenuModel::Item*> shown;
+    const auto& level = levels.back();
+    if (levels.size() > 1)
+        shown.push_back (nullptr);  // Back
+    for (int i = level.page * perPage(); i < juce::jmin ((int) level.items.size(), (level.page + 1) * perPage()); ++i)
+        shown.push_back (&level.items[(size_t) i]);
+    return shown;
+}
+
+std::array<PushButtonInfo, 8> MenuPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    const auto shown = shownItems();
+    for (size_t i = 0; i < shown.size() && i < 8; ++i)
+    {
+        if (shown[i] == nullptr)
+        {
+            row[i] = { "< Back", ShepherdColours::grayLight };
+            continue;
+        }
+        const auto& item = *shown[i];
+        row[i].label = shortLabel (item.label) + (item.hasSubmenu ? " >" : "");
+        row[i].colour = ! item.enabled ? ShepherdColours::grayDark : item.checked ? ShepherdColours::green : ShepherdColours::white;
+        row[i].highlighted = item.checked;
+    }
+    return row;
+}
+
+void MenuPage::upperRowPressed (int index)
+{
+    const auto shown = shownItems();
+    if (! juce::isPositiveAndBelow (index, (int) shown.size()))
+        return;
+    if (shown[(size_t) index] == nullptr)
+    {
+        levels.pop_back();
+        return;
+    }
+    const auto item = *shown[(size_t) index];
+    if (! item.enabled)
+        return;
+    if (item.hasSubmenu)
+    {
+        Level level { item.label, {} };
+        for (const auto& subitem : item.submenu)
+            if (subitem.kind == MenuModel::Item::Kind::item)
+                level.items.push_back (subitem);
+        levels.push_back (std::move (level));
+        return;
+    }
+    // Closed first: the action can open another page (a confirmation, a name to type)
+    if (close)
+        close();
+    if (item.action)
+        item.action();
+}
+
+bool MenuPage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::select)
+    {
+        if (close)
+            close();
+        return true;
+    }
+    if (cc == Push2::pageLeft || cc == Push2::pageRight)
+    {
+        auto& level = levels.back();
+        level.page = juce::jlimit (0, numPages() - 1, level.page + (cc == Push2::pageRight ? 1 : -1));
+        return true;
+    }
+    return false;
+}
+
+bool MenuPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::select)
+        colour = ShepherdColours::white;
+    else if (cc == Push2::pageLeft)
+        colour = levels.back().page > 0 ? ShepherdColours::white : ShepherdColours::black;
+    else if (cc == Push2::pageRight)
+        colour = levels.back().page < numPages() - 1 ? ShepherdColours::white : ShepherdColours::black;
+    else
+        return false;
+    return true;
+}
+
+void MenuPage::draw (juce::Graphics& g)
+{
+    // The full names of the items, under their buttons; then the title, the message and the pages
+    const auto shown = shownItems();
+    for (size_t i = 0; i < shown.size() && i < 8; ++i)
+    {
+        const auto area = juce::Rectangle<float> (partWidth * (float) i + 4.0f, 22.0f, partWidth - 8.0f, 50.0f);
+        if (shown[i] == nullptr)
+        {
+            text (g, "Back to " + levels[levels.size() - 2].title, area, 13.0f, ShepherdColours::grayLight, juce::Justification::topLeft);
+            continue;
+        }
+        const auto& item = *shown[i];
+        g.setColour (! item.enabled ? ShepherdColours::grayDark : item.checked ? ShepherdColours::green : ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        g.drawFittedText ((item.checked ? "* " : "") + item.label.replace ("\n", " ") + (item.hasSubmenu ? " >" : ""), area.toNearestInt(),
+                          juce::Justification::topLeft, 3, 0.9f);
+    }
+    auto title = levels.size() > 1 ? levels.front().title + " > " + levels.back().title : levels.front().title;
+    text (g, title, { 6.0f, 76.0f, 700.0f, 26.0f }, 20.0f, ShepherdColours::white, juce::Justification::centredLeft, true);
+    if (message.isNotEmpty())
+    {
+        g.setColour (ShepherdColours::grayLight);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawFittedText (message, juce::Rectangle<int> (6, 102, 948, 36), juce::Justification::topLeft, 2, 0.9f);
+    }
+    const auto hint = (numPages() > 1 ? "Page " + juce::String (levels.back().page + 1) + " of " + juce::String (numPages()) + "  |  " : juce::String())
+                      + "Select: close";
+    text (g, hint, { 600.0f, 76.0f, 354.0f, 26.0f }, 13.0f, ShepherdColours::grayLight, juce::Justification::centredRight);
+}
+
+//==============================================================================
+// ScenePage
+
+void ScenePage::update()
+{
+    if (scene >= ui.numScenes())
+        if (close)
+            close();
+}
+
+std::array<PushDisplay::KnobInfo, 8> ScenePage::getKnobs()
+{
+    const int meter = juce::jmax (1, (int) ui.session().getProperty (ShepherdIDs::meter, 4));
+    const double length = ui.sequencer.getSceneLength (scene);
+    const int count = ui.numScenes();
+    return {{
+        { "SCENE", juce::String (scene + 1) + "  " + ui.sceneName (scene), ShepherdColours::white },
+        { "LENGTH", length > 0.0 ? ClipInfo::barsAndBeatsLabel (length, meter) : juce::String ("None"), ShepherdColours::orange,
+          (float) juce::jmin (1.0, length / (32.0 * meter)) },
+        { "POSITION", juce::String (scene + 1) + " of " + juce::String (count), ShepherdColours::white,
+          count > 1 ? (float) scene / (float) (count - 1) : 0.0f },
+    }};
+}
+
+void ScenePage::knobIncrement (int knob, int increment)
+{
+    const int meter = juce::jmax (1, (int) ui.session().getProperty (ShepherdIDs::meter, 4));
+    if (knob == 0)
+    {
+        scene = juce::jlimit (0, ui.numScenes() - 1, scene + (increment > 0 ? 1 : -1));
+        ui.selectedScene = scene;
+        ui.showScene (scene);
+    }
+    else if (knob == 1)
+    {
+        // In bars (none: 0)
+        const double length = ui.sequencer.getSceneLength (scene);
+        const int bars = juce::jlimit (0, 256, (int) std::round (length / meter) + (increment > 0 ? 1 : -1));
+        ui.setSceneLength (scene, bars * meter);
+    }
+    else if (knob == 2)
+    {
+        const int position = juce::jlimit (0, ui.numScenes() - 1, scene + (increment > 0 ? 1 : -1));
+        if (position != scene)
+        {
+            ui.moveScene (scene, position);
+            scene = position;
+        }
+    }
+}
+
+std::array<PushButtonInfo, 8> ScenePage::getUpperRow()
+{
+    const auto white = ShepherdColours::white;
+    return {{ { "Play", ShepherdColours::green }, { "Stop clips", white }, { "Duplicate", white }, { "Copy clips", white },
+              { "Paste clips", ui.sequencer.hasCopiedSceneClips() ? white : ShepherdColours::grayDark }, { "Clear clips", white },
+              { "Rename", white }, { "Remove", ui.numScenes() > 1 ? ShepherdColours::red : ShepherdColours::grayDark } }};
+}
+
+void ScenePage::upperRowPressed (int index)
+{
+    const auto label = ui.sequencer.getSceneName (scene).isNotEmpty() ? ui.sequencer.getSceneName (scene) : "scene " + juce::String (scene + 1);
+    switch (index)
+    {
+        case 0: ui.sceneTapped (scene); break;
+        case 1: ui.stopSceneClips (scene); break;
+        case 2: ui.duplicateScene (scene); scene = ui.selectedScene; break;
+        case 3: if (ui.action (ACTION_ADDRESS_SCENE_COPY, { juce::String (scene) }).isOk()) ui.notify ("Copied the clips of " + label); break;
+        case 4: if (ui.action (ACTION_ADDRESS_SCENE_PASTE, { juce::String (scene) }).isOk()) ui.notify ("Pasted clips in " + label); break;
+        case 5: ui.clearSceneClips (scene); break;
+        case 6: ui.renameScene (scene); break;
+        case 7: if (ui.numScenes() > 1) ui.removeScene (scene); break;
+        default: break;
+    }
+}
+
+bool ScenePage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::select)
+    {
+        if (close)
+            close();
+        return true;
+    }
+    if (cc >= Push2::scene1_4 && cc <= Push2::scene1_32t)
+    {
+        // Another scene: shown here
+        const int newScene = ui.firstScene + (Push2::scene1_32t - cc);
+        if (newScene < ui.numScenes())
+        {
+            scene = newScene;
+            ui.selectedScene = scene;
+        }
+        return true;
+    }
+    return false;
+}
+
+void ScenePage::draw (juce::Graphics& g)
+{
+    // The scene's clips, below the knobs
+    const auto tracks = ShepherdModel::getTracks (ui.state());
+    for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
+    {
+        const auto clipState = ShepherdModel::getClip (ui.state(), t, scene);
+        const auto clip = ClipInfo::fromState (clipState);
+        const auto area = juce::Rectangle<float> (partWidth * (float) t + 6.0f, 94.0f, partWidth - 12.0f, 40.0f);
+        const auto colour = ShepherdColours::trackColour (t);
+        if (clip.isEmpty())
+        {
+            text (g, "-", area, 14.0f, ShepherdColours::grayDark);
+            continue;
+        }
+        if (ClipInfo::getNotes (clipState).empty())
+            text (g, clip.frozen ? "Frozen" : "Audio", area, 14.0f, colour);
+        else
+            drawNotes (g, ClipInfo::getNotes (clipState), clip.playLength > 0.0 ? clip.playLength : clip.length, area, colour);
+    }
+}
+
+//==============================================================================
+// DevicePage
+
+juce::String DevicePage::sourceName() const
+{
+    auto& engine = *ui.audioEngine;
+    const auto source = TrackControllers::sourceOf (engine, track);
+    if (source == "plugin")
+    {
+        const auto slot = engine.getInstrumentSlot (track);
+        return slot == nullptr ? juce::String ("Plugin") : slot->loading ? juce::String ("Loading...") : slot->instance != nullptr ? slot->instance->getName() : juce::String ("Plugin");
+    }
+    if (source == "synth") return "Test synth";
+    if (source == "audio") return "Audio clips";
+    if (source == "none") return "No instrument";
+    const auto device = ui.deviceDefinitions != nullptr ? ui.deviceDefinitions->getTrackDeviceName (track) : juce::String();
+    return device.isNotEmpty() ? device : juce::String ("No device");
+}
+
+std::vector<DevicePage::Slot> DevicePage::getSlots() const
+{
+    std::vector<Slot> slots { { sourceName() } };
+    for (const auto& effect : ui.audioEngine->getTrackAudioState (track, false))
+    {
+        if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
+            continue;
+        Slot slot;
+        slot.effectUuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+        slot.type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        slot.bypassed = effect.getProperty (TrackAudioIDs::bypassed, false);
+        if (slot.type == "plugin")
+        {
+            const auto plugin = ui.audioEngine->getEffectPluginSlot (track, slot.effectUuid);
+            slot.name = plugin != nullptr && plugin->instance != nullptr ? plugin->instance->getName() : juce::String ("Plugin");
+        }
+        else
+            slot.name = BuiltInEffects::getName (slot.type);
+        slots.push_back (slot);
+    }
+    return slots;
+}
+
+void DevicePage::update()
+{
+    if (ui.audioEngine == nullptr || track >= (int) ShepherdModel::getTracks (ui.state()).size())
+    {
+        if (close)
+            close();
+        return;
+    }
+    // Follows the selected track
+    if (ui.selectedTrack != track)
+    {
+        track = ui.selectedTrack;
+        selected = 0;
+    }
+    selected = juce::jlimit (0, (int) getSlots().size() - 1, selected);
+}
+
+int DevicePage::numPages()
+{
+    auto& engine = *ui.audioEngine;
+    const auto slots = getSlots();
+    const auto& slot = slots[(size_t) selected];
+    if (slot.effectUuid.isEmpty())
+    {
+        const auto source = TrackControllers::sourceOf (engine, track);
+        if (source == "plugin")
+            return engine.getNumPluginParameterPages (track, {});
+        if (source == "device" && ui.deviceDefinitions != nullptr)
+        {
+            const auto device = ui.deviceDefinitions->getTrackDeviceName (track);
+            const int controls = device.isEmpty() ? 0 : (int) ui.deviceDefinitions->forDevice (device).controls.size();
+            return juce::jmax (1, (controls + 7) / 8);
+        }
+        return 1;
+    }
+    if (slot.type == "plugin")
+        return engine.getNumPluginParameterPages (track, slot.effectUuid);
+    return juce::jmax (1, ((int) BuiltInEffects::getParameters (slot.type).size() + 7) / 8);
+}
+
+juce::StringArray DevicePage::getControllers()
+{
+    auto& engine = *ui.audioEngine;
+    juce::StringArray controllers;
+    const auto slots = getSlots();
+    const auto& slot = slots[(size_t) selected];
+    if (slot.effectUuid.isEmpty())
+    {
+        const auto source = TrackControllers::sourceOf (engine, track);
+        if (source == "plugin")
+            for (auto index : engine.getShownInstrumentParameters (track))
+                controllers.add ("param:" + juce::String (index));
+        else if (source == "synth")
+            for (const auto& spec : TestSynthSpec::getParameters())
+                controllers.add ("synth:" + spec.id);
+        else if (source == "device" && ui.deviceDefinitions != nullptr)
+            for (const auto* control : ui.deviceDefinitions->getPageControls (ui.deviceDefinitions->getTrackDeviceName (track)))
+                controllers.add ("cc:" + juce::String (control->cc));
+    }
+    else if (slot.type == "plugin")
+    {
+        for (auto index : engine.getShownPluginParameters (track, slot.effectUuid))
+            controllers.add ("fx:" + slot.effectUuid + ":" + juce::String (index));
+    }
+    else
+    {
+        const auto specs = BuiltInEffects::getParameters (slot.type);
+        const int page = juce::jlimit (0, numPages() - 1, builtInPages[slot.effectUuid]);
+        for (int i = page * 8; i < juce::jmin ((int) specs.size(), page * 8 + 8); ++i)
+            controllers.add ("fx:" + slot.effectUuid + ":" + specs[(size_t) i].id);
+    }
+    controllers.removeRange (8, controllers.size());
+    return controllers;
+}
+
+std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
+{
+    std::array<PushDisplay::KnobInfo, 8> knobs {};
+    const auto controllers = getControllers();
+    const auto colour = ShepherdColours::trackColour (track);
+    for (int k = 0; k < controllers.size(); ++k)
+    {
+        const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[k]);
+        if (! info.valid)
+            continue;
+        const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
+        knobs[(size_t) k] = { info.name.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
+                              info.valueText, colour, info.value };
+    }
+    return knobs;
+}
+
+void DevicePage::knobIncrement (int knob, int increment)
+{
+    const auto controllers = getControllers();
+    if (! juce::isPositiveAndBelow (knob, controllers.size()))
+        return;
+    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[knob]);
+    if (! info.valid)
+        return;
+    // Discrete parameters a step at a time; the others in steps of 1% (Shift: 0.1%)
+    const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : ui.push.isButtonPressed (Push2::shift) ? 0.001f : 0.01f;
+    TrackControllers::setValue (*ui.audioEngine, ui.deviceDefinitions, track, controllers[knob], juce::jlimit (0.0f, 1.0f, info.value + step * (float) increment));
+}
+
+void DevicePage::knobTouched (int knob, bool touched)
+{
+    // Select + touch: assign the parameter to a master knob
+    if (! touched || ! ui.push.isButtonPressed (Push2::select))
+        return;
+    const auto controllers = getControllers();
+    if (! juce::isPositiveAndBelow (knob, controllers.size()))
+        return;
+    const auto controller = controllers[knob];
+    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
+    MenuModel menu;
+    menu.addSectionHeader ("Assign " + info.name + " to a master knob");
+    for (int m = 0; m < 8; ++m)
+    {
+        const auto current = ui.audioEngine->getMasterKnob (track, m);
+        const auto currentName = current.isEmpty() ? juce::String ("(none)") : TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, current).name;
+        menu.addItem ("Knob " + juce::String (m + 1) + ": " + currentName, true, current == controller, [this, m, controller, name = info.name]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (m), controller });
+            ui.notify ("Master knob " + juce::String (m + 1) + ": " + name);
+        });
+    }
+    const int assigned = ui.audioEngine->getMasterKnobOf (track, controller);
+    if (assigned >= 0)
+    {
+        menu.addSeparator();
+        menu.addItem ("Rename master knob " + juce::String (assigned + 1), [this, assigned, name = info.name]
+        {
+            const auto current = ui.audioEngine->getMasterKnobName (track, assigned);
+            ui.askText ("Name of master knob " + juce::String (assigned + 1), current.isNotEmpty() ? current : name, { name },
+                        [this, assigned] (const juce::String& newName)
+            {
+                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, track, { juce::String (assigned), newName });
+            });
+        });
+    }
+    ui.openPushPage (std::make_unique<MenuPage> (menu));
+}
+
+std::array<PushButtonInfo, 8> DevicePage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    const auto slots = getSlots();
+    const auto colour = ShepherdColours::trackColour (track);
+    for (size_t i = 0; i < juce::jmin ((size_t) 7, slots.size()); ++i)
+        row[i] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : i == 0 ? colour : ShepherdColours::white,
+                   false, (int) i == selected };
+    if (slots.size() < 8)
+        row[slots.size()] = { "+ Add", ShepherdColours::grayLight };
+    return row;
+}
+
+void DevicePage::upperRowPressed (int index)
+{
+    const auto slots = getSlots();
+    if (index == (int) slots.size())
+    {
+        showAddMenu();
+        return;
+    }
+    if (! juce::isPositiveAndBelow (index, (int) slots.size()))
+        return;
+    const auto& slot = slots[(size_t) index];
+    if (slot.effectUuid.isNotEmpty() && ui.push.isButtonPressed (Push2::deleteButton))
+    {
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_EFFECT, track, { slot.effectUuid });
+        ui.notify ("Removed " + slot.name);
+        return;
+    }
+    if (slot.effectUuid.isNotEmpty() && ui.push.isButtonPressed (Push2::mute))
+    {
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { slot.effectUuid, slot.bypassed ? "0" : "1" });
+        ui.notify (slot.name + (slot.bypassed ? ": on" : ": off"));
+        return;
+    }
+    if (index == 0 && selected == 0)
+    {
+        showSourceMenu();  // The instrument again: choose another
+        return;
+    }
+    selected = index;
+}
+
+bool DevicePage::buttonPressed (int cc, bool shift)
+{
+    const auto slots = getSlots();
+    switch (cc)
+    {
+        case Push2::device:
+        case Push2::select:
+            if (close)
+                close();
+            return true;
+        case Push2::addDevice:
+            showAddMenu();
+            return true;
+        case Push2::browse:
+            showSourceMenu();
+            return true;
+        case Push2::mute:
+        case Push2::deleteButton:
+            return true;  // Held with an effect's button
+        case Push2::left:
+        case Push2::right:
+        {
+            const int delta = cc == Push2::right ? 1 : -1;
+            if (shift && selected > 0)
+            {
+                // Moves the effect
+                const int target = selected + delta;
+                if (target >= 1 && target < (int) slots.size())
+                {
+                    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { slots[(size_t) selected].effectUuid, juce::String (delta) });
+                    selected = target;
+                }
+                return true;
+            }
+            selected = juce::jlimit (0, (int) slots.size() - 1, selected + delta);
+            return true;
+        }
+        case Push2::pageLeft:
+        case Push2::pageRight:
+        {
+            const int delta = cc == Push2::pageRight ? 1 : -1;
+            const auto& slot = slots[(size_t) selected];
+            auto& engine = *ui.audioEngine;
+            if (slot.effectUuid.isEmpty())
+            {
+                const auto source = TrackControllers::sourceOf (engine, track);
+                if (source == "plugin")
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, track, { "", juce::String (engine.getPluginParameterPage (track, {}) + delta) });
+                else if (source == "device" && ui.deviceDefinitions != nullptr)
+                    ui.deviceDefinitions->changePage (ui.deviceDefinitions->getTrackDeviceName (track), delta);
+            }
+            else if (slot.type == "plugin")
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, track, { slot.effectUuid, juce::String (engine.getPluginParameterPage (track, slot.effectUuid) + delta) });
+            else
+                builtInPages[slot.effectUuid] = juce::jlimit (0, numPages() - 1, builtInPages[slot.effectUuid] + delta);
+            return true;
+        }
+        default: break;
+    }
+    return false;
+}
+
+bool DevicePage::getButtonColour (int cc, juce::Colour& colour)
+{
+    switch (cc)
+    {
+        case Push2::device: colour = ShepherdColours::white; return true;
+        case Push2::addDevice: case Push2::browse: colour = ShepherdColours::grayLight; return true;
+        case Push2::left: colour = selected > 0 ? ShepherdColours::white : ShepherdColours::black; return true;
+        case Push2::right: colour = selected < (int) getSlots().size() - 1 ? ShepherdColours::white : ShepherdColours::black; return true;
+        case Push2::pageLeft: case Push2::pageRight: colour = numPages() > 1 ? ShepherdColours::white : ShepherdColours::black; return true;
+        default: break;
+    }
+    return false;
+}
+
+void DevicePage::showAddMenu()
+{
+    MenuModel menu;
+    menu.addSectionHeader ("Add an effect to track " + juce::String (track + 1));
+    for (const auto& type : BuiltInEffects::getTypes())
+        menu.addItem (BuiltInEffects::getName (type), [this, type]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
+            selected = (int) getSlots().size() - 1;
+        });
+    MenuModel plugins;
+    plugins.addSectionHeader ("Effect plugins");
+    for (const auto& plugin : ui.audioEngine->getEffectPlugins())
+        plugins.addItem (plugin.name, [this, identifier = plugin.createIdentifierString()]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { "plugin", identifier });
+            selected = (int) getSlots().size() - 1;
+        });
+    menu.addSubMenu ("Plugin", plugins, ! ui.audioEngine->getEffectPlugins().empty());
+    ui.openPushPage (std::make_unique<MenuPage> (menu));
+}
+
+juce::String DevicePage::recordSourceName (const juce::String& input) const
+{
+    if (! input.startsWith ("track:"))
+        return (input.containsChar ('-') ? "inputs " : "input ") + input;
+    const auto uuid = input.fromFirstOccurrenceOf ("track:", false, false);
+    const auto tracks = ShepherdModel::getTracks (ui.state());
+    for (size_t t = 0; t < tracks.size(); ++t)
+        if (tracks[t].getProperty (ShepherdIDs::uuid).toString() == uuid)
+            return "track " + juce::String ((int) t + 1) + " (" + tracks[t].getProperty (ShepherdIDs::name).toString() + ")";
+    return "a removed track";
+}
+
+void DevicePage::showSourceMenu()
+{
+    auto& engine = *ui.audioEngine;
+    const auto source = TrackControllers::sourceOf (engine, track);
+    const auto trackUuid = ShepherdModel::getTracks (ui.state())[(size_t) track].getProperty (ShepherdIDs::uuid).toString();
+    MenuModel menu;
+    menu.addSectionHeader ("Instrument of track " + juce::String (track + 1));
+    if (engine.isAudioTrack (track))
+    {
+        // What its clips record: audio inputs, or another track (after its effects; the input is never heard, so it
+        // can't feed back)
+        auto own = engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::audioInput).toString();
+        if (own.isEmpty())
+            own = "1-2";
+        auto setInput = [this] (const juce::String& value)
+        {
+            return [this, value] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, track, { value }); };
+        };
+        MenuModel inputs;
+        inputs.addSectionHeader ("Audio inputs");
+        const auto channelNames = engine.getInputChannelNames();
+        for (int i = 0; i + 1 < channelNames.size(); i += 2)
+        {
+            const auto value = juce::String (i + 1) + "-" + juce::String (i + 2);
+            inputs.addItem ("Inputs " + value, true, own == value, setInput (value));
+        }
+        for (int i = 0; i < channelNames.size(); ++i)
+            inputs.addItem ("Input " + juce::String (i + 1), true, own == juce::String (i + 1), setInput (juce::String (i + 1)));
+        MenuModel tracks;
+        tracks.addSectionHeader ("Tracks (after their effects)");
+        const auto trackStates = ShepherdModel::getTracks (ui.state());
+        for (int t = 0; t < (int) trackStates.size(); ++t)
+        {
+            if (t == track)
+                continue;
+            const auto value = "track:" + trackStates[(size_t) t].getProperty (ShepherdIDs::uuid).toString();
+            tracks.addItem (juce::String (t + 1) + " " + trackStates[(size_t) t].getProperty (ShepherdIDs::name).toString(), true, own == value, setInput (value));
+        }
+        menu.addSubMenu ("Record input", inputs, ! channelNames.isEmpty());
+        menu.addSubMenu ("Record track", tracks, trackStates.size() > 1);
+        ui.openPushPage (std::make_unique<MenuPage> (menu, "An audio track plays its audio clips. They record: " + recordSourceName (own)));
+        return;
+    }
+    menu.addItem ("None", true, source == "none", [this] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "none" }); });
+    menu.addItem ("Test synth", true, source == "synth", [this] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" }); });
+    MenuModel devices;
+    devices.addSectionHeader ("MIDI output devices");
+    const auto current = ShepherdModel::getTracks (ui.state())[(size_t) track].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
+    for (const auto& device : ui.state().getChildWithName (ShepherdIDs::HARDWARE_DEVICES))
+    {
+        if ((int) device.getProperty (ShepherdIDs::type, -1) != HardwareDeviceType::output)
+            continue;
+        const auto name = device.getProperty (ShepherdIDs::name).toString();
+        const bool isCurrent = source == "device" && (name == current || device.getProperty (ShepherdIDs::shortName).toString() == current);
+        devices.addItem (name, true, isCurrent, [this, name, trackUuid]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "device" });
+            ui.sequencer.performAction (ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE, { trackUuid, name });
+        });
+    }
+    menu.addSubMenu ("MIDI device", devices);
+    MenuModel plugins;
+    plugins.addSectionHeader ("Instrument plugins");
+    for (const auto& plugin : engine.getInstrumentPlugins())
+        plugins.addItem (plugin.name, [this, identifier = plugin.createIdentifierString()]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { identifier });
+        });
+    menu.addSubMenu ("Plugin", plugins, ! engine.getInstrumentPlugins().empty());
+    ui.openPushPage (std::make_unique<MenuPage> (menu));
+}
+
+void DevicePage::draw (juce::Graphics& g)
+{
+    // The chain: the devices, left to right
+    const auto slots = getSlots();
+    const auto colour = ShepherdColours::trackColour (track);
+    const float boxWidth = 84.0f, gap = 14.0f;
+    float x = 6.0f;
+    for (size_t i = 0; i < slots.size() && i < 7; ++i)
+    {
+        const auto box = juce::Rectangle<float> (x, 100.0f, boxWidth, 30.0f);
+        const auto c = slots[i].bypassed ? ShepherdColours::grayDark : i == 0 ? colour : ShepherdColours::white;
+        g.setColour ((int) i == selected ? c : c.withAlpha (0.0f));
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (c);
+        g.drawRoundedRectangle (box, 3.0f, 1.0f);
+        text (g, slots[i].name, box.reduced (4.0f, 0.0f), 12.0f, (int) i == selected ? ShepherdColours::black : c, juce::Justification::centred);
+        g.setColour (ShepherdColours::grayLight);
+        if (i + 1 < slots.size())
+            g.drawArrow ({ box.getRight() + 2.0f, box.getCentreY(), box.getRight() + gap - 2.0f, box.getCentreY() }, 1.0f, 5.0f, 5.0f);
+        x += boxWidth + gap;
+    }
+    if (numPages() > 1)
+        text (g, "Page " + juce::String (juce::jlimit (0, numPages() - 1, slots[(size_t) selected].effectUuid.isEmpty() || slots[(size_t) selected].type == "plugin"
+                                                                     ? ui.audioEngine->getPluginParameterPage (track, slots[(size_t) selected].effectUuid)
+                                                                     : builtInPages[slots[(size_t) selected].effectUuid]) + 1)
+                  + " of " + juce::String (numPages()), { 6.0f, 84.0f, 200.0f, 14.0f }, 11.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+
+    // The selected effect's visualization (built-in effects)
+    const auto& slot = slots[(size_t) selected];
+    if (slot.effectUuid.isEmpty() || slot.type == "plugin")
+        return;
+    juce::ValueTree effect;
+    for (const auto& e : ui.audioEngine->getTrackAudioState (track, false))
+        if (e.getProperty (TrackAudioIDs::uuid).toString() == slot.effectUuid)
+            effect = e;
+    auto get = [&effect, &slot] (const juce::String& id, float fallback)
+    {
+        for (const auto& spec : BuiltInEffects::getParameters (slot.type))
+            if (spec.id == id)
+                return (float) effect.getProperty (spec.id, spec.defaultValue);
+        return fallback;
+    };
+    std::unique_ptr<FxVisualization> visualization;
+    if (slot.type == "filter")
+    {
+        auto v = std::make_unique<FilterVisualization> (colour);
+        v->setValues (juce::roundToInt (get ("mode", 0.0f)), get ("cutoff", 2000.0f), get ("resonance", 0.707f));
+        visualization = std::move (v);
+    }
+    else if (slot.type == "delay")
+    {
+        auto v = std::make_unique<DelayVisualization> (colour);
+        v->setValues (get ("time", 375.0f), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f);
+        visualization = std::move (v);
+    }
+    else if (slot.type == "reverb")
+    {
+        auto v = std::make_unique<ReverbVisualization> (colour);
+        v->setValues (get ("size", 50.0f) * 0.01f, get ("damping", 50.0f) * 0.01f, get ("width", 100.0f) * 0.01f, get ("mix", 25.0f) * 0.01f);
+        visualization = std::move (v);
+    }
+    else if (slot.type == "drive")
+    {
+        auto v = std::make_unique<DriveVisualization> (colour);
+        v->setValues (get ("drive", 12.0f), get ("tone", 8000.0f), get ("mix", 100.0f) * 0.01f);
+        v->setInputLevel (ui.audioEngine->getEffectInputLevel (slot.effectUuid));
+        visualization = std::move (v);
+    }
+    else if (slot.type == "compressor")
+    {
+        auto v = std::make_unique<CompressorVisualization> (colour);
+        v->setValues (get ("threshold", -18.0f), get ("ratio", 4.0f), get ("makeup", 0.0f));
+        v->setInputLevel (ui.audioEngine->getEffectInputLevel (slot.effectUuid));
+        visualization = std::move (v);
+    }
+    else if (slot.type == "eq")
+    {
+        auto v = std::make_unique<EqVisualization> (colour);
+        const auto specs = BuiltInEffects::getParameters ("eq");
+        EqVisualization::Bands bands;
+        for (int b = 0; b < BuiltInEffects::numEqBands; ++b)
+        {
+            auto value = [&] (int k) { const auto& spec = specs[(size_t) (b * 3 + k)]; return (float) effect.getProperty (spec.id, spec.defaultValue); };
+            bands[(size_t) b] = { value (0), value (1), value (2) };
+        }
+        v->setBands (bands);
+        visualization = std::move (v);
+    }
+    if (visualization == nullptr)
+        return;
+    visualization->setEffectOn (! slot.bypassed);
+    visualization->setSize (240, 62);
+    const juce::Graphics::ScopedSaveState saved (g);
+    g.setOrigin (714, 76);
+    visualization->paintEntireComponent (g, false);
+}
+
+//==============================================================================
+// MixerPage
+
+int MixerPage::numTracks() const
+{
+    return juce::jmin (8, (int) ShepherdModel::getTracks (ui.state()).size());
+}
+
+void MixerPage::update()
+{
+    if (ui.audioEngine == nullptr)
+        return;
+    // Peaks, falling slowly (the timer reads them; the screen's mixer reads them too when it is open)
+    for (int t = 0; t < 9; ++t)
+    {
+        const auto peaks = t < 8 ? (t < numTracks() ? ui.audioEngine->getAndResetPeakLevels (t) : std::pair<float, float> {}) : ui.audioEngine->getAndResetMasterPeakLevels();
+        levels[(size_t) t] = juce::jmax (juce::jmax (peaks.first, peaks.second), levels[(size_t) t] * 0.85f);
+    }
+}
+
+std::array<PushDisplay::KnobInfo, 8> MixerPage::getKnobs()
+{
+    std::array<PushDisplay::KnobInfo, 8> knobs {};
+    for (int t = 0; t < numTracks(); ++t)
+    {
+        const auto audio = ui.audioEngine->getTrackAudioState (t, false);
+        if (panMode)
+        {
+            const float pan = audio.getProperty (TrackAudioIDs::pan, 0.0f);
+            const int percent = juce::roundToInt (std::abs (pan) * 100.0f);
+            knobs[(size_t) t] = { "PAN " + juce::String (t + 1), percent == 0 ? juce::String ("C") : juce::String (percent) + (pan < 0.0f ? " L" : " R"),
+                                  ShepherdColours::trackColour (t), (pan + 1.0f) * 0.5f };
+        }
+        else
+        {
+            const float db = audio.getProperty (TrackAudioIDs::gain, 0.0f);
+            knobs[(size_t) t] = { "VOLUME " + juce::String (t + 1), MixerPanel::dbText (db) + " dB", ShepherdColours::trackColour (t), MixerPanel::positionForDb (db) };
+        }
+    }
+    return knobs;
+}
+
+void MixerPage::knobIncrement (int knob, int increment)
+{
+    if (! juce::isPositiveAndBelow (knob, numTracks()))
+        return;
+    const auto audio = ui.audioEngine->getTrackAudioState (knob, false);
+    if (panMode)
+    {
+        const float pan = juce::jlimit (-1.0f, 1.0f, (float) audio.getProperty (TrackAudioIDs::pan, 0.0f) + 0.01f * (float) increment);
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PAN, knob, { juce::String (std::round (pan * 100.0f) / 100.0f) });
+        return;
+    }
+    const float db = juce::jmax (MixerPanel::minimumDb, (float) audio.getProperty (TrackAudioIDs::gain, 0.0f));
+    const float newDb = MixerPanel::dbForPosition (MixerPanel::positionForDb (db) + 0.01f * (float) increment);
+    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_GAIN, knob, { juce::String (newDb <= MixerPanel::minimumDb + 0.05f ? -100.0f : std::round (newDb * 10.0f) / 10.0f) });
+}
+
+void MixerPage::knobTouched (int knob, bool touched)
+{
+    // Shift + touch: back to 0 dB (or centre)
+    if (touched && juce::isPositiveAndBelow (knob, numTracks()) && ui.push.isButtonPressed (Push2::shift))
+        ui.audioEngine->performTrackAction (panMode ? ACTION_ADDRESS_TRACK_SET_PAN : ACTION_ADDRESS_TRACK_SET_GAIN, knob, { "0" });
+}
+
+std::array<PushButtonInfo, 8> MixerPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    for (int t = 0; t < numTracks(); ++t)
+    {
+        const auto audio = ui.audioEngine->getTrackAudioState (t, false);
+        const bool muted = audio.getProperty (TrackAudioIDs::mute, false), soloed = audio.getProperty (TrackAudioIDs::solo, false);
+        row[(size_t) t] = { soloed ? "Solo" : muted ? "Muted" : "Mute", soloed ? ShepherdColours::cyan : muted ? ShepherdColours::orange : ShepherdColours::grayLight,
+                            false, muted || soloed };
+    }
+    return row;
+}
+
+void MixerPage::upperRowPressed (int index)
+{
+    if (! juce::isPositiveAndBelow (index, numTracks()))
+        return;
+    const auto audio = ui.audioEngine->getTrackAudioState (index, false);
+    // Solo held: solo it; otherwise mute it
+    if (ui.push.isButtonPressed (Push2::solo))
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOLO, index, { (bool) audio.getProperty (TrackAudioIDs::solo, false) ? "0" : "1" });
+    else
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MUTE, index, { (bool) audio.getProperty (TrackAudioIDs::mute, false) ? "0" : "1" });
+}
+
+bool MixerPage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::mix)
+    {
+        panMode = ! panMode;
+        ui.notify (panMode ? "Mixer: pan" : "Mixer: volume");
+        return true;
+    }
+    if (cc == Push2::select)
+    {
+        if (close)
+            close();
+        return true;
+    }
+    return cc == Push2::solo;
+}
+
+bool MixerPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::mix)
+    {
+        colour = panMode ? ShepherdColours::orange : ShepherdColours::white;
+        return true;
+    }
+    return false;
+}
+
+void MixerPage::draw (juce::Graphics& g)
+{
+    // A level meter per track (and the master's, on the right of the last), from -60 dB
+    auto meterHeight = [] (float level)
+    {
+        const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+        return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+    };
+    for (int t = 0; t < numTracks(); ++t)
+    {
+        const auto area = juce::Rectangle<float> (partWidth * (float) t + 8.0f, 96.0f, partWidth - 16.0f, 6.0f);
+        g.setColour (ShepherdColours::control);
+        g.fillRect (area);
+        const float h = meterHeight (levels[(size_t) t]);
+        g.setColour (levels[(size_t) t] >= 1.0f ? ShepherdColours::red : ShepherdColours::trackColour (t));
+        g.fillRect (area.withWidth (area.getWidth() * h));
+    }
+    const auto master = juce::Rectangle<float> (8.0f, 110.0f, displayWidth - 16.0f, 6.0f);
+    g.setColour (ShepherdColours::control);
+    g.fillRect (master);
+    g.setColour (levels[8] >= 1.0f ? ShepherdColours::red : ShepherdColours::white);
+    g.fillRect (master.withWidth (master.getWidth() * meterHeight (levels[8])));
+    text (g, "Master " + MixerPanel::dbText (ui.audioEngine->getMasterGain()) + " dB  (master encoder)" + (panMode ? "   |   Mix: volume" : "   |   Mix: pan"),
+          { 8.0f, 118.0f, 600.0f, 18.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+}
+
+//==============================================================================
+// TextPage
+
+const juce::String& TextPage::characters()
+{
+    // The groups (Shift + turn: the next group): a space, lowercase, uppercase, digits, symbols
+    static const juce::String chars (" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,()&+#'!?/:");
+    return chars;
+}
+
+TextPage::TextPage (const juce::String& titleToShow, const juce::String& initialText, const juce::StringArray& suggestionsToShow,
+                    std::function<void (const juce::String&)> onDoneToCall)
+    : title (titleToShow), text (initialText), suggestions (suggestionsToShow), onDone (std::move (onDoneToCall))
+{
+    suggestions.removeEmptyStrings();
+    suggestions.removeDuplicates (false);
+    cursor = juce::jmin (text.length(), 63);
+    offset = (cursor / 8) * 8;
+}
+
+std::array<PushDisplay::KnobInfo, 8> TextPage::getKnobs()
+{
+    std::array<PushDisplay::KnobInfo, 8> knobs {};
+    for (int k = 0; k < 8; ++k)
+    {
+        const int position = offset + k;
+        const auto c = position < text.length() ? text.substring (position, position + 1) : juce::String();
+        knobs[(size_t) k] = { juce::String (position + 1) + (position == cursor ? " <" : ""), c == " " ? juce::String ("_") : c,
+                              position == cursor ? ShepherdColours::orange : ShepherdColours::white,
+                              c.isEmpty() ? 0.0f : (float) juce::jmax (0, characters().indexOf (c)) / (float) (characters().length() - 1) };
+    }
+    return knobs;
+}
+
+void TextPage::knobIncrement (int knob, int increment)
+{
+    const int position = offset + knob;
+    cursor = position;
+    if (position > 63)
+        return;
+    while (text.length() <= position)
+        text << " ";
+    const auto& chars = characters();
+    int index = juce::jmax (0, chars.indexOf (text.substring (position, position + 1)));
+    if (isShiftHeld && isShiftHeld())
+    {
+        // The start of the next (or previous) group: space, a, A, 0, symbols
+        const int starts[] = { 0, 1, 27, 53, 63 };
+        int group = 0;
+        for (int g = 0; g < 5; ++g)
+            if (index >= starts[g])
+                group = g;
+        index = starts[juce::jlimit (0, 4, group + (increment > 0 ? 1 : (index == starts[group] ? -1 : 0)))];
+    }
+    else
+        index = (index + increment % chars.length() + chars.length()) % chars.length();
+    text = text.substring (0, position) + chars.substring (index, index + 1) + text.substring (position + 1);
+}
+
+void TextPage::knobTouched (int knob, bool touched)
+{
+    if (touched)
+        cursor = offset + knob;
+}
+
+std::array<PushButtonInfo, 8> TextPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    for (int i = 0; i < juce::jmin (8, suggestions.size()); ++i)
+        row[(size_t) i] = { shortLabel (suggestions[i]), ShepherdColours::grayLight };
+    return row;
+}
+
+void TextPage::upperRowPressed (int index)
+{
+    if (! juce::isPositiveAndBelow (index, juce::jmin (8, suggestions.size())))
+        return;
+    text = suggestions[index];
+    cursor = juce::jmin (text.length(), 63);
+    offset = (cursor / 8) * 8;
+}
+
+std::array<PushButtonInfo, 8> TextPage::getLowerRow()
+{
+    return {{ { "Cancel", ShepherdColours::red }, { "Insert", ShepherdColours::white }, { "Delete", ShepherdColours::white },
+              { "Clear", ShepherdColours::white }, {}, {}, {}, { "Done", ShepherdColours::green } }};
+}
+
+void TextPage::lowerRowPressed (int index)
+{
+    switch (index)
+    {
+        case 0:
+            if (close)
+                close();
+            break;
+        case 1:
+            if (cursor <= text.length() && text.length() < 64)
+                text = text.substring (0, cursor) + " " + text.substring (cursor);
+            break;
+        case 2:
+            if (cursor < text.length())
+                text = text.substring (0, cursor) + text.substring (cursor + 1);
+            break;
+        case 3:
+            text = {};
+            cursor = offset = 0;
+            break;
+        case 7:
+        {
+            // Closed first: the action can open another page
+            auto callback = onDone;
+            const auto result = text.trim();
+            if (close)
+                close();
+            if (callback)
+                callback (result);
+            break;
+        }
+        default: break;
+    }
+}
+
+bool TextPage::buttonPressed (int cc, bool shift)
+{
+    juce::ignoreUnused (shift);
+    if (cc == Push2::pageLeft || cc == Push2::pageRight || cc == Push2::left || cc == Push2::right)
+    {
+        // A page of 8 characters (Left/Right: the cursor)
+        if (cc == Push2::left || cc == Push2::right)
+            cursor = juce::jlimit (0, 63, cursor + (cc == Push2::right ? 1 : -1));
+        else
+            cursor = juce::jlimit (0, 56, offset + (cc == Push2::pageRight ? 8 : -8));
+        offset = (cursor / 8) * 8;
+        return true;
+    }
+    return cc == Push2::select;  // Not closed by Select (Cancel or Done)
+}
+
+bool TextPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::pageLeft) { colour = offset > 0 ? ShepherdColours::white : ShepherdColours::black; return true; }
+    if (cc == Push2::pageRight) { colour = offset < 56 ? ShepherdColours::white : ShepherdColours::black; return true; }
+    if (cc == Push2::left || cc == Push2::right) { colour = ShepherdColours::white; return true; }
+    return false;
+}
+
+void TextPage::draw (juce::Graphics& g)
+{
+    // The title, then the whole text with the characters on the encoders underlined and the cursor
+    PushDrawing::text (g, title, { 6.0f, 84.0f, 600.0f, 18.0f }, 13.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+    const juce::Font font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::plain));
+    g.setFont (font);
+    const float charWidth = juce::GlyphArrangement::getStringWidth (font, "M");
+    const float x0 = 6.0f, y = 104.0f;
+    g.setColour (ShepherdColours::control);
+    g.fillRect (x0 + charWidth * (float) offset, y + 26.0f, charWidth * 8.0f, 2.0f);
+    g.setColour (ShepherdColours::orange);
+    g.fillRect (x0 + charWidth * (float) cursor, y, charWidth, 26.0f);
+    for (int i = 0; i < text.length(); ++i)
+    {
+        g.setColour (i == cursor ? ShepherdColours::black : (i >= offset && i < offset + 8) ? ShepherdColours::white : ShepherdColours::grayDark);
+        g.drawText (text.substring (i, i + 1), juce::Rectangle<float> (x0 + charWidth * (float) i, y, charWidth, 26.0f), juce::Justification::centred);
+    }
+    PushDrawing::text (g, "Shift + turn: a, A, 0, symbols  |  Page: 8 more", { 600.0f, 84.0f, 354.0f, 18.0f }, 11.0f, ShepherdColours::grayLight,
+                       juce::Justification::centredRight);
+}
+
+//==============================================================================
+// SetupPage
+
+namespace
+{
+    double nowSeconds() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
+
+    /** A copy of a JSON object (to change it). */
+    juce::var copyOf (const juce::var& value) { return juce::JSON::parse (juce::JSON::toString (value, true)); }
+
+    juce::StringArray namesOf (const juce::var& list, const juce::String& property = "name")
+    {
+        juce::StringArray names;
+        if (auto* array = list.getArray())
+            for (const auto& item : *array)
+                names.add (item.isObject() ? item[juce::Identifier (property)].toString() : item.toString());
+        return names;
+    }
+
+    /** The value after the current one in a list (wrapping at neither end). */
+    juce::var step (const juce::Array<juce::var>& values, const juce::var& current, int increment)
+    {
+        if (values.isEmpty())
+            return current;
+        int index = values.indexOf (current);
+        index = index < 0 ? 0 : juce::jlimit (0, values.size() - 1, index + (increment > 0 ? 1 : -1));
+        return values[index];
+    }
+
+    const char* curveNames[] = { "Linear", "Soft", "Hard" };
+}
+
+SetupPage::SetupPage (ShepherdUI& uiToUse, int tabToShow) : ui (uiToUse), tab (tabToShow)
+{
+    refresh();
+}
+
+void SetupPage::refresh()
+{
+    const auto callbacks = ui.makeSetupCallbacks();
+    sessionFiles.clear();
+    for (const auto& file : callbacks.getSessions())
+        sessionFiles.push_back (file);
+    const auto current = callbacks.getCurrentSession();
+    for (size_t i = 0; i < sessionFiles.size(); ++i)
+        if (sessionFiles[i] == current && sessionIndex == 0)
+            sessionIndex = (int) i;
+    sessionIndex = juce::jlimit (0, juce::jmax (0, (int) sessionFiles.size() - 1), sessionIndex);
+    deviceList.clear();
+    if (auto* array = callbacks.getHardwareDevices().getArray())
+        for (const auto& device : *array)
+            deviceList.add (copyOf (device));
+    deviceIndex = juce::jlimit (0, juce::jmax (0, deviceList.size() - 1), deviceIndex);
+}
+
+juce::var SetupPage::info (const juce::Identifier& node, const juce::String& property) const
+{
+    const auto value = ui.state().getChildWithName (node).getProperty (juce::Identifier (property));
+    return value.isString() ? juce::JSON::parse (value.toString()) : value;
+}
+
+juce::var SetupPage::audioValue (const juce::String& property) const
+{
+    if (const auto* changed = audioChanges.getVarPointer (juce::Identifier (property)))
+        return *changed;
+    return info (ShepherdIDs::AUDIO_DEVICE, "current")[juce::Identifier (property)];
+}
+
+void SetupPage::update()
+{
+    // Changes applied a moment after the last turn (the devices are created again; the audio device restarts)
+    if (devicesChangedTime > 0.0 && nowSeconds() - devicesChangedTime > 0.8)
+    {
+        devicesChangedTime = 0.0;
+        saveDevices ("Saved the devices");
+    }
+    if (audioChangedTime > 0.0 && nowSeconds() - audioChangedTime > 1.0)
+    {
+        audioChangedTime = 0.0;
+        auto* setup = new juce::DynamicObject();
+        for (const auto& change : audioChanges)
+            setup->setProperty (change.name, change.value);
+        audioChanges.clear();
+        const auto error = ui.makeSetupCallbacks().setAudioDevice (juce::var (setup));
+        ui.notify (error.isNotEmpty() ? error : juce::String ("Audio device changed"));
+    }
+}
+
+void SetupPage::saveDevices (const juce::String& message)
+{
+    juce::Array<juce::var> list = deviceList;
+    if (ui.makeSetupCallbacks().setHardwareDevices (juce::var (list), {}))
+        ui.notify (message);
+    refresh();
+}
+
+void SetupPage::addDevice (bool output)
+{
+    // A new device: the first MIDI port, channel 1; then named on the Push
+    auto* device = new juce::DynamicObject();
+    const auto ports = namesOf (info (ShepherdIDs::MIDI_PORTS, output ? "outputs" : "inputs"));
+    int number = 1;
+    for (const auto& d : deviceList)
+        if (d["type"].toString() == (output ? "output" : "input"))
+            number++;
+    const auto name = juce::String (output ? "Output " : "Input ") + juce::String (number);
+    device->setProperty ("type", output ? "output" : "input");
+    device->setProperty ("name", name);
+    device->setProperty ("shortName", juce::String (output ? "O" : "I") + juce::String (number));
+    device->setProperty (output ? "midiOutputDeviceName" : "midiInputDeviceName", ports.isEmpty() ? juce::String() : ports[0]);
+    device->setProperty ("midiChannel", 1);
+    deviceList.add (juce::var (device));
+    deviceIndex = deviceList.size() - 1;
+    saveDevices ("Added " + name + " (turn the knobs to set its port and channel)");
+    deviceIndex = deviceList.size() - 1;
+}
+
+std::array<PushDisplay::KnobInfo, 8> SetupPage::getKnobs()
+{
+    const auto white = ShepherdColours::white, orange = ShepherdColours::orange;
+    switch (tab)
+    {
+        case general:
+        {
+            auto knobs = ui.getSetupKnobs();
+            knobs[6] = knobs[7] = {};  // Sessions: their tab
+            return knobs;
+        }
+        case sessions:
+        {
+            if (sessionFiles.empty())
+                return {{ { "SESSION", "None saved", white } }};
+            const auto file = sessionFiles[(size_t) sessionIndex];
+            return {{ { "SESSION", file.getFileNameWithoutExtension(), orange, sessionFiles.size() > 1 ? (float) sessionIndex / (float) (sessionFiles.size() - 1) : 0.0f },
+                      {}, { "MODIFIED", file.getLastModificationTime().formatted ("%d %b %H:%M"), white } }};
+        }
+        case devices:
+        {
+            if (deviceList.isEmpty())
+                return {{ { "DEVICE", "None", white } }};
+            const auto device = deviceList[deviceIndex];
+            const bool output = device["type"].toString() == "output";
+            const auto choice = ui.makeSetupCallbacks().getDefinitionChoice (device["name"].toString());
+            std::array<PushDisplay::KnobInfo, 8> knobs {{
+                { "DEVICE", device["name"].toString(), orange, deviceList.size() > 1 ? (float) deviceIndex / (float) (deviceList.size() - 1) : 0.0f },
+                { "TYPE", output ? "Output" : "Input", white },
+                { "MIDI PORT", device[output ? "midiOutputDeviceName" : "midiInputDeviceName"].toString(), white },
+                { "CHANNEL", device.hasProperty ("midiChannel") && (int) device["midiChannel"] > 0 ? device["midiChannel"].toString() : juce::String ("All"), white,
+                  (float) (int) device["midiChannel"] / 16.0f },
+                { "MIDI", (bool) device["mpe"] ? "MPE" : "Standard", white, (bool) device["mpe"] ? 1.0f : 0.0f },
+                { "SHORT NAME", device["shortName"].toString(), white } }};
+            if (output)
+                knobs[6] = { "CONTROLS", choice.isEmpty() ? juce::String ("Automatic") : choice == "-" ? juce::String ("Generic CCs") : choice, white };
+            else
+                knobs[6] = { "CCs", (bool) device["controlChangeMessagesAreRelative"] ? "Relative" : "Absolute", white };
+            return knobs;
+        }
+        case audio:
+        {
+            if (ui.audioEngine == nullptr)
+                return {};
+            const auto rate = (double) audioValue ("sampleRate");
+            return {{ { "TYPE", audioValue ("type").toString(), white }, { "OUTPUT", audioValue ("outputDevice").toString(), white },
+                      { "INPUT", audioValue ("inputDevice").toString().isEmpty() ? juce::String ("None") : audioValue ("inputDevice").toString(), white },
+                      { "SAMPLE RATE", juce::String (juce::roundToInt (rate)) + " Hz", white },
+                      { "BUFFER", audioValue ("bufferSize").toString() + " samples", white,
+                        0.0f } }};
+        }
+        case pushTab:
+        {
+            const int expression = (int) ui.pushPadExpression;
+            const char* expressionNames[] = { "Off", "Pressure", "MPE" };
+            return {{ { "PAD EXPRESSION", expressionNames[expression], orange, (float) expression / 2.0f },
+                      { "VELOCITY CURVE", curveNames[ui.pushVelocityCurve], white, (float) ui.pushVelocityCurve / 2.0f },
+                      { "PRESSURE CURVE", curveNames[ui.pushPressureCurve], white, (float) ui.pushPressureCurve / 2.0f } }};
+        }
+        default: break;
+    }
+    return {};
+}
+
+void SetupPage::knobIncrement (int knob, int increment)
+{
+    switch (tab)
+    {
+        case general:
+            if (knob < 5)
+                ui.setupKnobIncrement (knob, increment);
+            break;
+        case sessions:
+            if (knob == 0)
+                sessionIndex = juce::jlimit (0, juce::jmax (0, (int) sessionFiles.size() - 1), sessionIndex + (increment > 0 ? 1 : -1));
+            break;
+        case devices:
+        {
+            if (deviceList.isEmpty())
+                break;
+            if (knob == 0)
+            {
+                deviceIndex = juce::jlimit (0, deviceList.size() - 1, deviceIndex + (increment > 0 ? 1 : -1));
+                break;
+            }
+            auto* device = deviceList.getReference (deviceIndex).getDynamicObject();
+            if (device == nullptr)
+                break;
+            const bool output = device->getProperty ("type").toString() == "output";
+            if (knob == 2)
+            {
+                const juce::Identifier property (output ? "midiOutputDeviceName" : "midiInputDeviceName");
+                juce::Array<juce::var> ports;
+                for (const auto& port : namesOf (info (ShepherdIDs::MIDI_PORTS, output ? "outputs" : "inputs")))
+                    ports.add (port);
+                device->setProperty (property, step (ports, device->getProperty (property), increment));
+            }
+            else if (knob == 3)
+                device->setProperty ("midiChannel", juce::jlimit (output ? 1 : 0, 16, (int) device->getProperty ("midiChannel") + (increment > 0 ? 1 : -1)));
+            else if (knob == 4)
+                device->setProperty ("mpe", increment > 0);
+            else if (knob == 6 && ! output)
+                device->setProperty ("controlChangeMessagesAreRelative", increment > 0);
+            else if (knob == 6)
+            {
+                // The definition: automatic, generic, or one of them
+                const auto callbacks = ui.makeSetupCallbacks();
+                juce::Array<juce::var> choices { "", "-" };
+                for (const auto& name : callbacks.getDefinitionNames())
+                    choices.add (name);
+                const auto name = device->getProperty ("name").toString();
+                callbacks.setDefinitionChoice (name, name, step (choices, callbacks.getDefinitionChoice (name), increment).toString());
+                break;
+            }
+            else
+                break;
+            devicesChangedTime = nowSeconds();
+            break;
+        }
+        case audio:
+        {
+            if (ui.audioEngine == nullptr)
+                break;
+            const auto types = info (ShepherdIDs::AUDIO_DEVICE, "types");
+            juce::var typeInfo;
+            if (auto* array = types.getArray())
+                for (const auto& t : *array)
+                    if (t["name"].toString() == audioValue ("type").toString())
+                        typeInfo = t;
+            auto toArray = [] (const juce::var& list) { juce::Array<juce::var> values; if (auto* a = list.getArray()) values.addArray (*a); return values; };
+            juce::String property;
+            juce::var value;
+            if (knob == 0) { property = "type"; juce::Array<juce::var> names; for (const auto& n : namesOf (types)) names.add (n); value = step (names, audioValue (property), increment); }
+            else if (knob == 1) { property = "outputDevice"; value = step (toArray (typeInfo["outputs"]), audioValue (property), increment); }
+            else if (knob == 2) { property = "inputDevice"; auto inputs = toArray (typeInfo["inputs"]); inputs.insert (0, ""); value = step (inputs, audioValue (property), increment); }
+            else if (knob == 3) { property = "sampleRate"; value = step (toArray (info (ShepherdIDs::AUDIO_DEVICE, "sampleRates")), audioValue (property), increment); }
+            else if (knob == 4) { property = "bufferSize"; value = step (toArray (info (ShepherdIDs::AUDIO_DEVICE, "bufferSizes")), audioValue (property), increment); }
+            if (property.isEmpty())
+                break;
+            audioChanges.set (juce::Identifier (property), value);
+            audioChangedTime = nowSeconds();
+            break;
+        }
+        case pushTab:
+        {
+            auto expression = (int) ui.pushPadExpression;
+            int velocity = ui.pushVelocityCurve, pressure = ui.pushPressureCurve;
+            const int delta = increment > 0 ? 1 : -1;
+            if (knob == 0) expression = juce::jlimit (0, 2, expression + delta);
+            else if (knob == 1) velocity = juce::jlimit (0, 2, velocity + delta);
+            else if (knob == 2) pressure = juce::jlimit (0, 2, pressure + delta);
+            ui.setPushPadSettings ((ShepherdUI::PadExpression) expression, velocity, pressure);
+            break;
+        }
+        default: break;
+    }
+}
+
+std::array<PushButtonInfo, 8> SetupPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    for (int i = 0; i < numTabs; ++i)
+        row[(size_t) i] = { tabNames()[i], i == tab ? ShepherdColours::white : ShepherdColours::grayDark, false, i == tab };
+    return row;
+}
+
+void SetupPage::upperRowPressed (int index)
+{
+    if (juce::isPositiveAndBelow (index, (int) numTabs))
+    {
+        tab = index;
+        refresh();
+    }
+}
+
+std::array<PushButtonInfo, 8> SetupPage::getLowerRow()
+{
+    const auto white = ShepherdColours::white;
+    switch (tab)
+    {
+        case sessions:
+            return {{ { "New", white }, { "Save", white }, { "Save as", white }, { "Load", sessionFiles.empty() ? ShepherdColours::grayDark : ShepherdColours::green },
+                      { "Delete", sessionFiles.empty() ? ShepherdColours::grayDark : ShepherdColours::red } }};
+        case recording:
+        {
+            if (ui.audioEngine == nullptr)
+                return {};
+            const bool armed = ui.audioEngine->getSessionRecorder().isArmed();
+            const bool multitrack = (bool) ui.state().getChildWithName (ShepherdIDs::RECORDING).getProperty ("multitrack", false);
+            return {{ { armed ? "Disarm" : "Arm", ShepherdColours::red, false, armed }, { "Multitrack", white, false, multitrack }, { "Default folder", white } }};
+        }
+        case devices:
+            return {{ { "+ Output", white }, { "+ Input", white }, { "Rename", deviceList.isEmpty() ? ShepherdColours::grayDark : white },
+                      { "Delete", deviceList.isEmpty() ? ShepherdColours::grayDark : ShepherdColours::red } }};
+        case network:
+        {
+            const bool allowed = ui.sequencer.getWebSocketsAllowOtherDevices();
+            return {{ { allowed ? "External devices: on" : "External devices: off", white, false, allowed } }};
+        }
+        default: break;
+    }
+    return {};
+}
+
+void SetupPage::lowerRowPressed (int index)
+{
+    auto callbacks = ui.makeSetupCallbacks();
+    if (tab == sessions)
+    {
+        const auto selected = sessionFiles.empty() ? juce::File() : sessionFiles[(size_t) sessionIndex];
+        const auto currentName = ShepherdModel::getSession (ui.state()).getProperty (ShepherdIDs::name).toString();
+        if (index == 0)
+            ui.askConfirmation ("New session", "Start a new session? (Save the current one first if you want to keep its changes.)", "New",
+                                [this, callbacks] { callbacks.newSession(); refresh(); });
+        else if (index == 1)
+        {
+            const auto current = callbacks.getCurrentSession();
+            if (current == juce::File())
+                lowerRowPressed (2);  // Not saved yet: a name
+            else
+            {
+                callbacks.saveSession (current);
+                refresh();
+            }
+        }
+        else if (index == 2)
+            ui.askText ("Save the session as", currentName, { currentName, juce::Time::getCurrentTime().formatted ("%Y%m%d %H%M") },
+                        [safe = juce::Component::SafePointer<ShepherdUI> (&ui)] (const juce::String& name)
+            {
+                if (safe != nullptr && name.isNotEmpty())
+                    safe->saveSession (safe->sequencer.sessionFileFor (name));
+            });
+        else if (index == 3 && selected != juce::File())
+            ui.askConfirmation ("Load session", "Load " + selected.getFileNameWithoutExtension() + "? (Save the current session first if you want to keep its changes.)",
+                                "Load", [callbacks, selected] { callbacks.loadSession (selected); });
+        else if (index == 4 && selected != juce::File())
+            ui.askConfirmation ("Delete session", "Delete the session \"" + selected.getFileNameWithoutExtension() + "\"? Its folder (with its audio files and recordings) goes to the trash.",
+                                "Delete", [this, callbacks, selected, safe = juce::Component::SafePointer<ShepherdUI> (&ui)]
+            {
+                const auto name = selected.getFileNameWithoutExtension();
+                auto toDelete = selected.getParentDirectory().getFileName() == name ? selected.getParentDirectory() : selected;
+                if (! toDelete.moveToTrash())
+                    toDelete.deleteRecursively();  // No trash (iOS)
+                callbacks.forgetSession (selected);
+                if (safe != nullptr)
+                    safe->notify ("Deleted session " + name);
+                refresh();
+            });
+    }
+    else if (tab == recording && ui.audioEngine != nullptr)
+    {
+        if (index == 0)
+            ui.sequencer.performAction (ACTION_ADDRESS_RECORDING_ARM, { ui.audioEngine->getSessionRecorder().isArmed() ? "0" : "1" });
+        else if (index == 1)
+            ui.sequencer.performAction (ACTION_ADDRESS_RECORDING_SET_MULTITRACK,
+                                        { (bool) ui.state().getChildWithName (ShepherdIDs::RECORDING).getProperty ("multitrack", false) ? "0" : "1" });
+        else if (index == 2)
+            ui.sequencer.performAction (ACTION_ADDRESS_RECORDING_SET_FOLDER, { "" });
+    }
+    else if (tab == devices)
+    {
+        if (index == 0 || index == 1)
+            addDevice (index == 0);
+        else if (index == 2 && ! deviceList.isEmpty())
+        {
+            const auto device = deviceList[deviceIndex];
+            ui.askText ("Name of the device", device["name"].toString(), {}, [this, oldName = device["name"].toString(), i = deviceIndex] (const juce::String& name)
+            {
+                if (name.isEmpty() || ! juce::isPositiveAndBelow (i, deviceList.size()))
+                    return;
+                if (auto* object = deviceList.getReference (i).getDynamicObject())
+                    object->setProperty ("name", name);
+                saveDevices ("Renamed " + oldName + " to " + name);
+            });
+        }
+        else if (index == 3 && ! deviceList.isEmpty())
+        {
+            const auto name = deviceList[deviceIndex]["name"].toString();
+            ui.askConfirmation ("Delete device", "Delete " + name + "? (The tracks that play it keep its name.)", "Delete", [this, i = deviceIndex, name]
+            {
+                if (! juce::isPositiveAndBelow (i, deviceList.size()))
+                    return;
+                deviceList.remove (i);
+                saveDevices ("Deleted " + name);
+            });
+        }
+    }
+    else if (tab == network && index == 0)
+    {
+        ui.sequencer.setWebSocketsAllowOtherDevices (! ui.sequencer.getWebSocketsAllowOtherDevices());
+    }
+}
+
+bool SetupPage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::setup || cc == Push2::select)
+    {
+        if (close)
+            close();
+        return true;
+    }
+    if (cc == Push2::pageLeft || cc == Push2::pageRight)
+    {
+        tab = juce::jlimit (0, numTabs - 1, tab + (cc == Push2::pageRight ? 1 : -1));
+        refresh();
+        return true;
+    }
+    return false;
+}
+
+bool SetupPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::setup)
+    {
+        colour = ShepherdColours::white;
+        return true;
+    }
+    return false;
+}
+
+void SetupPage::draw (juce::Graphics& g)
+{
+    const auto grey = ShepherdColours::grayLight;
+    auto line = [&g] (int row, const juce::String& textToShow, juce::Colour colour = ShepherdColours::white)
+    {
+        text (g, textToShow, { 6.0f, 86.0f + 16.0f * (float) row, 948.0f, 16.0f }, 13.0f, colour, juce::Justification::centredLeft);
+    };
+    switch (tab)
+    {
+        case sessions:
+        {
+            const auto current = ui.makeSetupCallbacks().getCurrentSession();
+            const int first = juce::jlimit (0, juce::jmax (0, (int) sessionFiles.size() - 3), sessionIndex - 1);
+            for (int r = 0; r < 3 && first + r < (int) sessionFiles.size(); ++r)
+            {
+                const auto& file = sessionFiles[(size_t) (first + r)];
+                line (r, (first + r == sessionIndex ? "> " : "   ") + file.getFileNameWithoutExtension() + (file == current ? "   (open)" : ""),
+                      first + r == sessionIndex ? ShepherdColours::orange : grey);
+            }
+            if (sessionFiles.empty())
+                line (0, "No sessions saved yet: Save as gives the current one a name.", grey);
+            break;
+        }
+        case recording:
+        {
+            const auto node = ui.state().getChildWithName (ShepherdIDs::RECORDING);
+            line (-3, "Session recording: " + node.getProperty ("status", "off").toString()
+                      + ((bool) node.getProperty ("multitrack", false) ? "  (mix and each track)" : "  (the mix)"));
+            line (-2, "Folder: " + node.getProperty ("folder").toString(), grey);
+            line (-1, "Records while the transport plays, once armed (Shift + Record arms it too).", grey);
+            const auto files = namesOf (info (ShepherdIDs::RECORDING, "lastFiles"));
+            for (int i = 0; i < juce::jmin (3, files.size()); ++i)
+                line (i, juce::File (files[i]).getFileName(), grey);
+            break;
+        }
+        case devices:
+        {
+            const auto callbacks = ui.makeSetupCallbacks();
+            if (! deviceList.isEmpty())
+            {
+                const auto name = deviceList[deviceIndex]["name"].toString();
+                if (deviceList[deviceIndex]["type"].toString() == "output")
+                    line (1, "Uses " + callbacks.getDefinitionInUse (name), grey);
+            }
+            line (2, juce::String (deviceList.size()) + " devices  |  changes are saved a moment after the last turn", grey);
+            break;
+        }
+        case audio:
+        {
+            if (ui.audioEngine == nullptr)
+                line (0, "No audio engine.", grey);
+            else
+                line (2, audioChanges.isEmpty() ? juce::String ("The audio device: turn a knob to change it.") : juce::String ("Applying in a moment..."), grey);
+            break;
+        }
+        case network:
+        {
+            const bool allowed = ui.sequencer.getWebSocketsAllowOtherDevices();
+            const auto host = allowed ? juce::IPAddress::getLocalAddress().toString() : juce::String ("127.0.0.1");
+            line (-3, "Remote control (pyshepherd and other WebSocket clients)");
+            line (-2, "ws://" + host + ":" + juce::String (ui.sequencer.getWebSocketsPort()) + "/shepherd_coms/", ShepherdColours::orange);
+            line (-1, allowed ? "Other devices on the network can connect." : "Only this computer can connect.", grey);
+            break;
+        }
+        case pushTab:
+        {
+            const auto status = ui.getPushStatus();
+            line (0, "Pads: Off sends velocity only; Pressure adds polyphonic aftertouch; MPE adds slide and glide for MPE instruments.", grey);
+            line (1, "MIDI: " + (status.midiIn.isNotEmpty() ? status.midiIn : juce::String ("not connected"))
+                     + "   |   Display: " + (status.display.isNotEmpty() ? status.display : status.displayError.isNotEmpty() ? status.displayError : juce::String ("not connected")), grey);
+            break;
+        }
+        case about:
+            line (-3, juce::String ("Shepherd ") + ProjectInfo::versionString, ShepherdColours::white);
+            line (-2, "A clip sequencer for MIDI and audio, played from the Push or the screen. MIT license.", grey);
+            line (-1, "The licenses of the code it uses: About, on the screen.", grey);
+            break;
+        default: break;
+    }
+}
+
+//==============================================================================
+// FreesoundPage
+
+namespace
+{
+    const char* sortValues[] = { "score", "downloads_desc", "rating_desc", "created_desc", "duration_asc" };
+    const char* sortNames[] = { "Relevance", "Downloads", "Rating", "Newest", "Shortest" };
+    const float maxDurations[] = { 0.0f, 1.0f, 2.0f, 5.0f, 10.0f, 30.0f, 60.0f };
+
+    juce::String durationText (double seconds)
+    {
+        return seconds < 60.0 ? juce::String (seconds, 1) + " s" : juce::String ((int) seconds / 60) + ":" + juce::String ((int) seconds % 60).paddedLeft ('0', 2);
+    }
+}
+
+void FreesoundPage::askQuery()
+{
+    ui.askText ("Search Freesound", options.query, { "drum loop", "kick", "snare", "hihat", "bass", "pad", "vocal", "field recording" },
+                [this, weak = std::weak_ptr<bool> (alive)] (const juce::String& query)
+    {
+        if (! weak.expired() && query.isNotEmpty())
+            search (query);
+    });
+}
+
+void FreesoundPage::search (const juce::String& newQuery)
+{
+    options.query = newQuery;
+    options.page = 1;
+    runSearch();
+}
+
+void FreesoundPage::runSearch()
+{
+    if (ui.freesound == nullptr || ! FreesoundClient::hasApiKey())
+    {
+        status = "Freesound is not available in this build (no API key).";
+        return;
+    }
+    searching = true;
+    status = "Searching \"" + options.query + "\"...";
+    ui.freesound->search (options, [this, weak = std::weak_ptr<bool> (alive)] (std::vector<FreesoundSound> sounds, int matching, juce::String error)
+    {
+        if (weak.expired())
+            return;
+        searching = false;
+        results = std::move (sounds);
+        numMatching = matching;
+        selected = 0;
+        status = error.isNotEmpty() ? error : results.empty() ? "Nothing found for \"" + options.query + "\""
+                                                              : juce::String (numMatching) + " sounds for \"" + options.query + "\"";
+        ui.update();
+    });
+}
+
+void FreesoundPage::preview()
+{
+    if (! juce::isPositiveAndBelow (selected, (int) results.size()) || ui.audioEngine == nullptr)
+        return;
+    const auto sound = results[(size_t) selected];
+    status = "Loading the preview of \"" + sound.name + "\"...";
+    ui.freesound->loadPreview (sound, [this, weak = std::weak_ptr<bool> (alive), name = sound.name]
+                                      (std::shared_ptr<const juce::AudioBuffer<float>> audio, double sampleRate, juce::String error)
+    {
+        if (weak.expired())
+            return;
+        if (audio != nullptr && ui.audioEngine != nullptr)
+        {
+            ui.audioEngine->playPreview (audio, sampleRate);
+            status = "Playing \"" + name + "\"";
+        }
+        else
+            status = error.isNotEmpty() ? error : juce::String ("Could not load the preview");
+        ui.update();
+    });
+}
+
+std::array<PushDisplay::KnobInfo, 8> FreesoundPage::getKnobs()
+{
+    const auto white = ShepherdColours::white;
+    int sort = 0, duration = 0;
+    for (int i = 0; i < 5; ++i) if (options.sort == sortValues[i]) sort = i;
+    for (int i = 0; i < 7; ++i) if (options.maxDuration == maxDurations[i]) duration = i;
+    const char* licenses[] = { "Any", "CC0", "Commercial use" };
+    return {{ { "SOUND", results.empty() ? juce::String ("-") : juce::String (selected + 1) + " of " + juce::String (results.size()), ShepherdColours::orange,
+                results.size() > 1 ? (float) selected / (float) (results.size() - 1) : 0.0f },
+              { "SORT", sortNames[sort], white, (float) sort / 4.0f },
+              { "LICENSE", licenses[(int) options.license], white, (float) options.license / 2.0f },
+              { "MAX LENGTH", duration == 0 ? juce::String ("Any") : juce::String (maxDurations[duration], 0) + " s", white, (float) duration / 6.0f } }};
+}
+
+void FreesoundPage::knobIncrement (int knob, int increment)
+{
+    const int delta = increment > 0 ? 1 : -1;
+    if (knob == 0)
+    {
+        selected = juce::jlimit (0, juce::jmax (0, (int) results.size() - 1), selected + delta);
+        return;
+    }
+    if (knob == 1)
+    {
+        int sort = 0;
+        for (int i = 0; i < 5; ++i) if (options.sort == sortValues[i]) sort = i;
+        options.sort = sortValues[juce::jlimit (0, 4, sort + delta)];
+    }
+    else if (knob == 2)
+        options.license = (FreesoundSearchOptions::License) juce::jlimit (0, 2, (int) options.license + delta);
+    else if (knob == 3)
+    {
+        int duration = 0;
+        for (int i = 0; i < 7; ++i) if (options.maxDuration == maxDurations[i]) duration = i;
+        options.maxDuration = maxDurations[juce::jlimit (0, 6, duration + delta)];
+    }
+    else
+        return;
+    if (options.query.isNotEmpty())
+    {
+        options.page = 1;
+        runSearch();  // Again, with the new options
+    }
+}
+
+std::array<PushButtonInfo, 8> FreesoundPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    const int first = (selected / 8) * 8;
+    for (int i = 0; i < 8 && first + i < (int) results.size(); ++i)
+        row[(size_t) i] = { shortLabel (results[(size_t) (first + i)].name), first + i == selected ? ShepherdColours::orange : ShepherdColours::grayLight,
+                            false, first + i == selected };
+    return row;
+}
+
+void FreesoundPage::upperRowPressed (int index)
+{
+    const int sound = (selected / 8) * 8 + index;
+    if (! juce::isPositiveAndBelow (sound, (int) results.size()))
+        return;
+    selected = sound;
+    preview();
+}
+
+std::array<PushButtonInfo, 8> FreesoundPage::getLowerRow()
+{
+    const auto white = ShepherdColours::white;
+    const auto some = results.empty() ? ShepherdColours::grayDark : white;
+    return {{ { "Search", white }, { "Preview", some }, { "Stop", white }, { "Random", options.query.isNotEmpty() ? white : ShepherdColours::grayDark },
+              {}, {}, { "Cancel", ShepherdColours::red }, { "Load", results.empty() ? ShepherdColours::grayDark : ShepherdColours::green } }};
+}
+
+void FreesoundPage::lowerRowPressed (int index)
+{
+    switch (index)
+    {
+        case 0: askQuery(); break;
+        case 1: preview(); break;
+        case 2: if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview(); break;
+        case 3:
+            if (options.query.isNotEmpty() && ui.freesound != nullptr)
+            {
+                status = "Picking a random sound...";
+                ui.freesound->pickRandom (options, [this, weak = std::weak_ptr<bool> (alive)] (FreesoundSound sound, juce::String error)
+                {
+                    if (weak.expired())
+                        return;
+                    if (sound.id < 0)
+                    {
+                        status = error.isNotEmpty() ? error : juce::String ("Nothing found");
+                        return;
+                    }
+                    results.insert (results.begin(), sound);
+                    selected = 0;
+                    preview();
+                });
+            }
+            break;
+        case 6:
+            if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview();
+            if (close) close();
+            break;
+        case 7:
+            if (juce::isPositiveAndBelow (selected, (int) results.size()))
+            {
+                if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview();
+                const auto sound = results[(size_t) selected];
+                auto& owner = ui;
+                const int t = track, s = scene;
+                if (close) close();
+                owner.downloadFreesoundSound (t, s, sound);
+            }
+            break;
+        default: break;
+    }
+}
+
+bool FreesoundPage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::pageLeft || cc == Push2::pageRight)
+    {
+        // The next (or previous) page of results
+        const int pages = (numMatching + options.pageSize - 1) / juce::jmax (1, options.pageSize);
+        const int page = juce::jlimit (1, juce::jmax (1, pages), options.page + (cc == Push2::pageRight ? 1 : -1));
+        if (page != options.page && options.query.isNotEmpty())
+        {
+            options.page = page;
+            runSearch();
+        }
+        return true;
+    }
+    return cc == Push2::select;
+}
+
+bool FreesoundPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::pageLeft) { colour = options.page > 1 ? ShepherdColours::white : ShepherdColours::black; return true; }
+    if (cc == Push2::pageRight) { colour = options.page * options.pageSize < numMatching ? ShepherdColours::white : ShepherdColours::black; return true; }
+    return false;
+}
+
+void FreesoundPage::draw (juce::Graphics& g)
+{
+    text (g, "Freesound > clip " + juce::String (track + 1) + "-" + juce::String (scene + 1), { 6.0f, 84.0f, 400.0f, 16.0f }, 12.0f, ShepherdColours::grayLight,
+          juce::Justification::centredLeft);
+    text (g, status, { 400.0f, 84.0f, 554.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredRight);
+    if (! juce::isPositiveAndBelow (selected, (int) results.size()))
+    {
+        if (options.query.isEmpty())
+            text (g, "Search: type what to look for.", { 6.0f, 104.0f, 948.0f, 20.0f }, 16.0f, ShepherdColours::white, juce::Justification::centredLeft);
+        return;
+    }
+    const auto& sound = results[(size_t) selected];
+    text (g, sound.name, { 6.0f, 102.0f, 948.0f, 20.0f }, 17.0f, ShepherdColours::white, juce::Justification::centredLeft, true);
+    text (g, "by " + sound.username + "   |   " + durationText (sound.duration) + "   |   " + sound.licenseName()
+             + (sound.bpm > 0.0 ? "   |   " + juce::String (sound.bpm, 0) + " BPM" : juce::String())
+             + "   |   page " + juce::String (options.page),
+          { 6.0f, 122.0f, 948.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+}
+
+//==============================================================================
+// BrowsePage
+
+BrowsePage::BrowsePage (ShepherdUI& uiToUse, int trackToUse, int sceneToUse) : ui (uiToUse), track (trackToUse), scene (sceneToUse)
+{
+    if (ui.audioEngine != nullptr)
+        places.push_back ({ "Session audio", ui.audioEngine->getAudioFolder() });
+    places.push_back ({ "Recordings", ui.sequencer.getSessionFile().getParentDirectory().getChildFile ("recordings") });
+   #if JUCE_IOS
+    places.push_back ({ "Documents", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory) });
+   #else
+    places.push_back ({ "Music", juce::File::getSpecialLocation (juce::File::userMusicDirectory) });
+    places.push_back ({ "Downloads", juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Downloads") });
+    places.push_back ({ "Desktop", juce::File::getSpecialLocation (juce::File::userDesktopDirectory) });
+    places.push_back ({ "Documents", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory) });
+   #endif
+    places.erase (std::remove_if (places.begin(), places.end(), [] (const auto& place) { return ! place.second.isDirectory(); }), places.end());
+    open ({});
+}
+
+void BrowsePage::open (const juce::File& newFolder)
+{
+    folder = newFolder;
+    entries.clear();
+    selected = 0;
+    if (folder == juce::File())
+    {
+        for (const auto& place : places)
+            entries.push_back (place.second);
+        return;
+    }
+    // Folders first, then the audio files, by name
+    std::vector<juce::File> folders, files;
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, false, "*", juce::File::findFilesAndDirectories))
+    {
+        const auto file = entry.getFile();
+        if (file.getFileName().startsWith ("."))
+            continue;
+        if (entry.isDirectory())
+            folders.push_back (file);
+        else if (file.hasFileExtension ("wav;aif;aiff;flac;mp3;ogg;m4a;caf"))
+            files.push_back (file);
+    }
+    auto byName = [] (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; };
+    std::sort (folders.begin(), folders.end(), byName);
+    std::sort (files.begin(), files.end(), byName);
+    entries = folders;
+    entries.insert (entries.end(), files.begin(), files.end());
+}
+
+juce::String BrowsePage::nameOf (const juce::File& file) const
+{
+    if (folder == juce::File())
+        for (const auto& place : places)
+            if (place.second == file)
+                return place.first;
+    return file.isDirectory() ? file.getFileName() + "/" : file.getFileName();
+}
+
+void BrowsePage::preview()
+{
+    if (! juce::isPositiveAndBelow (selected, (int) entries.size()) || ui.audioEngine == nullptr)
+        return;
+    const auto file = entries[(size_t) selected];
+    if (! file.existsAsFile())
+        return;
+    // At most 30 s of it
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr)
+    {
+        ui.notify ("Can't read " + file.getFileName());
+        return;
+    }
+    const int length = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 30.0));
+    auto audio = std::make_shared<juce::AudioBuffer<float>> ((int) juce::jmax (1u, reader->numChannels), length);
+    reader->read (audio.get(), 0, length, 0, true, true);
+    ui.audioEngine->playPreview (audio, reader->sampleRate);
+}
+
+std::array<PushDisplay::KnobInfo, 8> BrowsePage::getKnobs()
+{
+    return {{ { folder == juce::File() ? "PLACE" : "FILE", entries.empty() ? juce::String ("Empty") : juce::String (selected + 1) + " of " + juce::String (entries.size()),
+                ShepherdColours::orange, entries.size() > 1 ? (float) selected / (float) (entries.size() - 1) : 0.0f } }};
+}
+
+void BrowsePage::knobIncrement (int knob, int increment)
+{
+    if (knob == 0)
+        selected = juce::jlimit (0, juce::jmax (0, (int) entries.size() - 1), selected + (increment > 0 ? 1 : -1));
+}
+
+std::array<PushButtonInfo, 8> BrowsePage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    const int first = (selected / 8) * 8;
+    for (int i = 0; i < 8 && first + i < (int) entries.size(); ++i)
+    {
+        const auto& entry = entries[(size_t) (first + i)];
+        row[(size_t) i] = { shortLabel (nameOf (entry)), first + i == selected ? ShepherdColours::orange : entry.isDirectory() ? ShepherdColours::white : ShepherdColours::grayLight,
+                            false, first + i == selected };
+    }
+    return row;
+}
+
+void BrowsePage::upperRowPressed (int index)
+{
+    const int entry = (selected / 8) * 8 + index;
+    if (! juce::isPositiveAndBelow (entry, (int) entries.size()))
+        return;
+    const auto file = entries[(size_t) entry];
+    if (file.isDirectory())
+    {
+        open (file);
+        return;
+    }
+    selected = entry;
+    preview();
+}
+
+std::array<PushButtonInfo, 8> BrowsePage::getLowerRow()
+{
+    const bool isFile = juce::isPositiveAndBelow (selected, (int) entries.size()) && entries[(size_t) selected].existsAsFile();
+    const auto white = ShepherdColours::white;
+    return {{ { "Up", folder == juce::File() ? ShepherdColours::grayDark : white }, { "Preview", isFile ? white : ShepherdColours::grayDark }, { "Stop", white },
+              {}, {}, {}, { "Cancel", ShepherdColours::red }, { "Load", isFile ? ShepherdColours::green : ShepherdColours::grayDark } }};
+}
+
+void BrowsePage::lowerRowPressed (int index)
+{
+    switch (index)
+    {
+        case 0:
+        {
+            if (folder == juce::File())
+                break;
+            // The folder above, or the places from a place
+            bool isPlace = false;
+            for (const auto& place : places)
+                isPlace = isPlace || place.second == folder;
+            open (isPlace ? juce::File() : folder.getParentDirectory());
+            break;
+        }
+        case 1: preview(); break;
+        case 2: if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview(); break;
+        case 6:
+            if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview();
+            if (close) close();
+            break;
+        case 7:
+            if (juce::isPositiveAndBelow (selected, (int) entries.size()) && entries[(size_t) selected].existsAsFile())
+            {
+                if (ui.audioEngine != nullptr) ui.audioEngine->stopPreview();
+                const auto file = entries[(size_t) selected];
+                auto& owner = ui;
+                const int t = track, s = scene;
+                if (close) close();
+                owner.loadAudioFileIntoClip (t, s, juce::URL (file));
+            }
+            break;
+        default: break;
+    }
+}
+
+bool BrowsePage::buttonPressed (int cc, bool)
+{
+    if (cc == Push2::select || cc == Push2::browse)
+    {
+        if (close) close();
+        return true;
+    }
+    return false;
+}
+
+void BrowsePage::draw (juce::Graphics& g)
+{
+    text (g, folder == juce::File() ? juce::String ("Audio files > clip ") + juce::String (track + 1) + "-" + juce::String (scene + 1) : folder.getFullPathName(),
+          { 6.0f, 84.0f, 948.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+    if (! juce::isPositiveAndBelow (selected, (int) entries.size()))
+    {
+        text (g, "No folders or audio files here.", { 6.0f, 104.0f, 948.0f, 20.0f }, 15.0f, ShepherdColours::white, juce::Justification::centredLeft);
+        return;
+    }
+    const auto& entry = entries[(size_t) selected];
+    text (g, nameOf (entry), { 6.0f, 102.0f, 948.0f, 20.0f }, 17.0f, ShepherdColours::white, juce::Justification::centredLeft, true);
+    if (entry.existsAsFile())
+        text (g, juce::File::descriptionOfSizeInBytes (entry.getSize()) + "   |   " + entry.getLastModificationTime().formatted ("%d %b %Y"),
+              { 6.0f, 122.0f, 948.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+}

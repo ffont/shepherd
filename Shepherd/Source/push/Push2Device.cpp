@@ -24,6 +24,8 @@ namespace
 
 Push2Device::Push2Device()
 {
+    channelPad.fill (-1);
+    printMidi = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_MIDI", {}) == "1";
     // The palette: black first (index 0 means "off"), then the colours of the Python controller (definitions.py)
     // with their darker1 and darker2 versions
     const std::vector<juce::Colour> base { ShepherdColours::orange, ShepherdColours::yellow, ShepherdColours::turquoise,
@@ -49,6 +51,8 @@ void Push2Device::addTransport (Push2Transport* transportToAdd)
     sentPads.clear();
     sentButtons.clear();
     sendPalette();
+    // The pads: polyphonic aftertouch (each pad its own pressure; "set aftertouch mode", 1: polyphonic)
+    sendMidi (makeSysex ({ 0x1E, 0x01 }));
     // Everything again, then what is not set is off
     for (int note = 36; note < 100; ++note)
         sendColour (true, note, wantedPads.count (note) ? wantedPads[note].first : 0, wantedPads.count (note) ? wantedPads[note].second : 0);
@@ -159,12 +163,47 @@ void Push2Device::flush()
 
 void Push2Device::handleIncomingMidi (const juce::MidiMessage& message)
 {
+    if (printMidi && ! message.isMidiClock() && ! message.isActiveSense())
+        std::cerr << "PUSHMIDI " << message.getDescription() << std::endl;
+    const int channel = juce::jlimit (1, 16, message.getChannel());
+    auto expression = [this] (int note, Expression kind, int value)
+    {
+        if (note >= 36 && note < 100 && onPadExpression)
+            onPadExpression ((note - 36) % 8, 7 - (note - 36) / 8, kind, value);
+    };
+    if (message.isAftertouch())
+    {
+        expression (message.getNoteNumber(), Expression::pressure, message.getAfterTouchValue());
+        return;
+    }
+    // MPE: the channel's pad (a Push 3's member channels; on channel 1 the CCs are the encoders and buttons)
+    if (message.isChannelPressure())
+    {
+        expression (channelPad[(size_t) channel], Expression::pressure, message.getChannelPressureValue());
+        return;
+    }
+    if (message.isPitchWheel())
+    {
+        if (channel > 1)
+            expression (channelPad[(size_t) channel], Expression::glide, message.getPitchWheelValue());
+        return;
+    }
+    if (message.isController() && channel > 1)
+    {
+        if (message.getControllerNumber() == 74)
+            expression (channelPad[(size_t) channel], Expression::slide, message.getControllerValue());
+        return;
+    }
     if (message.isNoteOnOrOff())
     {
         const int note = message.getNoteNumber();
         const bool on = message.isNoteOn();  // Note on with velocity 0 is a note off
         if (note >= 36 && note < 100)
         {
+            if (on)
+                channelPad[(size_t) channel] = note;
+            else if (channelPad[(size_t) channel] == note)
+                channelPad[(size_t) channel] = -1;
             const int track = (note - 36) % 8, scene = 7 - (note - 36) / 8;
             if (on && onPadPressed)
                 onPadPressed (track, scene, message.getVelocity());

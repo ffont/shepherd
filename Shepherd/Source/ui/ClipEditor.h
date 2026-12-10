@@ -108,6 +108,7 @@
 #include "ShepherdWidgets.h"
 #include "Expression.h"
 #include "AudioClip.h"
+#include "push/PushPage.h"
 
 
 class ClipEditor : public BottomSheet,
@@ -124,6 +125,7 @@ public:
     std::function<bool (int track, int scene)> isAudioLoading;
     std::function<void (int track, int scene, const juce::URL& file)> onLoadAudioFile;  // A URL: iOS's are security scoped
     std::function<void (int track, int scene)> onImportFromFreesound;
+    std::function<bool (int track, int scene)> onBrowseAudioFile;  // Before the system's file chooser: true if it chose (the Push's browser)
     /** A sound being downloaded into the clip (from Freesound): its name and progress (0 to 1). */
     std::function<std::optional<std::pair<juce::String, float>> (int track, int scene)> getDownload;
     std::function<float (int track)> getInputLevel;  // The record input's peak since the last call
@@ -160,8 +162,13 @@ public:
     /** Push 2 upper row: Play and Quantize where the Python controller had them (1 and 3), then the other buttons. */
     std::array<LedButton*, 8> getUpperRowButtons() override
     {
+        if (audioMode())
+            return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, &undoButton, &clearButton, nullptr };
         return { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton, &deleteNoteButton, &generateButton };
     }
+    /** Audio clips: the whole file's waveform below the knobs, the clip's part lit. */
+    void drawPushDisplay (juce::Graphics& g) override;
+    bool isPushDisplayAnimating() const override { return audioMode() && clipInfo().playing; }
 
     // Push 2 step editor
     bool usesPads() const override { return true; }
@@ -169,6 +176,11 @@ public:
     void padPressed (int column, int row, int velocity, bool longPress) override;
     bool arrowPressed (int dx, int dy, bool shift) override;
     LedButton* getPushActionButton (const juce::String& name) override;
+    /** Select + pad: the pad's note added to the selection, or taken out. */
+    void togglePadSelection (int column, int row);
+    /** A menu built for the screen or the Push (MenuModel, see PushPages.h): ShepherdUI shows it on the Push when it
+        was asked from it; returns false to show it here. */
+    std::function<bool (class MenuModel&)> showMenuOnPush;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -385,6 +397,18 @@ private:
     InputMeter inputMeter;
     bool meterShown = false;
     bool audioMode() const { return isAudioTrack != nullptr && isAudioTrack (track); }
+    // Audio clips on the Push: the knobs are the audio's properties (start, length, gain, speed, stretch, pitch, BPM,
+    // follow tempo), the pads 64 points along the clip (tap: play from there; long press: the clip starts there)
+    std::array<PushDisplay::KnobInfo, 8> getAudioKnobs();
+    void audioKnobIncrement (int knob, int increment);
+    void audioKnobTapped (int knob);
+    std::array<std::array<PadLed, 8>, 8> getAudioPads();
+    void audioPadPressed (int column, int row, bool longPress);
+    /** The clip's audio: the playback, its seconds per beat, and where the clip starts in it (stretched seconds). */
+    struct AudioPosition { std::shared_ptr<const AudioClipPlayback> playback; double total = 0.0, start = 0.0, secondsPerBeat = 0.5; };
+    AudioPosition getAudioPosition() const;
+    double lastPushAudioTurn = 0.0;  // Stretch, pitch and audio BPM turned on the Push: applied once they stop turning
+    void applyPendingAudioValues();
     void loadAudioFile();
     std::unique_ptr<juce::FileChooser> fileChooser;
     NoteValueControl gainControl { "Gain" }, speedControl { "Speed" }, stretchControl { "Stretch" }, pitchControl { "Pitch" };
@@ -435,6 +459,16 @@ private:
     void showLanesMenu();
     ClipExpression::Dimension expressionDimension = ClipExpression::pressure;
     juce::String shownLane;  // The controller of the lane shown (none: empty)
+
+    // The Push's pads (Automate): the steps (notes), the selected note's expression (8 points along the note), or the
+    // lane shown (its value at the 8 steps of the pads); the rows are the values, from the bottom
+    enum class PadView { notes, expression, lane };
+    PadView padView = PadView::notes;
+    bool laneForPads = false;  // A lane added from Automate: shown on the pads
+    LedButton automateButton { "Automate" };  // Not on the screen: the Push's Automate
+    void toggleAutomate();
+    std::array<std::array<PadLed, 8>, 8> getCurvePads();
+    void curvePadPressed (int column, int row, bool longPress);
 
     // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }

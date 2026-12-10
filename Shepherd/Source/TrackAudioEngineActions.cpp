@@ -124,6 +124,13 @@ void TrackAudioEngine::checkPendingCompletions()
 
 std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished)
 {
+    if (action == ACTION_ADDRESS_METRONOME_SET_VOLUME)
+    {
+        if (parameters.size() < 1 || ! isNumber (parameters[0]))
+            return ActionResult::fail ("Missing the volume (dB)");
+        setMetronomeVolume (parameters[0].getFloatValue());
+        return ActionResult::ok();
+    }
     if (action == ACTION_ADDRESS_SESSION_SET_MASTER_GAIN)
     {
         if (parameters.size() < 1 || ! isNumber (parameters[0]))
@@ -347,10 +354,23 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     }
     if (action == ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT)
     {
-        // "" (the device's), "none", or channels from 1: "1", "1-2"
+        // "" (the device's), "none", channels from 1 ("1", "1-2"), or another track ("track:<uuid>", audio tracks)
         const auto channels = parameters.size() > 1 ? parameters[1] : juce::String();
-        if (channels.isNotEmpty() && channels != "none" && ! channels.containsOnly ("0123456789-"))
-            return ActionResult::fail ("Unknown audio input: " + channels + " (\"\", none, 1, 1-2...)");
+        if (channels.startsWith ("track:"))
+        {
+            const auto uuid = channels.fromFirstOccurrenceOf ("track:", false, false);
+            if (getTrackAudioState (track, false).getProperty (TrackAudioIDs::source).toString() != "audio")
+                return ActionResult::fail ("Only audio tracks can record another track");
+            if (uuid == getTrackState (track).getProperty (ShepherdIDs::uuid).toString())
+                return ActionResult::fail ("A track can't record itself");
+            bool found = false;
+            for (int t = 0; getTrackState (t).isValid(); ++t)
+                found = found || getTrackState (t).getProperty (ShepherdIDs::uuid).toString() == uuid;
+            if (! found)
+                return ActionResult::fail ("No track with the uuid " + uuid);
+        }
+        else if (channels.isNotEmpty() && channels != "none" && ! channels.containsOnly ("0123456789-"))
+            return ActionResult::fail ("Unknown audio input: " + channels + " (\"\", none, 1, 1-2..., track:<uuid>)");
         setAudioInput (track, channels);
         return ActionResult::ok();
     }

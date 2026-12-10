@@ -6,7 +6,7 @@ clients in other languages.
 ## Connecting
 
 Shepherd's WebSocket server listens at `ws://<host>:<port>/shepherd_coms/`: on 127.0.0.1, or on all interfaces if
-other devices are allowed (About panel > Other devices), on port 8126 or the next free one (each running Shepherd has
+other devices are allowed (About panel > Allow connections from external devices), on port 8126 or the next free one (each running Shepherd has
 its own; the About panel shows the address).
 
 Every message is a text: an address, a colon, and the parameters separated by `;`.

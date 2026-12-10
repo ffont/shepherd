@@ -83,6 +83,8 @@
 #include "push/Push2Device.h"
 #include "push/Push2DisplayRenderer.h"
 #include "push/Push2Hardware.h"
+#include "push/PushPage.h"
+#include "PushPages.h"
 
 
 /** The 8x8 clip grid. Each pad shows the clip's state colour, its notes, a playhead and its length. */
@@ -150,6 +152,14 @@ class ShepherdUI : public juce::Component,
                   #endif
                    private juce::Timer
 {
+    // The Push's pages use the UI's functions (scenes, tracks, actions...)
+    friend class ScenePage;
+    friend class DevicePage;
+    friend class MixerPage;
+    friend class SetupPage;
+    friend class TextPage;
+    friend class FreesoundPage;
+    friend class BrowsePage;
 public:
     ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngineToUse = nullptr);
     ~ShepherdUI() override;
@@ -306,6 +316,19 @@ private:
     std::optional<KeyboardPanel::Layout> trackKeyboardLayout (int track) const;
     void applyTrackKeyboardLayout();
     void showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target);
+    /** A menu on the Push if it was asked from the Push (actingFromPush), otherwise on the screen. */
+    void showMenu (MenuModel& menu, juce::Rectangle<int> target);
+    /** Asks before doing something: on the Push if asked from it, otherwise on the screen. */
+    void askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed);
+    void stopSceneClips (int scene);
+    void stopTrackClips (int track);
+    void clearSceneClips (int scene);  // Asked first
+    /** Asks for a text: on the Push (TextPage) if asked from it, otherwise on the screen. */
+    void askText (const juce::String& title, const juce::String& initial, const juce::StringArray& suggestions,
+                  std::function<void (const juce::String&)> onDone);
+    /** What the setup panel (and the Push's setup page) use: the sessions, devices, audio device... */
+    SetupPanel::Callbacks makeSetupCallbacks();
+    void setupKnobIncrement (int knob, int increment);
     juce::ValueTree state() const { return sequencer.getState(); }
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
@@ -315,6 +338,7 @@ private:
     void modifierUsed();
 
     void setUpDebugHooks();
+    void debugOpenPushPage (const juce::String& name);
     void debugStressStep (juce::Random& random);
     std::unique_ptr<juce::Timer> debugStressTimer;
 
@@ -368,6 +392,8 @@ private:
     juce::String getMasterKnobController (int knob) const;
     void showMasterKnobMenu (int knob);
     void showFreesoundPanel (int track, int scene);
+    /** Copies the file into the session's audio folder and loads it in the clip. */
+    void loadAudioFileIntoClip (int track, int scene, const juce::URL& file);
     int trackPanelTrack = -1;  // The track of the open track panel (-1: none)
     std::vector<std::unique_ptr<BottomSheet>> closingSheets;
     std::vector<std::unique_ptr<FloatingPanel>> floatingPanels;
@@ -398,8 +424,36 @@ private:
     int sliceStartNote = 0;
     int scaleIndex = 0;
     std::map<int, int> pushPadNotesPlaying;  // Pad (track + 8 * scene) -> note playing
+    // The pads' expression while they play notes (backendSettings.json): off, pressure only, or MPE (pressure, glide
+    // and slide); and the curves of the velocity and the pressure (linear, soft, hard)
+    enum class PadExpression { off, pressure, mpe };
+    PadExpression pushPadExpression = PadExpression::mpe;
+    int pushVelocityCurve = 0, pushPressureCurve = 0;
+    static int applyPadCurve (int value, int curve);
+    void setPushPadSettings (PadExpression expression, int velocityCurve, int pressureCurve);
     struct SheetPadPress { double time = 0.0; int velocity = 127; bool longPressed = false; };
     std::map<int, SheetPadPress> sheetPadPresses;  // Pads pressed in the sheet's pads (track + 8 * scene)
+    std::map<int, SheetPadPress> pagePadPresses;   // Pads pressed in the Push page's pads
+
+    // Push pages (PushPage.h): a stack, the top one is shown. They work without the window (menus, confirmations,
+    // text entry, Setup...). While the Push's input is handled, actingFromPush is true: what asks the user something
+    // (a confirmation, a name) asks it on the Push instead of the screen
+    std::vector<std::unique_ptr<PushPage>> pushPages;
+    PushPage* currentPushPage() const { return pushPages.empty() ? nullptr : pushPages.back().get(); }
+    void openPushPage (std::unique_ptr<PushPage> newPage);
+    void closePushPage (PushPage* pageToClose);
+    void closeAllPushPages();
+    bool actingFromPush = false;
+    /** A pad or button pressed with another held (Select, Duplicate, Convert, Undo, Delete, Stop, Shift...): true if
+        that did something. */
+    bool pushPadCombo (int track, int scene);
+    bool pushButtonCombo (int cc, bool shift);
+    bool pushDuplicateUsed = false, pushUndoUsed = false, pushStopUsed = false;
+    juce::Point<int> pushCopySource { -1, -1 };  // Duplicate + pad: the clip to copy (track, scene)
+    /** The waveforms of the clips shown on the Push's session page (audio and frozen clips; empty: notes). */
+    std::array<std::vector<float>, 8> getSessionWaveforms();
+    std::map<const void*, std::vector<float>> frozenPeaks;  // Frozen audio buffers' peaks
+    bool snapshotting = false;  // SHEPHERD_DEBUG_SNAPSHOT: the Push display is drawn too
 
     Modifier latchedModifier = Modifier::none;
     bool modifierUsedWhileHeld = false;

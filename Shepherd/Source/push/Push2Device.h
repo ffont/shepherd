@@ -19,6 +19,11 @@
       (ShepherdColours, and their darker1 and darker2 versions, as the Python
       controller did). Only what changed is sent.
     - The display: 960x160 frames, sent to the transports.
+    - The pads' expression: a Push 2's pads are set to polyphonic aftertouch
+      when it connects (each pad its own pressure). A Push 3 in MPE mode plays
+      each pad on a channel of its own (2..16) with its pitch bend (sideways),
+      CC74 (up and down) and channel pressure. Both are reported with
+      onPadExpression. SHEPHERD_DEBUG_PUSH_MIDI=1 prints the Push's MIDI.
 
   ==============================================================================
 */
@@ -84,6 +89,10 @@ public:
     std::function<void (int cc)> onButtonPressed, onButtonReleased;
     std::function<void (int encoder, int increment)> onEncoderRotated;
     std::function<void (int encoder, bool touched)> onEncoderTouched;
+    /** A pad's expression while it is pressed: pressure (0..127), glide (pitch bend, 0..16383, centre 8192) or slide
+        (0..127). */
+    enum class Expression { pressure, glide, slide };
+    std::function<void (int track, int scene, Expression kind, int value)> onPadExpression;
 
     bool isButtonPressed (int cc) const { return pressedButtons.count (cc) > 0; }
 
@@ -112,4 +121,6 @@ private:
     std::map<int, std::pair<int, int>> sentPads, sentButtons;    // Note/CC -> (palette index, channel)
     std::map<int, std::pair<int, int>> wantedPads, wantedButtons;
     std::set<int> pressedButtons;
+    std::array<int, 17> channelPad;  // MIDI channel (1..16) -> the pad note last pressed on it (-1: none)
+    bool printMidi = false;
 };

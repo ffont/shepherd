@@ -567,6 +567,8 @@ struct TrackAudioEngine::TrackRender
     std::atomic<float> inputPeak { 0.0f };  // Audio tracks: the peak of the input since the UI read it
     std::vector<Effect> effects;
     std::pair<int, int> inputChannels { -1, -1 };
+    int inputTrack = -1;  // Audio tracks that record another track: its index (and then inputChannels are not used)
+    std::shared_ptr<juce::AudioBuffer<float>> tap;  // Tracks that other tracks record: the block after the effects
     std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
 
     // MPE for the instrument plugin (audio thread, but instrumentMpe)
@@ -731,6 +733,8 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     sessionRecorder.prepare (sampleRate, currentBlockSize);
     for (auto& track : renderTracks)
     {
+        if (track->tap != nullptr)
+            track->tap->setSize (2, currentBlockSize, false, true, false);
         if (track->testSynth != nullptr)
             track->testSynth->setCurrentPlaybackSampleRate (sampleRate);
         track->smoothedLeft.reset (sampleRate, 0.05);
@@ -825,23 +829,16 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         else if (track->useAudio)
         {
             // The clip's audio, and its input recorded (if the clip records)
-            const auto [left, right] = track->inputChannels;
+            // (another track's audio is recorded after all the tracks have played: see below)
             if (auto* clip = sequencer.getTrackPlayingClip (track->trackIndex))
             {
-                juce::Range<double> slice, recorded;
+                juce::Range<double> slice;
                 double clipLength = 0.0;
                 if (clip->audioPlayback != nullptr && clip->getLastSliceInClip (slice, clipLength) && slice.getLength() > 0.0)
                     clip->audioPlayback->render (trackBuffer, slice, clipLength, numSamples, currentSampleRate);
-                if (track->take != nullptr && clip->getLastSliceRecorded (recorded, slice) && slice.getLength() > 0.0)
-                    recordTake (*track->take, *clip, left, right, inputs, recorded, slice, numSamples);
             }
-            // The input is never heard (it is recorded only): its level, for the meter
-            float level = 0.0f;
-            for (int input : { left, right })
-                if (input >= 0 && input < inputs)
-                    level = juce::jmax (level, inputCopy.getMagnitude (input, 0, numSamples));
-            if (level > track->inputPeak.load())
-                track->inputPeak.store (level);
+            if (track->inputTrack < 0)
+                recordTrackInput (*track, inputCopy, track->inputChannels, inputs, numSamples);
         }
         else
         {
@@ -894,6 +891,11 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             }
         }
 
+        // What other tracks record from this one: after its effects, before its gain, pan and mute
+        if (track->tap != nullptr && numSamples <= track->tap->getNumSamples())
+            for (int c = 0; c < 2; ++c)
+                track->tap->copyFrom (c, 0, trackBuffer, c, 0, numSamples);
+
         // Gain, pan (balance), mute and solo, level and mix
         const bool audible = ! track->mute.load() && (! anySolo || track->solo.load());
         const float gain = audible ? track->gain.load() : 0.0f, pan = juce::jlimit (-1.0f, 1.0f, track->pan.load());
@@ -916,6 +918,17 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         for (int c = 0; c < outputs; ++c)
             buffer.addFrom (c, startSample, trackBuffer, outputs == 1 ? 0 : c, 0, numSamples);
     }
+    // Audio tracks that record another track (it has played now, whatever the order of the tracks: the input is
+    // never heard, so a track can't feed back into what it records)
+    for (auto& track : renderTracks)
+    {
+        if (! track->useAudio || track->inputTrack < 0)
+            continue;
+        if (track->inputTrack < (int) renderTracks.size() && renderTracks[(size_t) track->inputTrack]->tap != nullptr
+            && numSamples <= renderTracks[(size_t) track->inputTrack]->tap->getNumSamples())
+            recordTrackInput (*track, *renderTracks[(size_t) track->inputTrack]->tap, { 0, 1 }, 2, numSamples);
+    }
+
     // The session recording: the tracks' mix with the master volume (not the metronome or the preview)
     if (recordingSession)
     {
@@ -931,11 +944,11 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         if (! message.isNoteOn())
             continue;
         const int tickPosition = juce::jlimit (0, numSamples, metadata.samplePosition);
-        metronomeClick.render (buffer, startSample + position, tickPosition - position, outputs);
+        metronomeClick.render (buffer, startSample + position, tickPosition - position, outputs, metronomeGain.load());
         position = tickPosition;
         metronomeClick.start (message.getNoteNumber() > 72, currentSampleRate);
     }
-    metronomeClick.render (buffer, startSample + position, numSamples - position, outputs);
+    metronomeClick.render (buffer, startSample + position, numSamples - position, outputs, metronomeGain.load());
 
     // The preview (resampled to the output's rate)
     if (preview != nullptr && previewPlaying.load())
@@ -982,7 +995,25 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
     if (masterRight > masterPeakRight.load()) masterPeakRight.store (masterRight);
 }
 
-void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples)
+void TrackAudioEngine::recordTrackInput (TrackRender& track, const juce::AudioBuffer<float>& source, std::pair<int, int> channels, int inputs, int numSamples)
+{
+    // The clip that records takes the input; the input is never heard (it is recorded only): its level, for the meter
+    const auto [left, right] = channels;
+    if (auto* clip = sequencer.getTrackPlayingClip (track.trackIndex))
+    {
+        juce::Range<double> slice, recorded;
+        if (track.take != nullptr && clip->getLastSliceRecorded (recorded, slice) && slice.getLength() > 0.0)
+            recordTake (*track.take, *clip, source, left, right, inputs, recorded, slice, numSamples);
+    }
+    float level = 0.0f;
+    for (int input : { left, right })
+        if (input >= 0 && input < inputs)
+            level = juce::jmax (level, source.getMagnitude (input, 0, numSamples));
+    if (level > track.inputPeak.load())
+        track.inputPeak.store (level);
+}
+
+void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, const juce::AudioBuffer<float>& source, int left, int right, int inputs, juce::Range<double> recorded, juce::Range<double> slice, int numSamples)
 {
     if (take.clip != nullptr && take.clip != &clip)
         return;  // Another clip's take, not finished yet
@@ -1006,7 +1037,7 @@ void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int ri
         {
             const int input = c == 0 ? left : right;
             if (input >= 0 && input < inputs)
-                chunk.copyFrom (c, offset, inputCopy, input, from + i, n);
+                chunk.copyFrom (c, offset, source, input, from + i, n);
             else
                 chunk.clear (c, offset, n);
         }
@@ -1015,7 +1046,7 @@ void TrackAudioEngine::recordTake (AudioTake& take, Clip& clip, int left, int ri
     float peak = 0.0f;
     for (int input : { left, right })
         if (input >= 0 && input < inputs)
-            peak = juce::jmax (peak, inputCopy.getMagnitude (input, from, count));
+            peak = juce::jmax (peak, source.getMagnitude (input, from, count));
     take.segments.push_back ({ slice.getStart() + from / samplesPerBeat, count / samplesPerBeat, take.written, count, peak });
     take.written += count;
 }
@@ -1875,11 +1906,11 @@ void TrackAudioEngine::MetronomeClick::start (bool high, double sampleRate)
     decay = std::pow (0.001f, 1.0f / (float) juce::jmax (1, samplesLeft));  // -60 dB at the end
 }
 
-void TrackAudioEngine::MetronomeClick::render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels)
+void TrackAudioEngine::MetronomeClick::render (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numChannels, float gain)
 {
     for (int i = 0; i < numSamples && samplesLeft > 0; ++i, --samplesLeft)
     {
-        const float sample = level * (float) std::sin (phase);
+        const float sample = gain * level * (float) std::sin (phase);
         phase += phaseIncrement;
         level *= decay;
         for (int c = 0; c < numChannels; ++c)
@@ -2007,6 +2038,7 @@ void TrackAudioEngine::rebuild()
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
         std::pair<int, int> inputChannels { -1, -1 };
+        juce::String inputTrackUuid;  // Audio tracks that record another track
         float gain = 1.0f, pan = 0.0f;
         bool mute = false, solo = false;
         bool sendMidiToDevice = true;
@@ -2061,7 +2093,10 @@ void TrackAudioEngine::rebuild()
         {
             // The input recorded (and monitored): its own, or the first two
             const auto own = audio.getProperty (TrackAudioIDs::audioInput).toString();
-            config.inputChannels = parseChannels (own.isEmpty() ? juce::String ("1-2") : own);
+            if (own.startsWith ("track:"))
+                config.inputTrackUuid = own.fromFirstOccurrenceOf ("track:", false, false);
+            else
+                config.inputChannels = parseChannels (own.isEmpty() ? juce::String ("1-2") : own);
         }
         else if (! noSource)
         {
@@ -2106,6 +2141,22 @@ void TrackAudioEngine::rebuild()
         newRenderTracks.push_back (render);
         newByUuid[config.uuid] = render;
     }
+    // The tracks that other tracks record: their index, and a buffer for their audio (made here, not holding the lock)
+    std::vector<int> inputTracks (configs.size(), -1);
+    std::vector<std::shared_ptr<juce::AudioBuffer<float>>> taps (configs.size());
+    for (size_t i = 0; i < configs.size(); ++i)
+    {
+        if (configs[i].inputTrackUuid.isEmpty())
+            continue;
+        for (size_t j = 0; j < configs.size(); ++j)
+            if (j != i && configs[j].uuid == configs[i].inputTrackUuid)
+                inputTracks[i] = (int) j;
+        const int source = inputTracks[i];
+        if (source >= 0 && taps[(size_t) source] == nullptr)
+            taps[(size_t) source] = newRenderTracks[(size_t) source]->tap != nullptr
+                ? newRenderTracks[(size_t) source]->tap
+                : std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (currentBlockSize, 2048));
+    }
     // Takes for the audio tracks (created here, not while holding the lock)
     std::vector<std::shared_ptr<AudioTake>> newTakes (configs.size());
     for (size_t i = 0; i < configs.size(); ++i)
@@ -2124,6 +2175,7 @@ void TrackAudioEngine::rebuild()
 
     // Swap (holding the engine lock: the audio thread is not rendering); what is not used anymore is deleted after
     std::vector<std::shared_ptr<TrackRender>> oldRenderTracks;
+    std::vector<std::shared_ptr<juce::AudioBuffer<float>>> oldTaps;  // (deleted after, not holding the lock)
     {
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         for (size_t i = 0; i < configs.size(); ++i)
@@ -2145,6 +2197,9 @@ void TrackAudioEngine::rebuild()
             render.instrument = configs[i].instrument;
             render.effects = configs[i].effects;
             render.inputChannels = configs[i].inputChannels;
+            render.inputTrack = inputTracks[i];
+            if (render.tap != taps[i])
+                oldTaps.push_back (std::exchange (render.tap, taps[i]));
             render.gain = configs[i].gain;
             render.pan = configs[i].pan;
             render.mute = configs[i].mute;
@@ -2160,7 +2215,9 @@ void TrackAudioEngine::rebuild()
         renderTracks = newRenderTracks;
     }
     oldRenderTracks.clear();
+    oldTaps.clear();
     masterGain = juce::Decibels::decibelsToGain (getMasterGain(), -80.0f);
+    metronomeGain = juce::Decibels::decibelsToGain (getMetronomeVolume(), -60.0f);
     renderTracksByUuid = std::move (newByUuid);
     pluginSlots = std::move (usedSlots);
     builtInEffects = std::move (usedEffects);
@@ -2385,6 +2442,20 @@ void TrackAudioEngine::setMasterGain (float decibels)
     if (session.isValid())
         session.setProperty (TrackAudioIDs::masterGain, decibels, nullptr);
     masterGain = juce::Decibels::decibelsToGain (decibels, -80.0f);
+}
+
+void TrackAudioEngine::setMetronomeVolume (float decibels)
+{
+    decibels = juce::jlimit (-60.0f, 6.0f, decibels);
+    auto session = sequencer.getState().getChildWithName (ShepherdIDs::SESSION);
+    if (session.isValid())
+        session.setProperty (ShepherdIDs::metronomeVolume, decibels, nullptr);
+    metronomeGain = juce::Decibels::decibelsToGain (decibels, -60.0f);
+}
+
+float TrackAudioEngine::getMetronomeVolume() const
+{
+    return sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::metronomeVolume, 0.0f);
 }
 
 float TrackAudioEngine::getMasterGain() const
@@ -2808,6 +2879,8 @@ juce::String TrackAudioEngine::getEffectiveAudioInput (int trackIndex) const
     const auto own = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::audioInput).toString();
     if (own == "none")
         return {};
+    if (own.startsWith ("track:"))
+        return {};  // (another track: audio tracks only)
     if (own.isNotEmpty())
         return own;
     // The inputs of the track's output device (hardwareDevices.json, "audioInputChannels")

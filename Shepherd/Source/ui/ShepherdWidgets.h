@@ -302,6 +302,10 @@ public:
     virtual bool isExpanded() const { return false; }
     std::function<void()> onLayoutChanged;
 
+    /** Draws on the Push display, after the knobs (e.g. an audio clip's waveform), and whether it moves by itself. */
+    virtual void drawPushDisplay (juce::Graphics& /*g*/) {}
+    virtual bool isPushDisplayAnimating() const { return false; }
+
     /** Whether a Push 2 is connected (e.g. to show what its pads show). */
     void setPushConnected (bool connected) { if (connected != pushConnected) { pushConnected = connected; repaint(); } }
 
