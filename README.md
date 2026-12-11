@@ -145,11 +145,12 @@ A few things that help:
 Shepherd's interface follows the Python controller I wrote for Ableton's Push 2, and the app speaks the Push 2 protocol
 itself: its pads trigger and edit clips and play notes (melodic, rhythmic and slices modes), its encoders are the 8
 knobs, the buttons do what the app's buttons do, and the clip editor turns the pads into a step sequencer. Its display
-shows the clips playing and the knobs of what is open:
+shows the clips playing (or the grid of clips, with Layout) and, in the clip editor, the notes and the knobs:
 
 <p align="center">
-<img src="docs/app/push2_display_session.png" width="640"/><br/>
-<img src="docs/app/push2_display_clip_editor.png" width="640"/>
+<img src="docs/push/session.png" width="720"/><br/>
+<img src="docs/push/session-grid.png" width="720"/><br/>
+<img src="docs/push/midi-clip.png" width="720"/>
 </p>
 
 **The [Push user manual](docs/push.md)** explains every button, page and combination, with pictures of the display.
