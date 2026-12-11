@@ -935,16 +935,15 @@ DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::St
         const auto pluginSlot = effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track) : ui.audioEngine->getEffectPluginSlot (track, effectUuid);
         slot = pluginSlot;
         instance = pluginSlot != nullptr ? pluginSlot->instance.get() : nullptr;
-        // The plugin's own page, if it has one: opened now, its first frame asked in update()
-        connection = PushUIConnection::connect (pluginSlot);
-        if (connection != nullptr)
-        {
-            send (pu::MessageType::open, pu::Object().set (pu::fVersion, (int) pu::protocolVersion).set (pu::fWidth, pu::displayWidth).set (pu::fHeight, pu::displayHeight)
-                                             .set (pu::fStyle, PushUIDisplayList::makeStyle (ShepherdColours::trackColour (track)).toObject())
-                                             .set (pu::fHostName, "Shepherd"));
-            if (! opened)
-                connection.reset();  // No page after all: the generic one
-        }
+        // The plugin's own page, if it has one: opened when the plugin can be reached (now or in update()), its frames
+        // asked in update(); until then (or if it has none), the generic page
+        const auto tracks = ShepherdModel::getTracks (ui.state());
+        auto trackName = juce::isPositiveAndBelow (track, (int) tracks.size()) ? tracks[(size_t) track].getProperty (ShepherdIDs::name).toString() : juce::String();
+        if (trackName.isEmpty())
+            trackName = "Track " + juce::String (track + 1);
+        connection = PushUIConnection::connect (pluginSlot, trackName, ShepherdColours::trackColour (track));
+        if (connection != nullptr && connection->isReady())
+            sendOpen();
     }
     buildSections();
 }
@@ -952,11 +951,24 @@ DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::St
 DeviceUIPage::~DeviceUIPage()
 {
     if (connection != nullptr && opened)
-        send (pu::MessageType::close);
+    {
+        connection->cancelCallbacks();
+        connection->send (pu::makeMessage (pu::MessageType::close), nullptr);
+    }
+}
+
+void DeviceUIPage::sendOpen()
+{
+    openSent = true;
+    send (pu::MessageType::open, pu::Object().set (pu::fVersion, (int) pu::protocolVersion).set (pu::fWidth, pu::displayWidth).set (pu::fHeight, pu::displayHeight)
+                                             .set (pu::fStyle, PushUIDisplayList::makeStyle (ShepherdColours::trackColour (track)).toObject())
+                                             .set (pu::fHostName, "Shepherd"));
 }
 
 void DeviceUIPage::stopPage()
 {
+    if (connection != nullptr)
+        connection->cancelCallbacks();
     connection.reset();
     opened = false;
 }
@@ -1038,7 +1050,14 @@ void DeviceUIPage::update()
             close();
         return;
     }
-    // The plugin's page: a frame (if it changed) at its frame rate
+    // The plugin's page: opened once the plugin can be reached (none if it doesn't answer), then a frame (if it
+    // changed) at its frame rate
+    if (connection != nullptr && connection->hasFailed())
+        stopPage();
+    if (connection != nullptr && ! openSent && connection->isReady())
+        sendOpen();
+    if (connection != nullptr && openSent && ! opened && ! connection->isWaiting())
+        stopPage();  // Answered without Hello: no page
     if (connection != nullptr && opened && ! connection->isWaiting())
     {
         const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
@@ -1186,8 +1205,20 @@ juce::StringArray DeviceUIPage::getControllers()
     juce::StringArray controllers;
     if (isCustom())
     {
+        // A bound knob's parameter: the one with its name (or at its index)
+        const auto parameters = instance != nullptr ? instance->getParameters() : juce::Array<juce::AudioProcessorParameter*>();
         for (const auto& knob : displayList.getLayout().knobs)
-            controllers.add (knob.parameter >= 0 ? controllerFor (knob.parameter) : juce::String());
+        {
+            int parameter = knob.parameter;
+            if (! knob.parameterName.empty())
+                for (int i = 0; i < parameters.size(); ++i)
+                    if (parameters[i]->getName (100) == juce::String (knob.parameterName))
+                    {
+                        parameter = i;
+                        break;
+                    }
+            controllers.add (juce::isPositiveAndBelow (parameter, parameters.size()) ? controllerFor (parameter) : juce::String());
+        }
         return controllers;
     }
     if (juce::isPositiveAndBelow (selected, (int) sections.size()))

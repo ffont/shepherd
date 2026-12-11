@@ -28,10 +28,13 @@
 
 #pragma once
 
-#include <JuceHeader.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
 #include <set>
 #include "../PushUIProtocol.h"
+
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wswitch-enum")
 
 
 namespace shepherd::pushui
@@ -147,7 +150,7 @@ public:
 
     void setFill (const juce::FillType& fill) override { stack.back().fill = fill; }
     void setOpacity (float opacity) override { stack.back().fill.setOpacity (opacity); }  // (as JUCE's renderers: the fill's alpha)
-    void setImageBlendMode (BlendMode) override {}
+    void setImageBlendMode (juce::BlendMode) override {}
     void setInterpolationQuality (juce::Graphics::ResamplingQuality) override {}
 
     void fillRect (const juce::Rectangle<int>& r, bool) override { fillRect (r.toFloat()); }
@@ -528,6 +531,38 @@ public:
         };
     }
 
+    ~PushUIExtension() { *alive = false; }
+
+    /** The plugin's track properties (from AudioProcessor::updateTrackProperties, on any thread): connects to Shepherd
+        if they say where it is. */
+    void trackPropertiesChanged (const juce::AudioProcessor::TrackProperties& properties)
+    {
+        const auto name = properties.name.value_or (juce::String());
+        const int marker = name.indexOf (trackNameMarker);
+        if (marker < 0)
+            return;
+        const auto where = name.substring (marker + (int) std::strlen (trackNameMarker)).upToFirstOccurrenceOf ("]", false, false);
+        const int port = where.upToFirstOccurrenceOf (":", false, false).getIntValue();
+        const auto token = where.fromFirstOccurrenceOf (":", false, false);
+        if (port <= 0 || token.isEmpty())
+            return;
+        juce::MessageManager::callAsync ([this, stillAlive = alive, port, token]
+        {
+            if (*stillAlive)
+                connectToShepherd (port, token);
+        });
+    }
+
+    /** A track name without what Shepherd adds to it for a moment (to show it). */
+    static juce::String withoutMarker (const juce::String& name)
+    {
+        const int marker = name.indexOf (trackNameMarker);
+        return marker < 0 ? name : name.substring (0, marker).trimEnd();
+    }
+
+    /** Whether Shepherd is connected. */
+    bool isConnected() const { return client != nullptr && client->isConnected(); }
+
     /** The C entry point, for plugins in Shepherd's process (see PushUIProtocol.h). */
     ShepherdPushUIEntry* getEntry() { return &entry; }
 
@@ -587,6 +622,58 @@ public:
     PushUIPage* getPage() const { return page.get(); }
 
 private:
+    /** The connection with Shepherd: its messages are answered as they come (on the message thread). */
+    class Client : public juce::InterprocessConnection
+    {
+    public:
+        explicit Client (PushUIExtension& ownerToUse) : juce::InterprocessConnection (true, socketMagic), owner (ownerToUse) {}
+        ~Client() override { disconnect(); }
+        void connectionMade() override {}
+        void connectionLost() override
+        {
+            juce::MessageManager::callAsync ([o = &owner, stillAlive = owner.alive] { if (*stillAlive) o->disconnected(); });
+        }
+        void messageReceived (const juce::MemoryBlock& data) override
+        {
+            const auto answer = owner.handle ((const uint8_t*) data.getData(), data.getSize());
+            sendMessage (juce::MemoryBlock (answer.data(), answer.size()));
+        }
+
+    private:
+        PushUIExtension& owner;
+    };
+
+    void connectToShepherd (int port, const juce::String& token)
+    {
+        if (factory == nullptr)
+            return;
+        client = std::make_unique<Client> (*this);
+        if (! client->connectToSocket ("127.0.0.1", port, 1000))
+        {
+            client.reset();
+            return;
+        }
+        const auto hello = makeMessage (MessageType::hello, Object().set (fVersion, (int) protocolVersion).set (fToken, token.toStdString())
+                                                                    .set (fName, nameOfPage().toStdString())).encode();
+        client->sendMessage (juce::MemoryBlock (hello.data(), hello.size()));
+    }
+
+    void disconnected()
+    {
+        if (page != nullptr)
+            page->closed();
+        page.reset();
+        client.reset();
+    }
+
+    juce::String nameOfPage()
+    {
+        if (page != nullptr)
+            return page->getName();
+        auto probePage = factory != nullptr ? factory() : nullptr;
+        return probePage != nullptr ? probePage->getName() : juce::String();
+    }
+
     Bytes hello()
     {
         juce::String name;
@@ -635,6 +722,10 @@ private:
             return answer (MessageType::unchanged);
         Layout layout;
         page->getLayout (layout);
+        if (processor != nullptr)
+            for (auto& knob : layout.knobs)
+                if (juce::isPositiveAndBelow (knob.parameter, processor->getParameters().size()) && knob.parameterName.empty())
+                    knob.parameterName = processor->getParameters()[knob.parameter]->getName (100).toStdString();
         RecordingContext::Output output;
         {
             RecordingContext context (output, glyphIds, imageIds, glyphsSent, imagesSent);
@@ -667,9 +758,13 @@ private:
     uint16_t version = protocolVersion;
     uint32_t lastRevision = 0;
     uint64_t parametersHash = 0;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    std::unique_ptr<Client> client;
     std::map<std::string, int> glyphIds;
     std::map<int64_t, int> imageIds;
     std::set<int> glyphsSent, imagesSent;
 };
 
 } // namespace shepherd::pushui
+
+JUCE_END_IGNORE_WARNINGS_GCC_LIKE

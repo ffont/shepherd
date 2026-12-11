@@ -317,7 +317,8 @@ enum class MessageType : uint16_t
 
     // Plugin -> Shepherd (answers)
     none = 100,         // Nothing to say (or no page)
-    hello = 101,        // Hello: the plugin's version of the protocol and its page's name
+    hello = 101,        // Hello: the plugin's version of the protocol and its page's name (and, as the first message on a
+                        // socket, fToken: which plugin it is, see trackNameMarker)
     frame = 102,        // A frame (Frame)
     unchanged = 103     // The frame didn't change since the revision Shepherd has
 };
@@ -328,14 +329,14 @@ enum Field : uint16_t
     // Messages
     fVersion = 1, fName, fRevision, fIndex, fIncrement, fModifiers, fTouched, fRow, fPressed, fColumn, fVelocity,
     fRequestId, fCancelled, fText, fRequests, fWidth, fHeight, fStyle, fLayout, fCommands, fImages, fReleasedImages,
-    fGlyphs, fListId, fHostName,
+    fGlyphs, fListId, fHostName, fToken,
 
     // Layout
     fKnobs = 50, fUpperRow, fLowerRow, fRegions, fUsesLowerRow, fUsesPads, fUsesJog, fUsesPageButtons, fFrameRate, fPads,
     fLists,
 
     // Knobs and buttons
-    fTitle = 80, fValueText, fValue, fParameter, fColour, fBipolar, fRound, fLabel, fHighlighted, fPulse,
+    fTitle = 80, fValueText, fValue, fParameter, fColour, fBipolar, fRound, fLabel, fHighlighted, fPulse, fParameterName,
 
     // Display list commands
     fCommand = 100, fX, fY, fW, fH, fPath, fTransform, fColours, fPositions, fGlyphIds, fScaleX, fScaleY, fImage,
@@ -406,13 +407,15 @@ struct Knob
     std::string title, valueText;
     float value = -1.0f;       // 0..1, -1: no position
     int parameter = -1;        // >= 0: the plugin's parameter (Shepherd turns it, and it shows its name and value)
+    std::string parameterName; // Its name (the helper sets it): Shepherd looks for it by name first, as the order of
+                               // the parameters a host sees may not be the plugin's (Audio Units)
     uint32_t colour = 0;       // 0: the track's colour
     bool bipolar = false, round = true;
 
     Object toObject() const
     {
         return Object().set (fTitle, title).set (fValueText, valueText).set (fValue, value).set (fParameter, parameter)
-                       .set (fColour, colour).set (fBipolar, bipolar).set (fRound, round);
+                       .set (fColour, colour).set (fBipolar, bipolar).set (fRound, round).set (fParameterName, parameterName);
     }
     static Knob fromObject (const Object& o)
     {
@@ -424,6 +427,7 @@ struct Knob
         k.colour = (uint32_t) o.getInt (fColour);
         k.bipolar = o.getBool (fBipolar);
         k.round = o.getBool (fRound, true);
+        k.parameterName = o.getString (fParameterName);
         return k;
     }
 };
@@ -601,6 +605,15 @@ enum class Request : int
     confirm,        // fRequestId, fText, fLabel (the button) -> result: cancelled or not
     notify          // fText
 };
+
+//==============================================================================
+// Finding Shepherd (any plugin format, in Shepherd's process or not): Shepherd sets the plugin's track name (JUCE:
+// AudioProcessor::updateTrackProperties) to "<name> [shepherd-push-ui:<port>:<token>]" for a moment; the plugin
+// connects to 127.0.0.1:<port> (a JUCE InterprocessConnection with socketMagic) and sends Hello with the token. Then
+// Shepherd sends its messages and the plugin answers each one, on that connection. Shepherd sets the plain name again.
+
+constexpr const char* trackNameMarker = "[shepherd-push-ui:";
+constexpr uint32_t socketMagic = 0x53505549;  // "SPUI"
 
 //==============================================================================
 // The C entry point of plugins loaded in Shepherd's process (VST3, AUv2, LV2): Shepherd calls it with a message and

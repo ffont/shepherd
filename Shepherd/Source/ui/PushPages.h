@@ -271,6 +271,7 @@ private:
     void sendResult (int requestId, bool cancelled, int index, const juce::String& text);
     uint32_t modifiers() const;
     void stopPage();  // The plugin is gone: no more messages
+    void sendOpen();
     // Its lists and tile grids (Shepherd scrolls them and keeps their selection)
     struct ListState { int selected = 0, declared = -1, first = 0, accumulated = 0; };
     const shepherd::pushui::ListDeclaration* findList (int encoder) const;  // Scrolled by an encoder (-1: the jog wheel)
@@ -288,9 +289,9 @@ private:
     std::vector<Section> sections;
     int selected = 0, firstShown = 0;
 
-    std::unique_ptr<PushUIConnection> connection;
+    std::shared_ptr<PushUIConnection> connection;
     PushUIDisplayList displayList;
-    bool opened = false;
+    bool opened = false, openSent = false;
     double lastFrameRequest = 0.0, lastFrameChange = 0.0;
 };
 
