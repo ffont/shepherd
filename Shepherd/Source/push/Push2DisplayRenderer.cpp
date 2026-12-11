@@ -129,8 +129,63 @@ void Push2DisplayRenderer::draw (juce::Graphics& g)
     drawNotification (g);
 }
 
+void Push2DisplayRenderer::drawSessionGrid (juce::Graphics& g)
+{
+    // 8 scenes from gridFirstScene, a row each; a clip: a rectangle in the track's colour (dark if it doesn't play),
+    // lit up to its position if it plays, blinking if cued; recording: a red frame. The selected scene is framed.
+    const auto tracks = ShepherdModel::getTracks (state);
+    const float top = 2.0f, rowHeight = 17.0f;
+    const bool blinkOn = std::fmod (juce::Time::getMillisecondCounterHiRes() * 0.001, 0.5) < 0.25;
+    for (int row = 0; row < 8; ++row)
+    {
+        const int scene = gridFirstScene + row;
+        const float y = top + rowHeight * (float) row;
+        for (int t = 0; t < juce::jmin (8, (int) tracks.size()); ++t)
+        {
+            const auto clips = ShepherdModel::getClips (tracks[(size_t) t]);
+            if (! juce::isPositiveAndBelow (scene, (int) clips.size()))
+                continue;
+            const juce::Rectangle<float> cell (partWidth * (float) t + 4.0f, y + 2.0f, partWidth - 8.0f, rowHeight - 4.0f);
+            auto clip = ClipInfo::fromState (clips[(size_t) scene]);
+            const auto colour = ShepherdColours::trackColour (t);
+            if (clip.isEmpty() && ! clip.isRecordingOrCued())
+            {
+                g.setColour (ShepherdColours::control);
+                g.drawRect (cell, 1.0f);
+                continue;
+            }
+            const bool cued = clip.cuedToPlay || clip.cuedToStop || clip.cuedToRecord || clip.cuedToStopRecording;
+            g.setColour (cued && blinkOn ? colour : colour.interpolatedWith (ShepherdColours::black, 0.55f));
+            g.fillRect (cell);
+            if (clip.playing)
+            {
+                clip.playhead = movingPlayhead (t, clip);
+                const double loop = clip.playLength > 0.0 ? clip.playLength : clip.length;
+                const float position = loop > 0.0 ? (float) juce::jlimit (0.0, 1.0, std::fmod (clip.playhead, loop) / loop) : 0.0f;
+                g.setColour (colour);
+                g.fillRect (cell.withWidth (cell.getWidth() * position));
+            }
+            if (clip.isRecordingOrCued())
+            {
+                g.setColour (ShepherdColours::red);
+                g.drawRect (cell, 2.0f);
+            }
+        }
+        if (scene == gridSelectedScene)
+        {
+            g.setColour (ShepherdColours::white);
+            g.drawRect (juce::Rectangle<float> (1.0f, y, (float) width - 2.0f, rowHeight), 1.5f);
+        }
+    }
+}
+
 void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
 {
+    if (sessionGrid)
+    {
+        drawSessionGrid (g);
+        return;
+    }
     // For each track, the clip that is playing (or cued to stop) or, if none, the one cued to play: its number, its
     // notes or its waveform, the playhead, and a progress bar with the position and the length
     const auto tracks = ShepherdModel::getTracks (state);

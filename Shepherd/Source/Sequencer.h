@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "NoteRepeat.h"
 #include <JuceHeader.h>
 #include "helpers_shepherd.h"
 #include "MusicalContext.h"
@@ -271,6 +272,8 @@ public:
     /** Plays a note on a track for a while (beats, at the current tempo), as its clips do (not recorded): the clip
         editor's preview of the notes added or moved (message thread). */
     void previewNote (int trackIndex, int note, float velocity, double durationInBeats);
+    /** Note repeat of the notes played on the UI's keyboard and the Push's pads: the step in beats (0: off). */
+    void setNoteRepeat (double stepInBeats) { noteRepeatStep = stepInBeats; }
 
     /** The notes the track monitored by the UI (the selected one) is playing now (its clips and its input), as the
         notes monitoring MIDI output. Any thread. */
@@ -431,6 +434,9 @@ private:
     juce::CachedValue<int> fixedLengthRecordingBars;
     juce::CachedValue<bool> recordAutomationEnabled;
     juce::CachedValue<int> fixedVelocity;
+    std::atomic<double> noteRepeatStep { 0.0 };  // Set on the message thread, read on the audio thread
+    NoteRepeat noteRepeat;                        // Audio thread only
+    juce::MidiBuffer inputScratch;                // Audio thread only (fixed velocity, note repeat)
     
     // Musical context
     std::unique_ptr<MusicalContext> musicalContext;

@@ -445,6 +445,11 @@ private:
     /** The sheet the Push shows (none in the setup page or while Session is held). */
     BottomSheet* pushSheet() const;
     BottomSheet* pushSheetWithUpperRow() const;
+    /** The pads play notes (no page on them): the scene buttons are the note repeat. */
+    bool pushPlaysNotes() const;
+    bool pushSessionGrid = false;  // The session on the Push's display: the grid of clips (or the clips playing)
+    int noteRepeatRow = -1;  // The scene button held for note repeat (-1: none)
+    static constexpr std::array<double, 8> noteRepeatSteps { 1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0 };
     bool pushShowsSetup() const { return page == Page::setup && ! sessionPeek; }
     // Session held: the session is shown on the Push for a moment (the pad mode before it comes back when released)
     bool sessionPeek = false, sessionPeekUsed = false;

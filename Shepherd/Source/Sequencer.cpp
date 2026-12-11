@@ -158,6 +158,7 @@ Sequencer::Sequencer()
     midiClockMessages.ensureSize(MIDI_BUFFER_MIN_BYTES);
     midiMetronomeMessages.ensureSize(MIDI_BUFFER_MIN_BYTES);
     pushMidiClockMessages.ensureSize(MIDI_BUFFER_MIN_BYTES);
+    inputScratch.ensureSize(MIDI_BUFFER_MIN_BYTES);
     monitoringNotesMidiBuffer.ensureSize(MIDI_BUFFER_MIN_BYTES);
 
     // Init hardware devices
@@ -1832,12 +1833,23 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
             if (inputDeviceData == nullptr) { continue; }
             juce::MidiBuffer& deviceLastBlockOfMessages = inputDeviceData->buffer;
             
-            // Apply fixed velocity filter
-            for (const auto metadata: deviceLastBlockOfMessages){
-                auto msg = metadata.getMessage();
-                if (msg.isNoteOnOrOff() && fixedVelocity > -1){
-                    msg.setVelocity((float)fixedVelocity/127.0f);
+            // Fixed velocity: every note on with that velocity
+            if (const int velocity = fixedVelocity.get(); velocity > 0 && !deviceLastBlockOfMessages.isEmpty()){
+                inputScratch.clear();
+                for (const auto metadata: deviceLastBlockOfMessages){
+                    auto msg = metadata.getMessage();
+                    if (msg.isNoteOn()){
+                        msg.setVelocity((float)juce::jmin(127, velocity)/127.0f);
+                    }
+                    inputScratch.addEvent(msg, metadata.samplePosition);
                 }
+                deviceLastBlockOfMessages.swapWith(inputScratch);
+            }
+            
+            // Note repeat (the UI's keyboard and the Push's pads)
+            if (inputDevice->getMidiInputDeviceName() == ON_SCREEN_KEYBOARD_MIDI_DEVICE_NAME){
+                noteRepeat.process(deviceLastBlockOfMessages, inputScratch, sliceNumSamples, sliceLengthInBeats,
+                                   musicalContext->playheadIsPlaying(), musicalContext->getPlayheadPositionInBeats(), noteRepeatStep.load());
             }
             
             // MPE input: decoded once (the tracks take the notes and their expression)

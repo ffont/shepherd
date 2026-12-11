@@ -53,6 +53,13 @@ Each track's column on the display shows the clip playing (or about to play) in 
 | A lower row button | Selects the track |
 | An upper row button | Plays or stops the clip of that track in the selected scene |
 
+**Layout** (or, on a Push 3, the session display button) switches the display between the clips playing and the
+**grid of clips**: 8 scenes, the same as the pads, a rectangle per clip in its track's colour, lit up to its position
+while it plays and blinking while it waits to start or stop. The selected scene is framed: the jog wheel of a Push 3
+selects it and its press plays it; Up / Down scroll the scenes and the scene buttons play them on both models.
+
+<img src="push/session-grid.png" width="720"/>
+
 **Session** goes back to the session view from anywhere: it closes the pages and the open panel (the clip editor,
 the mixer...) and shows the clips on the pads. Pressed in the session view, it shows the note pads (as Note).
 
@@ -91,7 +98,8 @@ New adds a scene after the selected one.
 |---|---|
 | Octave up / down | The pads an octave higher or lower (Shift: a semitone) |
 | Scale | The next scale (Shift: the previous one), in the melodic layout |
-| Accent | Fixed velocity (all notes at 127), on or off |
+| Accent | Fixed velocity: every note at 127, on or off (Accent blinks while it is on) |
+| A scene button, held | Note repeat (below) |
 | The encoders | The instrument's knobs (below) |
 | Page left / right | The instrument's next or previous 8 parameters |
 
@@ -106,6 +114,13 @@ definition editor) shows its sections in the upper row, the one shown lit: press
 show its other pages, and the bottom line says which (CH I (1/4): section CH I, page 1 of 4).
 
 <img src="push/midi-device.png" width="720"/>
+
+### Note repeat
+
+While the pads play notes, the scene buttons are note repeat, as printed on them: hold one and the pads you hold
+play again and again, from 1/4 notes (top button) to 1/32 triplets (bottom): 1/4, 1/4t, 1/8, 1/8t, 1/16, 1/16t, 1/32,
+1/32t. The repeats follow the beat while the transport plays; otherwise they start when you press the button. Let go
+of the scene button to stop. They are recorded like any other notes. (To launch scenes meanwhile, hold Session.)
 
 ### Expressive pads
 
@@ -318,7 +333,7 @@ Shepherd tells a Push 3 by its MIDI port's name. Its extra controls are shortcut
 | Jog wheel, turned | Moves through a list: a menu's items (an orange frame), the scenes (on the scene page, or the selected scene in the session view), a track's devices, the setup's sessions and devices, the Freesound results, the audio files, the characters when typing, the notes of a MIDI clip | Encoder 1, Page left / right, Left / Right |
 | Jog wheel, pressed | Chooses: the menu item, plays the scene, loads the session (asks first), previews a sound (Shift: loads it), adds the character, selects a note or none | The upper or lower row buttons |
 | Jog wheel, tilted | Left / Right | Left / Right |
-| Session display button | The session view (as Session; pressed again it stays there) | Session |
+| Session display button | The session view (as Session); in the session view, the grid of clips or the clips playing | Session; Layout |
 | Files | Setup > Sessions (again: closes it) | Setup, then the Sessions tab |
 | Save | Saves the session (a name first if it has none; Shift + Save: Save as) | Setup > Sessions > Save |
 | Tempo knob, pressed | Tap tempo | Tap tempo |

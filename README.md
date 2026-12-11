@@ -174,11 +174,13 @@ with the buttons and encoders.
 | Mute or Solo + track button | Mutes or solos the track |
 | Delete + scene button, New | Clears the scene (asks first), adds a scene after the selected one |
 | Shift + Record | Arms the session recording |
+| Layout (session view) | The display shows the grid of clips (8 scenes, their progress) or the clips playing; a Push 3's session display button too |
+| Accent; a scene button held while the pads play notes | Fixed velocity (every note at 127; Accent blinks); note repeat at the rate printed on it (1/4 to 1/32t) |
 | Device, Add Device, Browse | The track's instrument and effects (parameters on the encoders, a page at a time; Delete or Mute + effect removes or bypasses it, Shift + Left/Right moves it, Select + touch a knob assigns it to a master knob), add an effect, choose the instrument |
 | Mix | Volume of each track (Mix again: pan), mute in the upper row, levels |
 | Setup | General, Sessions (new, save, save as, load, delete), Recording, Devices, Audio, Network, Push (pad expression and curves), About |
 | Files, Save (Push 3) | Setup > Sessions (again: closes it); saves the session (a name first if it has none; Shift + Save: save as) |
-| Session display button, tempo knob press (Push 3) | Back to the session view (as Session, without switching to the note pads); Tap tempo |
+| Session display button, tempo knob press (Push 3) | Back to the session view (in it: the grid of clips or the clips playing); Tap tempo |
 | Clip editor | The display shows all the notes under the knobs, with the pads' area; Page left/right (or the jog wheel): the previous or next note, the pads follow it; Shift + touch VIEW SCALE: fits the pads and the piano roll to the notes; Layout: steps or notes; Automate: the pads edit the selected note's expression (the EXPRESSION knob picks pressure, slide or glide) or an automation lane, and the display draws that curve; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
 
 Names are typed on the display, which shows the text and all the characters (a-z, A-Z, digits and symbols): turn

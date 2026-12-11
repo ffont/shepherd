@@ -1519,6 +1519,23 @@ void ShepherdUI::pushButtonPressed (int cc)
     }
     if (sessionPeek)
         sessionPeekUsed = true;  // (a button while Session is held)
+    if ((cc == Push2::sessionDisplay || cc == Push2::layout) && showsClipsOnPushDisplay())
+    {
+        // The session on the display: the clips playing, or the grid of clips (Layout, or a Push 3's session display
+        // button)
+        pushSessionGrid = ! pushSessionGrid;
+        notify (pushSessionGrid ? "Clips: grid" : "Clips: playing");
+        update();
+        return;
+    }
+    if (cc >= Push2::sceneButton (7) && cc <= Push2::sceneButton (0) && pushPlaysNotes())
+    {
+        // Note repeat while held: the rate printed on the button (1/4 at the top to 1/32t at the bottom)
+        noteRepeatRow = Push2::sceneButton (0) - cc;
+        sequencer.setNoteRepeat (noteRepeatSteps[(size_t) noteRepeatRow]);
+        update();
+        return;
+    }
     if (pushButtonCombo (cc, shift))
     {
         update();
@@ -1853,6 +1870,17 @@ bool ShepherdUI::pushButtonCombo (int cc, bool shift)
 void ShepherdUI::pushButtonReleased (int cc)
 {
     const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
+    if (noteRepeatRow >= 0 && cc == Push2::sceneButton (noteRepeatRow))
+    {
+        // Note repeat: another rate still held, or off
+        noteRepeatRow = -1;
+        for (int row = 0; row < 8; ++row)
+            if (push.isButtonPressed (Push2::sceneButton (row)))
+                noteRepeatRow = row;
+        sequencer.setNoteRepeat (noteRepeatRow >= 0 ? noteRepeatSteps[(size_t) noteRepeatRow] : 0.0);
+        update();
+        return;
+    }
     if (sessionPeek && (cc == Push2::session || cc == Push2::sessionDisplay))
     {
         endSessionPeek (nowSeconds() - sessionPeekStart < 0.4 && ! sessionPeekUsed);
@@ -1916,7 +1944,8 @@ void ShepherdUI::pushEncoderRotated (int encoder, int increment)
         {
             selectedScene = juce::jlimit (0, numScenes() - 1, selectedScene + (increment > 0 ? 1 : -1));
             showScene (selectedScene);
-            notify ("Scene " + juce::String (selectedScene + 1));
+            if (! (pushSessionGrid && showsClipsOnPushDisplay()))
+                notify ("Scene " + juce::String (selectedScene + 1));  // (the grid frames it)
             update();
         }
         return;
@@ -2038,6 +2067,11 @@ BottomSheet* ShepherdUI::getPadsSheet() const
 BottomSheet* ShepherdUI::pushSheet() const
 {
     return sheet != nullptr && page == Page::session && ! sessionPeek ? sheet.get() : nullptr;
+}
+
+bool ShepherdUI::pushPlaysNotes() const
+{
+    return pushPadMode != PushPadMode::clips && currentPushPage() == nullptr;
 }
 
 BottomSheet* ShepherdUI::pushSheetWithUpperRow() const
@@ -2273,6 +2307,8 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     {
         if (auto* sheetButton = sheetButtonForPushButton (cc))
             push.setButtonColour (cc, pushColour (sheetButton->isPressed() ? ShepherdColours::white : sheetButton->getLed()));
+        else if (cc == Push2::layout && showsClipsOnPushDisplay())
+            push.setButtonColour (cc, pushSessionGrid ? ShepherdColours::white : ShepherdColours::grayDark);  // The grid of clips
         else
             push.setButtonColour (cc, ShepherdColours::black);
     }
@@ -2283,11 +2319,20 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     push.setButtonColour (Push2::up, getPadsSheet() != nullptr || (scenesScroll && firstScene > 0) ? ShepherdColours::white : ShepherdColours::black);
     push.setButtonColour (Push2::down, getPadsSheet() != nullptr || (scenesScroll && firstScene + visibleSceneRows() < numScenes())
                                            ? ShepherdColours::white : ShepherdColours::black);
+    if (noteRepeatRow >= 0 && ! pushPlaysNotes())
+    {
+        noteRepeatRow = -1;  // The pads no longer play notes (e.g. Session held): the repeat stops
+        sequencer.setNoteRepeat (0.0);
+    }
     for (int row = 0; row < 8; ++row)
     {
         const int scene = firstScene + row;
-        push.setButtonColour (Push2::sceneButton (row), scene >= numScenes() ? ShepherdColours::black
-                                                        : scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
+        if (pushPlaysNotes())
+            // Note repeat: the rates (the one held lit)
+            push.setButtonColour (Push2::sceneButton (row), row == noteRepeatRow ? ShepherdColours::white : ShepherdColours::grayDark);
+        else
+            push.setButtonColour (Push2::sceneButton (row), scene >= numScenes() ? ShepherdColours::black
+                                                            : scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
     }
     const int numTracks = (int) ShepherdModel::getTracks (state()).size();
     const auto upperRowButtons = pushSheetWithUpperRow() != nullptr ? pushSheetWithUpperRow()->getUpperRowButtons() : std::array<LedButton*, 8> {};
@@ -2345,7 +2390,9 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         push.setButtonColour (Push2::pageLeft, sheetPages || pageShown > 0 ? ShepherdColours::white : ShepherdColours::black);
         push.setButtonColour (Push2::pageRight, sheetPages || pageShown < pages - 1 ? ShepherdColours::white : ShepherdColours::black);
     }
-    push.setButtonColour (Push2::accent, (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0 ? ShepherdColours::white : ShepherdColours::grayDark);
+    // Accent: fixed velocity (every note at 127), blinking while on
+    const bool fixedVelocityOn = (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0;
+    push.setButtonColour (Push2::accent, fixedVelocityOn ? ShepherdColours::white : ShepherdColours::grayDark, fixedVelocityOn);
     for (int cc : { (int) Push2::shift, (int) Push2::tapTempo, (int) Push2::select, (int) Push2::convert, (int) Push2::stop, (int) Push2::newButton,
                     (int) Push2::device, (int) Push2::addDevice, (int) Push2::browse, (int) Push2::mute, (int) Push2::solo })
         push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
@@ -2394,6 +2441,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     }
 
     // What the display shows (pushFrameTimer renders and sends it while a Push is connected)
+    pushDisplay.setSessionGrid (pushSessionGrid, firstScene, selectedScene);
     pushDisplay.update (state(), showsClipsOnPushDisplay(), selectedTrack, knobInfo, upperRow,
                             noteMode && currentPushPage() == nullptr ? pushPadModeText() + (instrumentControlsActive() ? "  |  " + instrumentControlsText() : juce::String()) : juce::String(),
                             lowerRow);
@@ -4247,7 +4295,20 @@ void ShepherdUI::debugStressStep (juce::Random& random)
             else
                 clipAction (ACTION_ADDRESS_CLIP_PLAY_FROM, track, scene, { juce::String (random.nextInt (32) * 0.25) });  // Play from here
             break;
-        case 1: sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (80 + random.nextInt (80)) }); break;
+        case 1:
+            // The tempo, or the keyboard's notes with note repeat and fixed velocity
+            if (random.nextBool())
+                sequencer.performAction (ACTION_ADDRESS_TRANSPORT_SET_BPM, { juce::String (80 + random.nextInt (80)) });
+            else
+            {
+                const int note = 48 + random.nextInt (12);
+                sequencer.addOnScreenKeyboardMessage (random.nextBool() ? juce::MidiMessage::noteOn (1, note, (juce::uint8) 90)
+                                                                        : juce::MidiMessage::noteOff (1, note));
+                sequencer.setNoteRepeat (random.nextBool() ? noteRepeatSteps[(size_t) random.nextInt (8)] : 0.0);
+                if (random.nextInt (8) == 0)
+                    sequencer.performAction (ACTION_ADDRESS_SETTINGS_FIXED_VELOCITY, { random.nextBool() ? "127" : "-1" });
+            }
+            break;
         case 2:
             // The length, or polymeter (on/off, a row's length, the maximum length)
             switch (random.nextInt (4))
@@ -4381,7 +4442,8 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     else if (name == "confirm") clearSceneClips (0);
     else if (name.startsWith ("setup")) openPushPage (std::make_unique<SetupPage> (*this, juce::jmax (0, SetupPage::tabNames().indexOf (name.fromFirstOccurrenceOf (":", false, false), true))));
     else if (name == "text") renameScene (1);
-    else if (name == "notes") setPushPadMode (PushPadMode::melodic);  // The note pads (the instrument's knobs)
+    else if (name == "notes") setPushPadMode (PushPadMode::melodic);
+    else if (name == "grid") pushSessionGrid = true;  // The session as the grid of clips  // The note pads (the instrument's knobs)
     else if (name == "browse") openPushPage (std::make_unique<BrowsePage> (*this, 0, 0));
     else if (name == "freesound")
     {
@@ -4474,10 +4536,10 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes: opens
+    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes|grid: opens
     //                             that Push page (as if asked from the Push) after 1.5 s, for snapshots of the Push
     //                             display (device: track 1 with the test synth, a filter and a compressor; text: renaming
-    //                             scene 2; freesound: searches "drum loop"; setup:Devices opens that tab; notes: the note
+    //                             scene 2; freesound: searches "drum loop"; setup:Devices opens that tab; grid: the grid of clips; notes: the note
     //                             pads, with the instrument's knobs)
     const auto debugPushPage = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_PAGE", {});
     if (debugPushPage.isNotEmpty())

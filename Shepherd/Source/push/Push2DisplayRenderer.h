@@ -10,6 +10,8 @@
     - Session page: for each track, the clip that is playing (or cued to play)
       with its notes (as in ClipTriggeringMode) or, for audio clips and frozen
       clips, its waveform; a playhead, a progress bar, its position and length.
+      Or the grid of clips: 8 scenes, a rectangle per clip (its progress if it
+      plays, blinking if cued), the selected scene framed.
     - Other pages (setup, clip editor, track panel, mixer): a title and a value
       for each of the 8 encoders, with a bar for the values that have a
       position, and at the top what the upper row buttons do (if anything).
@@ -48,6 +50,9 @@ public:
     /** The session page: the waveform (peaks 0..1, from the clip's start to its end) of the clip shown in each track,
         for audio clips and frozen clips (empty: its notes). */
     void setSessionWaveforms (std::array<std::vector<float>, 8> newWaveforms) { sessionWaveforms = std::move (newWaveforms); }
+    /** The session page as the grid of clips (8 scenes from firstScene: a rectangle per clip, its progress if it
+        plays), with the selected scene framed; otherwise the clip playing in each track. */
+    void setSessionGrid (bool grid, int firstScene, int selectedScene) { sessionGrid = grid; gridFirstScene = firstScene; gridSelectedScene = selectedScene; }
     /** Drawn after the knobs (the open page's or sheet's drawing), and whether it moves by itself. */
     std::function<void (juce::Graphics&)> drawExtra;
     std::function<bool()> isExtraAnimating;
@@ -64,6 +69,7 @@ public:
 
 private:
     void drawSessionPage (juce::Graphics& g);
+    void drawSessionGrid (juce::Graphics& g);
     void drawKnobs (juce::Graphics& g);
     void drawTrackLabels (juce::Graphics& g);
     void drawLowerRow (juce::Graphics& g);
@@ -76,6 +82,8 @@ private:
     std::array<PushButtonInfo, 8> upperRow;
     std::optional<std::array<PushButtonInfo, 8>> lowerRow;
     std::array<std::vector<float>, 8> sessionWaveforms;
+    bool sessionGrid = false;
+    int gridFirstScene = 0, gridSelectedScene = 0;
     juce::String padModeText;
     juce::String notificationText;
     double notificationTime = 0.0;
