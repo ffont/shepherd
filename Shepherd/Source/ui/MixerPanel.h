@@ -5,8 +5,9 @@
 
     The mixer (Mixer button), sliding up from the bottom like the track panel:
     a channel strip per track (its colour and name, pan, mute and solo, a
-    volume fader and a level meter) and the master strip (master volume and
-    the level of the audio output). Tap a track's name to open its panel.
+    volume fader and a level meter), a thin Metro column (the metronome's
+    volume, a vertical slider) and the master strip (master volume and the level of the
+    audio output). Tap a track's name to open its panel.
 
     The track volumes are the same gains as in the track panel. While the
     mixer is open the knobs set the track volumes.
@@ -56,10 +57,32 @@ private:
     Sequencer& sequencer;
     TrackAudioEngine& engine;
     juce::OwnedArray<class ChannelStrip> strips;  // One per track, then the master
+    std::unique_ptr<class MetronomeStrip> metronomeStrip;
     LedButton closeButton { "Close" };
     std::unique_ptr<juce::LookAndFeel_V4> lookAndFeel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerPanel)
+};
+
+
+/** The mixer's Metro column: the metronome's volume (a vertical slider, -60 dB (silent) to +6 dB; double click: 0 dB). */
+class MetronomeStrip : public juce::Component
+{
+public:
+    explicit MetronomeStrip (Sequencer& sequencerToUse);
+
+    void update();  // From the session (call it periodically)
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+
+    static constexpr float minimumDb = -60.0f, maximumDb = 6.0f;
+
+private:
+    Sequencer& sequencer;
+    juce::Label title, dbLabel;
+    juce::Slider volume;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MetronomeStrip)
 };
 
 

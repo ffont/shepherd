@@ -411,12 +411,11 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
         sequencer.performAction (ACTION_ADDRESS_SETTINGS_FIXED_LENGTH, { "0" });
         notify ("No fixed length recording");
     };
-    // Long press: the setup page, where the 6th knob is the metronome's volume
+    // Long press: the mixer, where the Metro column has the metronome's volume
     metronomeButton.onLongPress = [this]
     {
-        if (page != Page::setup)
-            toggleSetup();
-        notify ("Metronome volume: knob 6");
+        if (! isMixerOpen())
+            toggleMixer();
     };
     setupButton.onTap = [this] { toggleSetup(); };
     // Duplicate: held on the screen while tapping a scene, that scene (a hint shows while held); on the Push 2, a tap

@@ -172,6 +172,59 @@ void ChannelStrip::resized()
 
 //==============================================================================
 
+MetronomeStrip::MetronomeStrip (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
+{
+    volume.setSliderStyle (juce::Slider::LinearVertical);
+    volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    volume.setRange (minimumDb, maximumDb, 1.0);
+    volume.setDoubleClickReturnValue (true, 0.0);
+    volume.setColour (juce::Slider::trackColourId, ShepherdColours::grayLight);
+    volume.setColour (juce::Slider::backgroundColourId, ShepherdColours::black);
+    volume.setColour (juce::Slider::thumbColourId, ShepherdColours::white);
+    volume.onValueChange = [this] { sequencer.performAction (ACTION_ADDRESS_METRONOME_SET_VOLUME, { juce::String (volume.getValue()) }); };
+    addAndMakeVisible (volume);
+    title.setText ("Metro", juce::dontSendNotification);
+    for (auto* label : { &title, &dbLabel })
+    {
+        label->setJustificationType (juce::Justification::centred);
+        label->setColour (juce::Label::textColourId, ShepherdColours::white);
+        label->setFont (juce::Font (juce::FontOptions (12.0f)));
+        label->setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (*label);
+    }
+    title.setColour (juce::Label::textColourId, ShepherdColours::dimText);
+    update();
+}
+
+void MetronomeStrip::update()
+{
+    const float db = ShepherdModel::getSession (sequencer.getState()).getProperty (ShepherdIDs::metronomeVolume, 0.0f);
+    if (! volume.isMouseButtonDown())
+        volume.setValue (db, juce::dontSendNotification);
+    const float shown = (float) volume.getValue();
+    dbLabel.setText (shown <= minimumDb ? juce::String ("Silent") : (shown > 0.0f ? "+" : "") + juce::String (juce::roundToInt (shown)) + " dB",
+                     juce::dontSendNotification);
+}
+
+void MetronomeStrip::paint (juce::Graphics& g)
+{
+    g.setColour (ShepherdColours::panel);
+    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 6.0f);
+}
+
+void MetronomeStrip::resized()
+{
+    // The title at the height of the tracks' names, the slider down to the value (at the height of the faders' values)
+    auto b = getLocalBounds().reduced (2, 8);
+    b.removeFromTop (2);
+    title.setBounds (b.removeFromTop (30));
+    b.removeFromTop (4);
+    dbLabel.setBounds (b.removeFromBottom (18));
+    volume.setBounds (b.reduced (0, 6));
+}
+
+//==============================================================================
+
 MixerPanel::MixerPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse)
     : sequencer (sequencerToUse), engine (engineToUse)
 {
@@ -182,6 +235,8 @@ MixerPanel::MixerPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
 
     closeButton.onTap = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
+    metronomeStrip = std::make_unique<MetronomeStrip> (sequencer);
+    addAndMakeVisible (*metronomeStrip);
     addStrips();
 }
 
@@ -199,6 +254,7 @@ void MixerPanel::addStrips()
 MixerPanel::~MixerPanel()
 {
     strips.clear();
+    metronomeStrip.reset();
     setLookAndFeel (nullptr);
 }
 
@@ -218,6 +274,7 @@ void MixerPanel::update()
     }
     for (auto* strip : strips)
         strip->update();
+    metronomeStrip->update();
 }
 
 void MixerPanel::paint (juce::Graphics& g)
@@ -237,10 +294,12 @@ void MixerPanel::resized()
     closeButton.setBounds (header.removeFromRight (80));
     if (strips.isEmpty())
         return;
-    // The master on the right, apart from the tracks
-    const int stripWidth = juce::jlimit (64, 120, (b.getWidth() - 16) / strips.size());
+    // The master on the right, apart from the tracks, and the thin Metro column next to the last track
+    const int metronomeWidth = 44;
+    const int stripWidth = juce::jlimit (64, 120, (b.getWidth() - 16 - metronomeWidth - 4) / strips.size());
     strips.getLast()->setBounds (b.removeFromRight (stripWidth));
     b.removeFromRight (16);
+    metronomeStrip->setBounds (b.getX() + stripWidth * (strips.size() - 1) + 4, b.getY(), metronomeWidth, b.getHeight());
     for (int i = 0; i < strips.size() - 1; ++i)
         strips[i]->setBounds (b.removeFromLeft (stripWidth));
 }
