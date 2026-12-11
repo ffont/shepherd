@@ -10,8 +10,8 @@
 
     Shepherd sends a message and the plugin answers it, always (the answer
     can be empty): Shepherd drives everything, so the same messages work
-    through any pipe (a function call in the same process, AUMessageChannel,
-    a WebSocket).
+    through any pipe (a socket, see trackNameMarker, or a function call in
+    the same process).
 
     A message: "SPUI", the protocol version (u16), the message type (u16), the
     length of the rest (u32), then an object. An object: fields, each its id
