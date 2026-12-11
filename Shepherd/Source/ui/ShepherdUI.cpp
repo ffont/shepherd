@@ -1026,12 +1026,17 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getKnobs() const
 {
     if (auto* pushPage = currentPushPage())
         return pushPage->getKnobs();
-    if (page == Page::setup)
+    if (pushShowsSetup())
         return getSetupKnobs();
     if (sheet != nullptr && sheet->usesKnobs())
         return sheet->getKnobs();
     if (instrumentControlsActive())
-        return getInstrumentKnobs();
+    {
+        auto knobs = getInstrumentKnobs();
+        for (auto& knob : knobs)
+            knob.round = true;  // An instrument's parameters: round knobs on the Push
+        return knobs;
+    }
     // Session: the length of the clip playing (or cued to play) in each track
     std::array<PushDisplay::KnobInfo, 8> knobInfo {};
     const auto tracks = ShepherdModel::getTracks (state());
@@ -1329,6 +1334,8 @@ void ShepherdUI::setUpPush()
     {
         const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
         const int pad = track + 8 * scene;
+        if (sessionPeek)
+            sessionPeekUsed = true;  // (a pad while Session is held)
         if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->usesPads())
         {
             // The page's pads: a tap when released, or a long press (checkPushPadLongPresses)
@@ -1402,14 +1409,14 @@ void ShepherdUI::setUpPush()
     {
         if (auto* pushPage = currentPushPage())
             pushPage->draw (g);
-        else if (sheet != nullptr && page == Page::session)
-            sheet->drawPushDisplay (g);
+        else if (auto* shown = pushSheet())
+            shown->drawPushDisplay (g);
     };
     pushDisplay.isExtraAnimating = [this]
     {
         if (auto* pushPage = currentPushPage())
             return pushPage->isAnimating();
-        return sheet != nullptr && page == Page::session && sheet->isPushDisplayAnimating();
+        return pushSheet() != nullptr && pushSheet()->isPushDisplayAnimating();
     };
     // The pads' expression (pressure; a Push 3's glide and slide), as the on-screen keyboard's: the selected track
     // plays it (MpeConverter: as MPE to MPE devices and plugins, otherwise only the pressure, as polyphonic aftertouch)
@@ -1496,17 +1503,22 @@ void ShepherdUI::pushButtonPressed (int cc)
             return;
         }
     }
-    if (cc == Push2::session && (currentPushPage() != nullptr || sheet != nullptr || page != Page::session || pushPadMode != PushPadMode::clips))
+    if ((cc == Push2::session || cc == Push2::sessionDisplay)
+        && (! pushPages.empty() || sheet != nullptr || page != Page::session || pushPadMode != PushPadMode::clips))
     {
-        // Session: back to the session (the clips on the pads), from anywhere: the Push's pages and the open panel close
-        closeAllPushPages();
-        if (sheet != nullptr)
-            closeSheet();
-        page = Page::session;
-        setPushPadMode (PushPadMode::clips);
+        // Session (and a Push 3's session display button), from anywhere: the session (the clips on the pads and the
+        // display) while it is held; released: a tap stays there (the pages and the open panel close), a hold (or
+        // pads or buttons used meanwhile) goes back to what was shown (see pushButtonReleased)
+        sessionPeek = true;
+        sessionPeekUsed = false;
+        sessionPeekStart = nowSeconds();
+        sessionPeekPadMode = pushPadMode;
+        pushPadMode = PushPadMode::clips;
         update();
         return;
     }
+    if (sessionPeek)
+        sessionPeekUsed = true;  // (a button while Session is held)
     if (pushButtonCombo (cc, shift))
     {
         update();
@@ -1528,8 +1540,10 @@ void ShepherdUI::pushButtonPressed (int cc)
             update();
             return;
         case Push2::jogPress:
-            // A Push 3's jog wheel pressed: plays the selected scene
-            if (numScenes() > 0)
+            // A Push 3's jog wheel pressed: the sheet's (the clip editor: a note selected or not), or plays the selected scene
+            if (pushSheet() != nullptr && pushSheet()->jogPressed())
+                update();
+            else if (numScenes() > 0)
                 sceneTapped (selectedScene);
             return;
         case Push2::session:
@@ -1570,7 +1584,9 @@ void ShepherdUI::pushButtonPressed (int cc)
             return;
         case Push2::pageLeft:
         case Push2::pageRight:
-            if (instrumentControlsActive() && selectedTrackUsesDevice())
+            if (pushSheet() != nullptr && pushSheet()->pagePressed (cc == Push2::pageRight ? 1 : -1))
+                update();  // The sheet's (the clip editor: the previous or next note)
+            else if (instrumentControlsActive() && selectedTrackUsesDevice())
             {
                 deviceDefinitions->changePage (deviceDefinitions->getTrackDeviceName (selectedTrack), cc == Push2::pageRight ? 1 : -1);
                 notify (instrumentControlsText());
@@ -1764,6 +1780,21 @@ bool ShepherdUI::pushButtonCombo (int cc, bool shift)
             openPushPage (std::make_unique<SetupPage> (*this, SetupPage::general));
             notify ("Metronome volume: knob 6");
             return true;
+        case Push2::files:
+        {
+            // A Push 3's Files: the sessions (Setup > Sessions; again: closed)
+            auto* setupPage = dynamic_cast<SetupPage*> (currentPushPage());
+            const bool showingSessions = setupPage != nullptr && setupPage->getTab() == SetupPage::sessions;
+            if (setupPage != nullptr)
+                closePushPage (setupPage);
+            if (! showingSessions)
+                openPushPage (std::make_unique<SetupPage> (*this, SetupPage::sessions));
+            return true;
+        }
+        case Push2::save:
+            // A Push 3's Save: saves the session (a name first if it has none; Shift: Save as), as Setup > Sessions does
+            SetupPage (*this, SetupPage::sessions).lowerRowPressed (shift ? 2 : 1);
+            return true;
         case Push2::setup:
             if (shift)
                 return false;  // Shift + Setup: the setup on the screen
@@ -1822,6 +1853,12 @@ bool ShepherdUI::pushButtonCombo (int cc, bool shift)
 void ShepherdUI::pushButtonReleased (int cc)
 {
     const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
+    if (sessionPeek && (cc == Push2::session || cc == Push2::sessionDisplay))
+    {
+        endSessionPeek (nowSeconds() - sessionPeekStart < 0.4 && ! sessionPeekUsed);
+        update();
+        return;
+    }
     if (currentPushPage() == nullptr)
     {
         if (cc == Push2::duplicate)
@@ -1873,6 +1910,8 @@ void ShepherdUI::pushEncoderRotated (int encoder, int increment)
         // selected scene (shown; the jog wheel's press plays it)
         if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->jogIncrement (increment))
             update();
+        else if (currentPushPage() == nullptr && pushSheet() != nullptr && pushSheet()->jogIncrement (increment))
+            update();  // The sheet's (the clip editor: the notes)
         else if (currentPushPage() == nullptr && numScenes() > 0)
         {
             selectedScene = juce::jlimit (0, numScenes() - 1, selectedScene + (increment > 0 ? 1 : -1));
@@ -1991,9 +2030,40 @@ void ShepherdUI::updatePushPads (const std::array<std::array<ClipGrid::Pad, 8>, 
 
 BottomSheet* ShepherdUI::getPadsSheet() const
 {
-    if (pushPadMode == PushPadMode::clips && page == Page::session && sheet != nullptr && sheet->usesPads())
+    if (pushPadMode == PushPadMode::clips && pushSheet() != nullptr && pushSheet()->usesPads())
         return sheet.get();
     return nullptr;
+}
+
+BottomSheet* ShepherdUI::pushSheet() const
+{
+    return sheet != nullptr && page == Page::session && ! sessionPeek ? sheet.get() : nullptr;
+}
+
+BottomSheet* ShepherdUI::pushSheetWithUpperRow() const
+{
+    // The sheet, if it has buttons for the upper row (the track panel has none: the device's sections stay there)
+    if (auto* shown = pushSheet())
+        for (auto* button : shown->getUpperRowButtons())
+            if (button != nullptr)
+                return shown;
+    return nullptr;
+}
+
+void ShepherdUI::endSessionPeek (bool stayInSession)
+{
+    // A tap on Session: the session stays (the pages and the open panel close); otherwise what was shown comes back
+    if (! sessionPeek)
+        return;
+    sessionPeek = false;
+    pushPadMode = sessionPeekPadMode;
+    if (! stayInSession)
+        return;
+    closeAllPushPages();
+    if (sheet != nullptr)
+        closeSheet();
+    page = Page::session;
+    setPushPadMode (PushPadMode::clips);
 }
 
 void ShepherdUI::checkPushPadLongPresses()
@@ -2024,7 +2094,7 @@ void ShepherdUI::checkPushPadLongPresses()
 
 LedButton* ShepherdUI::sheetButtonForPushButton (int cc) const
 {
-    if (sheet == nullptr || page != Page::session)
+    if (pushSheet() == nullptr)
         return nullptr;
     switch (cc)
     {
@@ -2118,15 +2188,15 @@ void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
 {
     // The sheet's buttons (clip editor, mixer); otherwise, in the setup page, tap the knob above; in the session page,
     // play/stop the clip of the track in the selected scene
-    if (sheet != nullptr && page == Page::session)
+    if (auto* shown = pushSheetWithUpperRow())
     {
-        if (auto* button = sheet->getUpperRowButtons()[(size_t) index])
+        if (auto* button = shown->getUpperRowButtons()[(size_t) index])
             pressed ? button->press() : button->release();
         return;
     }
     if (! pressed)
         return;
-    if (page == Page::setup)
+    if (pushShowsSetup())
     {
         knobTapped (index);
         return;
@@ -2153,9 +2223,9 @@ void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
 std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
 {
     std::array<juce::String, 8> labels;
-    if (sheet != nullptr && page == Page::session)
+    if (auto* shown = pushSheetWithUpperRow())
     {
-        const auto buttons = sheet->getUpperRowButtons();
+        const auto buttons = shown->getUpperRowButtons();
         for (size_t i = 0; i < buttons.size(); ++i)
             if (buttons[i] != nullptr)
                 labels[i] = buttons[i]->getLabel().replace ("\n", " ");
@@ -2174,7 +2244,7 @@ std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
                 labels[(size_t) i] = sections[i];
         }
     }
-    else if (page == Page::setup)
+    else if (pushShowsSetup())
     {
         const auto knobs = getSetupKnobs();
         for (size_t i = 0; i < knobs.size(); ++i)
@@ -2220,7 +2290,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
                                                         : scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
     }
     const int numTracks = (int) ShepherdModel::getTracks (state()).size();
-    const auto upperRowButtons = sheet != nullptr && page == Page::session ? sheet->getUpperRowButtons() : std::array<LedButton*, 8> {};
+    const auto upperRowButtons = pushSheetWithUpperRow() != nullptr ? pushSheetWithUpperRow()->getUpperRowButtons() : std::array<LedButton*, 8> {};
     const auto upperRowLabels = getPushUpperRowLabels();
     for (int t = 0; t < 8; ++t)
     {
@@ -2229,7 +2299,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         // The upper row: the sheet's buttons, the setup page's taps, or the clips of the selected scene
         juce::Colour upper = ShepherdColours::black;
         bool upperPulse = false;
-        if (sheet != nullptr && page == Page::session)
+        if (pushSheetWithUpperRow() != nullptr)
         {
             if (auto* button = upperRowButtons[(size_t) t])
             {
@@ -2237,7 +2307,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
                 upperPulse = button->isPulsing();
             }
         }
-        else if (page == Page::setup)
+        else if (pushShowsSetup())
         {
             upper = upperRowLabels[(size_t) t].isNotEmpty() ? ShepherdColours::white : ShepherdColours::black;
         }
@@ -2271,14 +2341,18 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
         const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
         const int pageShown = deviceControls ? deviceDefinitions->getView (device).page : 0;
         const int pages = deviceControls ? deviceDefinitions->getNumPages (device) : 1;
-        push.setButtonColour (Push2::pageLeft, pageShown > 0 ? ShepherdColours::white : ShepherdColours::black);
-        push.setButtonColour (Push2::pageRight, pageShown < pages - 1 ? ShepherdColours::white : ShepherdColours::black);
+        const bool sheetPages = pushSheet() != nullptr && pushSheet()->usesPageButtons();
+        push.setButtonColour (Push2::pageLeft, sheetPages || pageShown > 0 ? ShepherdColours::white : ShepherdColours::black);
+        push.setButtonColour (Push2::pageRight, sheetPages || pageShown < pages - 1 ? ShepherdColours::white : ShepherdColours::black);
     }
     push.setButtonColour (Push2::accent, (int) state().getProperty (ShepherdIDs::fixedVelocity, -1) > 0 ? ShepherdColours::white : ShepherdColours::grayDark);
     for (int cc : { (int) Push2::shift, (int) Push2::tapTempo, (int) Push2::select, (int) Push2::convert, (int) Push2::stop, (int) Push2::newButton,
                     (int) Push2::device, (int) Push2::addDevice, (int) Push2::browse, (int) Push2::mute, (int) Push2::solo })
         push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
     push.setButtonColour (Push2::duplicate, push.isButtonPressed (Push2::duplicate) ? ShepherdColours::white : ShepherdColours::grayDark);
+    if (push.isPush3())
+        for (int cc : { (int) Push2::files, (int) Push2::save, (int) Push2::sessionDisplay })
+            push.setButtonColour (cc, push.isButtonPressed (cc) ? ShepherdColours::white : ShepherdColours::grayDark);
     push.setButtonColour (Push2::undo, push.isButtonPressed (Push2::undo) ? ShepherdColours::white : sequencer.canUndo() ? ShepherdColours::grayLight : ShepherdColours::grayDark);
 
     if (sheet != nullptr)
@@ -2287,6 +2361,13 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     std::array<PushButtonInfo, 8> upperRow;
     for (size_t i = 0; i < 8; ++i)
         upperRow[i].label = upperRowLabels[i];
+    if (currentPushPage() == nullptr && pushSheetWithUpperRow() == nullptr && instrumentControlsActive() && selectedTrackUsesDevice())
+    {
+        // The device's section shown: highlighted
+        const int section = deviceDefinitions->getView (deviceDefinitions->getTrackDeviceName (selectedTrack)).section;
+        if (juce::isPositiveAndBelow (section, 8))
+            upperRow[(size_t) section].highlighted = true;
+    }
     std::optional<std::array<PushButtonInfo, 8>> lowerRow;
     if (auto* pushPage = currentPushPage())
     {
@@ -2351,6 +2432,7 @@ void ShepherdUI::setPushPadSettings (PadExpression expression, int velocityCurve
 
 void ShepherdUI::openPushPage (std::unique_ptr<PushPage> newPage)
 {
+    endSessionPeek (false);  // (e.g. Select + pad while Session is held: the clip's menu)
     auto* pagePointer = newPage.get();
     newPage->close = [this, pagePointer]
     {
@@ -3749,6 +3831,8 @@ bool ShepherdUI::instrumentControlsActive() const
 
 bool ShepherdUI::showsClipsOnPushDisplay() const
 {
+    if (sessionPeek)
+        return true;
     if (currentPushPage() != nullptr)
         return false;
     return page == Page::session && ! (sheet != nullptr && sheet->usesKnobs()) && ! instrumentControlsActive();
@@ -4297,6 +4381,7 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     else if (name == "confirm") clearSceneClips (0);
     else if (name.startsWith ("setup")) openPushPage (std::make_unique<SetupPage> (*this, juce::jmax (0, SetupPage::tabNames().indexOf (name.fromFirstOccurrenceOf (":", false, false), true))));
     else if (name == "text") renameScene (1);
+    else if (name == "notes") setPushPadMode (PushPadMode::melodic);  // The note pads (the instrument's knobs)
     else if (name == "browse") openPushPage (std::make_unique<BrowsePage> (*this, 0, 0));
     else if (name == "freesound")
     {
@@ -4322,13 +4407,19 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     }
     else if (name == "device" && audioEngine != nullptr)
     {
-        // Track 1 with the test synth, a filter and a compressor; the filter selected
-        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, 0, { "synth" });
-        for (const auto* type : { "filter", "compressor" })
-            audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { type });
+        // Track 1 with the test synth, a filter and a compressor; the filter selected (with
+        // SHEPHERD_DEBUG_TRACK_INSTRUMENT: the track's own devices, the instrument selected)
+        const bool ownDevices = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {}).isNotEmpty();
+        if (! ownDevices)
+        {
+            audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, 0, { "synth" });
+            for (const auto* type : { "filter", "compressor" })
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { type });
+        }
         selectTrack (0);
         openPushPage (std::make_unique<DevicePage> (*this, 0));
-        currentPushPage()->upperRowPressed (1);
+        if (! ownDevices)
+            currentPushPage()->upperRowPressed (1);
     }
     update();
 }
@@ -4383,10 +4474,11 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound: opens
+    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes: opens
     //                             that Push page (as if asked from the Push) after 1.5 s, for snapshots of the Push
     //                             display (device: track 1 with the test synth, a filter and a compressor; text: renaming
-    //                             scene 2; freesound: searches "drum loop"; setup:Devices opens that tab)
+    //                             scene 2; freesound: searches "drum loop"; setup:Devices opens that tab; notes: the note
+    //                             pads, with the instrument's knobs)
     const auto debugPushPage = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_PAGE", {});
     if (debugPushPage.isNotEmpty())
         juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugPushPage]
@@ -4533,12 +4625,20 @@ void ShepherdUI::setUpDebugHooks()
             if (safe == nullptr)
                 return;
             // SHEPHERD_DEBUG_TRACK_EFFECTS=<type>,<type>... adds effects (built-in types, or "plugin:<name>")
-            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it (synth: the test synth)
+            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it (synth: the test synth;
+            // device:<name>: that MIDI device)
             if (auto* engine = safe->audioEngine)
             {
                 const auto instrument = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {});
                 if (instrument == "synth")
                     engine->setSource (trackPanel - 1, "synth");  // The test synth
+                if (instrument.startsWith ("device:"))  // device:<name>: that MIDI device (with its definition's knobs)
+                {
+                    engine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, trackPanel - 1, { "device" });
+                    safe->sequencer.performAction (ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE,
+                                                   { ShepherdModel::getTracks (safe->state())[(size_t) (trackPanel - 1)].getProperty (ShepherdIDs::uuid).toString(),
+                                                     instrument.fromFirstOccurrenceOf (":", false, false) });
+                }
                 for (const auto& description : engine->getInstrumentPlugins())
                     if (instrument.isNotEmpty() && instrument != "synth" && description.name.containsIgnoreCase (instrument))
                         { engine->setInstrument (trackPanel - 1, description); break; }

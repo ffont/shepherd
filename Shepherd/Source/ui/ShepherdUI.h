@@ -440,7 +440,17 @@ private:
     // text entry, Setup...). While the Push's input is handled, actingFromPush is true: what asks the user something
     // (a confirmation, a name) asks it on the Push instead of the screen
     std::vector<std::unique_ptr<PushPage>> pushPages;
-    PushPage* currentPushPage() const { return pushPages.empty() ? nullptr : pushPages.back().get(); }
+    /** The page shown on the Push (none while Session is held: the session shows). */
+    PushPage* currentPushPage() const { return pushPages.empty() || sessionPeek ? nullptr : pushPages.back().get(); }
+    /** The sheet the Push shows (none in the setup page or while Session is held). */
+    BottomSheet* pushSheet() const;
+    BottomSheet* pushSheetWithUpperRow() const;
+    bool pushShowsSetup() const { return page == Page::setup && ! sessionPeek; }
+    // Session held: the session is shown on the Push for a moment (the pad mode before it comes back when released)
+    bool sessionPeek = false, sessionPeekUsed = false;
+    double sessionPeekStart = 0.0;
+    PushPadMode sessionPeekPadMode = PushPadMode::clips;
+    void endSessionPeek (bool stayInSession);
     void openPushPage (std::unique_ptr<PushPage> newPage);
     void closePushPage (PushPage* pageToClose);
     void closeAllPushPages();

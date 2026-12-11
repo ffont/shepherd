@@ -19,7 +19,7 @@
       / CC values; the MIDI channel is the LED animation). The palette is set
       with sysex messages when the transport connects: the colours of the app
       (ShepherdColours, and their darker1 and darker2 versions, as the Python
-      controller did). Only what changed is sent.
+      controller did). Only what changed is sent, when a batch ends (flush).
     - The display: 960x160 frames, sent to the transports.
     - The pads' expression: a Push 2's pads are set to polyphonic aftertouch
       when it connects (each pad its own pressure). A Push 3 in MPE mode plays
@@ -47,7 +47,10 @@ namespace Push2
         user = 59, mute = 60, solo = 61, pageLeft = 62, pageRight = 63, play = 85, record = 86, newButton = 87,
         duplicate = 88, automate = 89, fixedLength = 90, upperRow1 = 102, device = 110, browse = 111, mix = 112, clip = 113,
         quantize = 116, doubleLoop = 117, deleteButton = 118, undo = 119,
-        jogPress = 94  // Push 3: pressing its jog wheel (tilting it left or right is reported as Left and Right)
+        // Push 3 only: pressing its jog wheel (tilting it left or right is reported as Left and Right), the session
+        // display button, Capture, Files, Help, Save, Lock. (Its Add, Browse and New, CCs 32, 33 and 92, are reported
+        // as addDevice, browse and newButton, and its tempo knob's press as tapTempo, see Push2Device::setPush3)
+        jogPress = 94, sessionDisplay = 34, capture = 65, files = 80, help = 81, save = 82, lock = 83
     };
 
     /** CC of a scene button (scene 0 is the top one, 1/32t). */
@@ -100,12 +103,18 @@ public:
 
     bool isButtonPressed (int cc) const { return pressedButtons.count (cc) > 0; }
 
+    /** A Push 3 (set by the transport that knows it): its Add, Browse and New buttons are CCs 32, 33 and 92 (a Push
+        2's Add Device, Browse and New: 52, 111 and 87), reported and lit as those of a Push 2; its tempo knob's press
+        (15) is Tap tempo; its master knob's press (111) is not used. */
+    void setPush3 (bool isPush3) { push3 = isPush3; }
+    bool isPush3() const { return push3; }
+
     // Output -------------------------------------------------------------------------------------------------------
     /** Pads by track (column) and scene (row, 0 is the top one). Black: off. */
     void setPadColour (int track, int scene, juce::Colour colour, bool pulse = false);
     void setButtonColour (int cc, juce::Colour colour, bool pulse = false);
     void sendDisplayFrame (const juce::Image& frame);
-    /** Ends a batch of changes (see Push2Transport::flush). */
+    /** Ends a batch of changes: sends the colours that changed (the last ones set) and flushes the transports. */
     void flush();
 
     /** The palette index of a colour: the nearest of the palette's. */
@@ -127,4 +136,6 @@ private:
     std::set<int> pressedButtons;
     std::array<int, 17> channelPad;  // MIDI channel (1..16) -> the pad note last pressed on it (-1: none)
     bool printMidi = false;
+    bool push3 = false;
+    int toPush3Button (int cc) const;  // A Push 2's CC as a Push 3's (the same if it isn't one of the three)
 };

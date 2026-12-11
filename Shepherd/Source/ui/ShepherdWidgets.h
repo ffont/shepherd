@@ -294,6 +294,12 @@ public:
     virtual void padPressed (int /*column*/, int /*row*/, int /*velocity*/, bool /*longPress*/) {}
     /** Up/Down/Left/Right (dx, dy: -1, 0 or 1). Returns false if the sheet doesn't use them. */
     virtual bool arrowPressed (int /*dx*/, int /*dy*/, bool /*shift*/) { return false; }
+    /** Page left/right (-1 or 1), a Push 3's jog wheel turned (increment) and pressed: false if the sheet doesn't
+        use them. */
+    virtual bool pagePressed (int /*direction*/) { return false; }
+    virtual bool usesPageButtons() const { return false; }
+    virtual bool jogIncrement (int /*increment*/) { return false; }
+    virtual bool jogPressed() { return false; }
     /** A sheet's button for one of a Push 2's buttons ("double", "quantize", "delete", "record", "clip"), if any. */
     virtual LedButton* getPushActionButton (const juce::String& /*name*/) { return nullptr; }
 

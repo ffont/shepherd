@@ -818,17 +818,96 @@ void ClipEditor::setClip (int trackIndex, int sceneIndex)
 
 void ClipEditor::fitPadsToNotes()
 {
-    // The lowest note of the clip at the bottom, from its start
+    // The clip's notes on the 8 rows (centred if they take fewer; the lowest ones if they take more), from its start
     const auto notes = ClipInfo::getNoteEvents (clipState());
     padsLowestNote = 64;
     if (! notes.empty())
     {
-        padsLowestNote = 127;
+        int lowest = 127, highest = 0;
         for (const auto& note : notes)
-            padsLowestNote = juce::jmin (padsLowestNote, note.midiNote);
+        {
+            lowest = juce::jmin (lowest, note.midiNote);
+            highest = juce::jmax (highest, note.midiNote);
+        }
+        padsLowestNote = highest - lowest < 8 ? lowest - (7 - (highest - lowest)) / 2 : lowest;
     }
     padsLowestNote = juce::jlimit (0, 120, padsLowestNote);
     padsBeatOffset = 0.0;
+}
+
+void ClipEditor::fitToNotes()
+{
+    if (audioMode())
+        return;
+    fitPadsToNotes();
+    viewScale = 0.0;
+    centreViewOnNotes();
+    roll.repaint();
+    if (notify)
+        notify ("Fit: pads " + noteName (padsLowestNote) + " to " + noteName (padsLowestNote + 7) + ", the whole clip on the screen");
+}
+
+void ClipEditor::showNoteOnPads (const NoteEvent& note)
+{
+    if (note.midiNote < padsLowestNote)
+        padsLowestNote = juce::jlimit (0, 120, note.midiNote);
+    else if (note.midiNote > padsLowestNote + 7)
+        padsLowestNote = juce::jlimit (0, 120, note.midiNote - 7);
+    const double step = padStep();
+    if (note.timestamp < padsBeatOffset - 1.0e-6 || note.timestamp >= padsBeatOffset + 8 * step - 1.0e-6)
+        padsBeatOffset = juce::jmax (0.0, std::floor (note.timestamp / (8 * step) + 1.0e-6) * 8 * step);  // The 8 steps around it
+}
+
+bool ClipEditor::usesPageButtons() const
+{
+    return ! audioMode() && padView == PadView::notes && mode != Mode::generator;
+}
+
+bool ClipEditor::pagePressed (int direction)
+{
+    if (! usesPageButtons())
+        return false;
+    auto notes = ClipInfo::getNoteEvents (clipState());
+    if (notes.empty())
+        return true;
+    std::sort (notes.begin(), notes.end(), [] (const NoteEvent& a, const NoteEvent& b)
+    {
+        return a.timestamp != b.timestamp ? a.timestamp < b.timestamp : a.midiNote < b.midiNote;
+    });
+    int index = -1;
+    for (int i = 0; i < (int) notes.size(); ++i)
+        if (notes[(size_t) i].uuid == selectedNote)
+            index = i;
+    // None selected: the first (or last) one
+    index = index < 0 ? (direction > 0 ? 0 : (int) notes.size() - 1) : juce::jlimit (0, (int) notes.size() - 1, index + direction);
+    const auto& note = notes[(size_t) index];
+    selectNote (note.uuid);
+    showNoteOnPads (note);
+    previewNote (note.midiNote, juce::jmin (note.duration, 1.0), note.velocity);
+    if (notify)
+        notify ("Note " + juce::String (index + 1) + " of " + juce::String ((int) notes.size()) + ": " + noteName (note.midiNote)
+                + " at " + juce::String (note.timestamp, 2));
+    return true;
+}
+
+bool ClipEditor::jogPressed()
+{
+    if (! usesPageButtons())
+        return false;
+    if (selectedNote.isNotEmpty())
+    {
+        selectNote ({});
+        return true;
+    }
+    // The first note on the pads (or the clip's first)
+    for (int column = 0; column < 8; ++column)
+        for (int row = 7; row >= 0; --row)
+            if (const auto found = notesInPad (column, row); ! found.empty())
+            {
+                selectNote (found.front().uuid);
+                return true;
+            }
+    return pagePressed (1);
 }
 
 std::vector<NoteEvent> ClipEditor::notesInPad (int column, int row) const
@@ -1886,7 +1965,7 @@ void ClipEditor::knobTapped (int knob)
     else if (mode == Mode::clip && knob == 0)
         clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP);
     else if (mode == Mode::clip && knob == 4)
-        viewScale = 0.0;  // Fit the clip
+        fitToNotes();  // The pads and the piano roll
 }
 
 void ClipEditor::paint (juce::Graphics& g)
@@ -3831,10 +3910,134 @@ void ClipEditor::audioPadPressed (int column, int row, bool longPress)
     audioView.repaint();
 }
 
+void ClipEditor::drawPushNotes (juce::Graphics& g)
+{
+    // Below the knobs: the whole clip, its notes (the selected ones white), its bars, the pads' area and the playhead
+    const juce::Rectangle<float> area (6.0f, 90.0f, 948.0f, 46.0f);
+    const auto colour = ShepherdColours::trackColour (track);
+    const auto info = clipInfo();
+    const double clipLength = juce::jmax (0.25, info.length);
+    const auto notes = ClipInfo::getNoteEvents (clipState());
+    // The pitches: the notes' and the pads', at least an octave
+    int lowest = padsLowestNote, highest = padsLowestNote + 7;
+    for (const auto& note : notes)
+    {
+        lowest = juce::jmin (lowest, note.midiNote);
+        highest = juce::jmax (highest, note.midiNote);
+    }
+    if (highest - lowest < 12)
+        lowest = juce::jmax (0, highest - 12);
+    const float rowHeight = area.getHeight() / (float) (highest - lowest + 1);
+    auto x = [&] (double beat) { return area.getX() + (float) (beat / clipLength) * area.getWidth(); };
+    auto y = [&] (int midiNote) { return area.getBottom() - (float) (midiNote - lowest + 1) * rowHeight; };
+    g.setColour (ShepherdColours::control.withAlpha (0.5f));
+    g.fillRect (area);
+    const int meterBeats = juce::jmax (1, meter());
+    for (int beat = 0; beat < (int) std::ceil (clipLength); ++beat)
+    {
+        g.setColour (beat % meterBeats == 0 ? ShepherdColours::grayDark : ShepherdColours::control);
+        g.fillRect (x (beat), area.getY(), 1.0f, area.getHeight());
+    }
+    for (const auto& note : notes)
+    {
+        double duration = note.duration < 0.0 ? note.duration + clipLength : note.duration;
+        const bool selected = isSelected (note.uuid);
+        g.setColour (selected ? ShepherdColours::white : colour.withMultipliedAlpha (0.4f + 0.6f * note.velocity));
+        const float left = x (note.timestamp), width = juce::jmax (2.0f, x (note.timestamp + duration) - left - 1.0f);
+        g.fillRect (left, y (note.midiNote), juce::jmin (width, area.getRight() - left), juce::jmax (1.5f, rowHeight - 0.5f));
+    }
+    // The pads' area (8 notes by 8 steps)
+    g.setColour (ShepherdColours::white.withAlpha (0.8f));
+    const float padsLeft = x (padsBeatOffset), padsRight = juce::jmin (area.getRight(), x (padsBeatOffset + 8 * padStep()));
+    g.drawRect (juce::Rectangle<float>::leftTopRightBottom (padsLeft, juce::jmax (area.getY(), y (padsLowestNote + 7)) - 1.0f,
+                                                             padsRight, juce::jmin (area.getBottom(), y (padsLowestNote - 1)) + 1.0f), 1.0f);
+    if (info.playing && info.length > 0.0)
+    {
+        g.setColour (ShepherdColours::white);
+        g.fillRect (x (std::fmod (info.playhead, clipLength)) - 0.5f, area.getY(), 1.5f, area.getHeight());
+    }
+}
+
+void ClipEditor::drawPushCurve (juce::Graphics& g)
+{
+    // Automate: the curve the pads edit (the selected note's expression, or the lane), with the pads' 8 columns
+    const juce::Rectangle<float> area (6.0f, 90.0f, 948.0f, 46.0f);
+    const auto colour = ShepherdColours::trackColour (track);
+    ClipExpression::Curve curve;
+    float minimum = 0.0f, maximum = 1.0f, neutral = 0.0f;
+    double from = 0.0, to = 1.0;                  // The time shown
+    std::vector<double> columns;                  // The pads' columns (times)
+    juce::String title;
+    if (padView == PadView::expression)
+    {
+        const auto note = getNote (selectedNote);
+        if (! note.has_value())
+            return;
+        curve = ClipExpression::parse (note->expression[(size_t) expressionDimension]);
+        minimum = ClipExpression::minimum (expressionDimension);
+        maximum = ClipExpression::maximum (expressionDimension);
+        neutral = ClipExpression::neutral (expressionDimension);
+        to = juce::jmax (0.01, note->duration);
+        for (int c = 0; c < 8; ++c)
+            columns.push_back (note->duration * c / 7.0);
+        title = ClipExpression::name (expressionDimension) + " of " + noteName (note->midiNote) + " (" + juce::String (note->timestamp, 2) + ")";
+    }
+    else
+    {
+        const auto lane = getShownLane();
+        if (! lane.has_value())
+            return;
+        curve = ClipExpression::parse (lane->points);
+        minimum = ClipExpression::controllerMinimum (lane->controller);
+        neutral = minimum < 0.0f ? 0.0f : minimum;
+        to = juce::jmax (0.25, length());
+        for (int c = 0; c < 8; ++c)
+            columns.push_back (padsBeatOffset + c * padStep());
+        title = ClipExpression::controllerName (lane->controller);
+    }
+    auto x = [&] (double time) { return area.getX() + (float) ((time - from) / (to - from)) * area.getWidth(); };
+    auto y = [&] (float value) { return area.getBottom() - (value - minimum) / (maximum - minimum) * area.getHeight(); };
+    g.setColour (ShepherdColours::control.withAlpha (0.5f));
+    g.fillRect (area);
+    // The pads' columns, and the neutral value
+    for (const auto time : columns)
+    {
+        g.setColour (ShepherdColours::grayDark);
+        g.fillRect (x (time) - 0.5f, area.getY(), 1.0f, area.getHeight());
+    }
+    g.setColour (ShepherdColours::grayLight.withAlpha (0.6f));
+    g.fillRect (area.getX(), y (neutral) - 0.5f, area.getWidth(), 1.0f);
+    // The curve (as it plays: between its points), then its points
+    juce::Path path;
+    constexpr int steps = 240;
+    for (int i = 0; i <= steps; ++i)
+    {
+        const double time = from + (to - from) * i / steps;
+        const juce::Point<float> point (x (time), juce::jlimit (area.getY(), area.getBottom(), y (ClipExpression::valueAt (curve, time, neutral))));
+        if (i == 0) path.startNewSubPath (point); else path.lineTo (point);
+    }
+    g.setColour (colour);
+    g.strokePath (path, juce::PathStrokeType (2.0f));
+    g.setColour (ShepherdColours::white);
+    for (const auto& point : curve)
+        if (point.time >= from - 1.0e-6 && point.time <= to + 1.0e-6)
+            g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ x (point.time), juce::jlimit (area.getY(), area.getBottom(), y (point.value)) }));
+    PushDrawing::text (g, title + (curve.empty() ? "  (no points: tap a pad)" : juce::String()), area.reduced (4.0f, 2.0f).removeFromTop (14.0f), 11.0f,
+                       ShepherdColours::grayLight, juce::Justification::centredLeft);
+}
+
 void ClipEditor::drawPushDisplay (juce::Graphics& g)
 {
-    if (! audioMode() || mode == Mode::generator)
+    if (mode == Mode::generator)
         return;
+    if (! audioMode())
+    {
+        if ((padView == PadView::expression && getNote (selectedNote).has_value()) || (padView == PadView::lane && getShownLane().has_value()))
+            drawPushCurve (g);
+        else
+            drawPushNotes (g);
+        return;
+    }
     // Below the knobs: the whole (stretched) audio, the clip's part lit, its start, its bars and the playhead
     const juce::Rectangle<float> area (6.0f, 90.0f, 948.0f, 46.0f);
     const auto colour = ShepherdColours::trackColour (track);

@@ -24,6 +24,7 @@ public:
         juce::String title, value;
         juce::Colour colour = ShepherdColours::white;
         float position = -1.0f;  // 0..1: the value's position on the knob (-1: endless, no position)
+        bool round = false;      // On the Push's display: a round knob (an instrument's or an effect's parameter), not a bar
     };
 
     /** What to show for each knob (call it periodically, it repaints if something changed). */

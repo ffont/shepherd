@@ -50,7 +50,8 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
 pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests) and examples
 legacy/                    The old README and the Python Push 2 controller (no longer maintained)
-docs/                      The API documentation site (MkDocs, mkdocs.yml; GitHub Pages) and screenshots (docs/app)
+docs/                      The API documentation site (MkDocs, mkdocs.yml; GitHub Pages), the Push user manual (docs/push.md,
+                           its display pictures in docs/push, taken with SHEPHERD_DEBUG_PUSH_PAGE) and screenshots (docs/app)
 ```
 
 ## Building
@@ -191,7 +192,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
-  `SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound` opens
+  `SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes` opens
   that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
   A real Push is used when Setup > Push is on (`pushEnabled` in `backendSettings.json`; the Push's
   ports are found by name, `Push2Hardware::findPushPort`; use `SHEPHERD_DEBUG_DATA_LOCATION` to try it without changing yours). Both can be connected at once (Push2Device

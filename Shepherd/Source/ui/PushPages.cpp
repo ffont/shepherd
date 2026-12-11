@@ -425,8 +425,7 @@ int DevicePage::numPages()
         if (source == "device" && ui.deviceDefinitions != nullptr)
         {
             const auto device = ui.deviceDefinitions->getTrackDeviceName (track);
-            const int controls = device.isEmpty() ? 0 : (int) ui.deviceDefinitions->forDevice (device).controls.size();
-            return juce::jmax (1, (controls + 7) / 8);
+            return device.isEmpty() ? 1 : ui.deviceDefinitions->getNumPages (device);  // In the section shown
         }
         return 1;
     }
@@ -482,7 +481,7 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
             continue;
         const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
         knobs[(size_t) k] = { info.name.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
-                              info.valueText, colour, info.value };
+                              info.valueText, colour, info.value, true };  // Round knobs
     }
     return knobs;
 }
@@ -639,7 +638,21 @@ bool DevicePage::buttonPressed (int cc, bool shift)
                 if (source == "plugin")
                     engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, track, { "", juce::String (engine.getPluginParameterPage (track, {}) + delta) });
                 else if (source == "device" && ui.deviceDefinitions != nullptr)
-                    ui.deviceDefinitions->changePage (ui.deviceDefinitions->getTrackDeviceName (track), delta);
+                {
+                    // A device's definition: its pages, then the next section's (the sections aren't in the upper row here)
+                    auto& definitions = *ui.deviceDefinitions;
+                    const auto device = definitions.getTrackDeviceName (track);
+                    const auto view = definitions.getView (device);
+                    const int sections = definitions.forDevice (device).sections.size();
+                    if (view.page + delta >= 0 && view.page + delta < definitions.getNumPages (device))
+                        definitions.changePage (device, delta);
+                    else if (juce::isPositiveAndBelow (view.section + delta, sections))
+                    {
+                        definitions.setSection (device, view.section + delta);
+                        if (delta < 0)
+                            definitions.changePage (device, definitions.getNumPages (device) - 1);  // Its last page
+                    }
+                }
             }
             else if (slot.type == "plugin")
                 engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, track, { slot.effectUuid, juce::String (engine.getPluginParameterPage (track, slot.effectUuid) + delta) });
@@ -774,30 +787,25 @@ void DevicePage::showSourceMenu()
 
 void DevicePage::draw (juce::Graphics& g)
 {
-    // The chain: the devices, left to right
+    // (The chain is the upper row.) The page of parameters shown, then the selected effect's visualization
     const auto slots = getSlots();
     const auto colour = ShepherdColours::trackColour (track);
-    const float boxWidth = 84.0f, gap = 14.0f;
-    float x = 6.0f;
-    for (size_t i = 0; i < slots.size() && i < 7; ++i)
+    if (slots[(size_t) selected].effectUuid.isEmpty() && TrackControllers::sourceOf (*ui.audioEngine, track) == "device" && ui.deviceDefinitions != nullptr)
     {
-        const auto box = juce::Rectangle<float> (x, 100.0f, boxWidth, 30.0f);
-        const auto c = slots[i].bypassed ? ShepherdColours::grayDark : i == 0 ? colour : ShepherdColours::white;
-        g.setColour ((int) i == selected ? c : c.withAlpha (0.0f));
-        g.fillRoundedRectangle (box, 3.0f);
-        g.setColour (c);
-        g.drawRoundedRectangle (box, 3.0f, 1.0f);
-        text (g, slots[i].name, box.reduced (4.0f, 0.0f), 12.0f, (int) i == selected ? ShepherdColours::black : c, juce::Justification::centred);
-        g.setColour (ShepherdColours::grayLight);
-        if (i + 1 < slots.size())
-            g.drawArrow ({ box.getRight() + 2.0f, box.getCentreY(), box.getRight() + gap - 2.0f, box.getCentreY() }, 1.0f, 5.0f, 5.0f);
-        x += boxWidth + gap;
+        // A device's definition: the section and its page (Page left/right go on to the next section)
+        const auto device = ui.deviceDefinitions->getTrackDeviceName (track);
+        const auto& definition = ui.deviceDefinitions->forDevice (device);
+        const auto view = ui.deviceDefinitions->getView (device);
+        if (juce::isPositiveAndBelow (view.section, definition.sections.size()))
+            text (g, definition.sections[view.section] + (numPages() > 1 ? ", page " + juce::String (view.page + 1) + " of " + juce::String (numPages()) : juce::String())
+                      + (definition.sections.size() > 1 ? "  (section " + juce::String (view.section + 1) + " of " + juce::String (definition.sections.size()) + ")" : juce::String()),
+                  { 6.0f, 118.0f, 400.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
     }
-    if (numPages() > 1)
+    else if (numPages() > 1)
         text (g, "Page " + juce::String (juce::jlimit (0, numPages() - 1, slots[(size_t) selected].effectUuid.isEmpty() || slots[(size_t) selected].type == "plugin"
                                                                      ? ui.audioEngine->getPluginParameterPage (track, slots[(size_t) selected].effectUuid)
                                                                      : builtInPages[slots[(size_t) selected].effectUuid]) + 1)
-                  + " of " + juce::String (numPages()), { 6.0f, 84.0f, 200.0f, 14.0f }, 11.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+                  + " of " + juce::String (numPages()), { 6.0f, 118.0f, 100.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
 
     // The selected effect's visualization (built-in effects)
     const auto& slot = slots[(size_t) selected];
@@ -862,10 +870,19 @@ void DevicePage::draw (juce::Graphics& g)
     }
     if (visualization == nullptr)
         return;
+    // Right of the last knob used (from the top, the upper row's labels aside), or under the knobs if they are many
+    // (a strip, right of the page number)
+    const auto knobs = getKnobs();
+    int knobsUsed = 0;
+    for (int k = 0; k < 8; ++k)
+        if (knobs[(size_t) k].title.isNotEmpty())
+            knobsUsed = k + 1;
+    const auto area = knobsUsed <= 5 ? juce::Rectangle<int> (knobsUsed * 120 + 8, 22, 960 - knobsUsed * 120 - 14, 114)
+                                     : juce::Rectangle<int> (110, 114, 844, 24);
     visualization->setEffectOn (! slot.bypassed);
-    visualization->setSize (240, 62);
+    visualization->setSize (area.getWidth(), area.getHeight());
     const juce::Graphics::ScopedSaveState saved (g);
-    g.setOrigin (714, 76);
+    g.setOrigin (area.getPosition());
     visualization->paintEntireComponent (g, false);
 }
 

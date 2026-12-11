@@ -40,6 +40,7 @@ theme:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Push user manual: push.md
   - Guides:
       - The state: guides/state.md
       - Clips and notes: guides/clips.md

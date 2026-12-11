@@ -138,15 +138,20 @@ void Push2Device::setPadColour (int track, int scene, juce::Colour colour, bool 
     const int value = colour == ShepherdColours::black ? 0 : paletteIndexFor (colour);
     const int channel = pulse && value != 0 ? Push2::animationPulsingQuarter : Push2::animationStatic;
     wantedPads[note] = { value, channel };
-    sendColour (true, note, value, channel);
 }
 
 void Push2Device::setButtonColour (int cc, juce::Colour colour, bool pulse)
 {
     const int value = colour == ShepherdColours::black ? 0 : paletteIndexFor (colour);
     const int channel = pulse && value != 0 ? Push2::animationPulsingQuarter : Push2::animationStatic;
-    wantedButtons[cc] = { value, channel };
-    sendColour (false, cc, value, channel);
+    wantedButtons[toPush3Button (cc)] = { value, channel };
+}
+
+int Push2Device::toPush3Button (int cc) const
+{
+    if (! push3)
+        return cc;
+    return cc == Push2::addDevice ? 32 : cc == Push2::browse ? 33 : cc == Push2::newButton ? 92 : cc;
 }
 
 void Push2Device::sendDisplayFrame (const juce::Image& frame)
@@ -157,6 +162,11 @@ void Push2Device::sendDisplayFrame (const juce::Image& frame)
 
 void Push2Device::flush()
 {
+    // Only the colours wanted last are sent (a colour set twice in a batch doesn't flicker)
+    for (const auto& [note, entry] : wantedPads)
+        sendColour (true, note, entry.first, entry.second);
+    for (const auto& [cc, entry] : wantedButtons)
+        sendColour (false, cc, entry.first, entry.second);
     for (auto* transport : transports)
         transport->flush();
 }
@@ -222,6 +232,14 @@ void Push2Device::handleIncomingMidi (const juce::MidiMessage& message)
         return;
     int cc = message.getControllerNumber();
     const int value = message.getControllerValue();
+    if (push3)
+    {
+        // A Push 3's Add, Browse and New as a Push 2's, its tempo knob's press as Tap tempo; its master knob's press
+        // is not used
+        if (cc == 111)
+            return;
+        cc = cc == 32 ? Push2::addDevice : cc == 33 ? Push2::browse : cc == 92 ? Push2::newButton : cc == 15 ? Push2::tapTempo : cc;
+    }
     // A Push 3's jog wheel tilted left or right: its Left and Right arrows
     if (cc == 93) cc = Push2::left;
     else if (cc == 95) cc = Push2::right;

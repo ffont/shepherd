@@ -152,10 +152,13 @@ shows the clips playing and the knobs of what is open:
 <img src="docs/app/push2_display_clip_editor.png" width="640"/>
 </p>
 
+**The [Push user manual](docs/push.md)** explains every button, page and combination, with pictures of the display.
+
 Almost everything the app's window does can be done from the Push alone. Pages open on its display over the clips
 (Select closes one): their settings on the encoders, their choices in the upper row and, on some, their actions in the
 lower row. **Session** always goes back to the session view: it closes the pages and the open panel (e.g. the clip
-editor) and shows the clips on the pads (pressed again: the note pads, as Note). On a Push 3, the jog wheel picks
+editor) and shows the clips on the pads (pressed again: the note pads, as Note). Held, it shows the session view only
+while held: launch clips or scenes while playing notes, let go and the notes (or the page) come back. On a Push 3, the jog wheel picks
 from lists: turn it to move through a menu's items, the scenes (in the session view: the selected scene; press to
 play it), the devices of a track, the setup's sessions and devices, the Freesound results or the audio files, and
 press it to choose (in the browsers: preview; Shift + press: load). It is a shortcut: on a Push 2 the same is done
@@ -174,7 +177,9 @@ with the buttons and encoders.
 | Device, Add Device, Browse | The track's instrument and effects (parameters on the encoders, a page at a time; Delete or Mute + effect removes or bypasses it, Shift + Left/Right moves it, Select + touch a knob assigns it to a master knob), add an effect, choose the instrument |
 | Mix | Volume of each track (Mix again: pan), mute in the upper row, levels |
 | Setup | General, Sessions (new, save, save as, load, delete), Recording, Devices, Audio, Network, Push (pad expression and curves), About |
-| Clip editor | Layout: steps or notes; Automate: the pads edit the selected note's expression or an automation lane; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
+| Files, Save (Push 3) | Setup > Sessions (again: closes it); saves the session (a name first if it has none; Shift + Save: save as) |
+| Session display button, tempo knob press (Push 3) | Back to the session view (as Session, without switching to the note pads); Tap tempo |
+| Clip editor | The display shows all the notes under the knobs, with the pads' area; Page left/right (or the jog wheel): the previous or next note, the pads follow it; Shift + touch VIEW SCALE: fits the pads and the piano roll to the notes; Layout: steps or notes; Automate: the pads edit the selected note's expression (the EXPRESSION knob picks pressure, slide or glide) or an automation lane, and the display draws that curve; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
 
 Names are typed on the display, which shows the text and all the characters (a-z, A-Z, digits and symbols): turn
 any of the first 7 encoders (or a Push 3's jog wheel) to select a character (Shift or Up/Down: a row at a time), then

@@ -163,7 +163,8 @@ private:
 
 
 /** The selected track's devices (Device): its instrument (the source) and its effects in the upper row, the
-    parameters of the one selected on the encoders (Page left/right: more), the chain and the effect's
+    parameters of the one selected on the encoders (Page left/right: more; a device's definition: its pages, then
+    the next section's), the effect's
     visualization below. Add Device: add an effect; Browse: the instrument (source, plugin or device); Delete +
     effect: remove it; Mute + effect: bypass it; Shift + Left/Right: move it; Select + touch a knob: assign that
     parameter to a master knob. */
@@ -288,6 +289,7 @@ public:
 
     enum Tab { general, sessions, recording, devices, audio, network, pushTab, about, numTabs };
     static juce::StringArray tabNames() { return { "General", "Sessions", "Recording", "Devices", "Audio", "Network", "Push", "About" }; }
+    int getTab() const { return tab; }
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;

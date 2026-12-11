@@ -281,6 +281,7 @@ void Push2Hardware::setMidiPorts (const juce::String& inputName, const juce::Str
             if (input != nullptr)
             {
                 inputInfo = wantedInput;
+                device.setPush3 (wantedInput.name.containsIgnoreCase ("Push 3"));  // Its ports: "Ableton Push 3 ..."
                 input->start();
                 changed = true;
             }

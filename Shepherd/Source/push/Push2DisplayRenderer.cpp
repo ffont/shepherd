@@ -227,7 +227,7 @@ void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
             continue;
         const auto area = juce::Rectangle<float> (partWidth * (float) i + 2.0f, 0.0f, partWidth - 4.0f, 15.0f);
         const bool coloured = button.colour.getSaturation() > 0.1f && button.colour.getBrightness() > 0.3f;
-        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : ShepherdColours::grayDark);
+        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : juce::Colour (0xff262626));
         g.fillRect (area);
         g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
@@ -243,6 +243,30 @@ void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
         g.addTransform (juce::AffineTransform::translation (0.0f, top));
         g.setColour (ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions ((float) height / 12.0f)));
+        if (knob.round)
+        {
+            // The title, a round knob (an arc from 7 to 5 o'clock, lit up to the value) and the value under it
+            g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 4.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
+            // (the arc's gap is at the bottom: its centre a little lower than the middle, so it looks centred)
+            const juce::Point<float> centre (x + partWidth * 0.5f, 52.0f);
+            const float radius = 24.0f, start = -2.36f, end = 2.36f;
+            juce::Path track, lit;
+            track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, end, true);
+            g.setColour (ShepherdColours::control);
+            g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            if (knob.position >= 0.0f)
+            {
+                const float angle = start + (end - start) * juce::jlimit (0.0f, 1.0f, knob.position);
+                lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, angle, true);
+                g.setColour (knob.colour);
+                g.strokePath (lit, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 2.5f);
+            }
+            g.setColour (knob.colour);
+            g.setFont (juce::Font (juce::FontOptions (15.0f)));
+            g.drawText (knob.value, juce::Rectangle<float> (x + 3.0f, 76.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
+            continue;
+        }
         g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 6.0f, partWidth - 6.0f, 18.0f), juce::Justification::centredLeft, true);
         g.setColour (knob.colour);
         g.setFont (juce::Font (juce::FontOptions ((float) height / 8.0f)));
@@ -250,7 +274,7 @@ void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
         if (knob.position >= 0.0f)
         {
             const juce::Rectangle<float> bar (x + 4.0f, 60.0f, partWidth - 8.0f, 6.0f);
-            g.setColour (ShepherdColours::grayDark);
+            g.setColour (ShepherdColours::control);
             g.fillRect (bar);
             g.setColour (knob.colour);
             g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, knob.position)));

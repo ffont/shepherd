@@ -34,7 +34,10 @@
     controller's clip edit mode): 8 notes (rows) by 8 steps of the grid
     (columns). Tap an empty pad to add a note, tap a note to remove it, long
     press a note to select it (tap again to unselect); Up/Down move the notes
-    shown by 7 (Shift: 1), Left/Right by a step. The note's first pad is in the
+    shown by 7 (Shift: 1), Left/Right by a step. Page left/right (and a Push 3's
+    jog wheel) select the previous or next note, and the pads follow it; Shift +
+    touch the VIEW SCALE knob fits the pads and the piano roll to the notes. The
+    display shows all the notes under the knobs, with the pads' area. The note's first pad is in the
     track colour and the rest darker, the selected note white (pulsing), and
     the playhead a white column. The piano roll shows the pads' area. Double,
     Quantize, Delete (clear) and Record act on the clip, Clip toggles the
@@ -166,15 +169,25 @@ public:
             return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, &undoButton, &clearButton, nullptr };
         return { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton, &deleteNoteButton, &generateButton };
     }
-    /** Audio clips: the whole file's waveform below the knobs, the clip's part lit. */
+    /** Below the knobs: audio clips, the whole file's waveform, the clip's part lit; MIDI clips, all the notes, the
+        selected ones in white, and the pads' area, or with Automate the curve the pads edit (the selected note's
+        expression, or the lane). */
     void drawPushDisplay (juce::Graphics& g) override;
-    bool isPushDisplayAnimating() const override { return audioMode() && clipInfo().playing; }
+    bool isPushDisplayAnimating() const override { return clipInfo().playing; }
 
     // Push 2 step editor
     bool usesPads() const override { return true; }
     std::array<std::array<PadLed, 8>, 8> getPads() override;
     void padPressed (int column, int row, int velocity, bool longPress) override;
     bool arrowPressed (int dx, int dy, bool shift) override;
+    /** MIDI clips: the previous or next note selected (by time, then pitch), the pads moved to show it; the jog
+        wheel's press unselects it (or selects the first note on the pads). */
+    bool pagePressed (int direction) override;
+    bool usesPageButtons() const override;
+    bool jogIncrement (int increment) override { return pagePressed (increment > 0 ? 1 : -1); }
+    bool jogPressed() override;
+    /** The pads and the piano roll fit the notes (the pads: their pitches, from the clip's start). */
+    void fitToNotes();
     LedButton* getPushActionButton (const juce::String& name) override;
     /** Select + pad: the pad's note added to the selection, or taken out. */
     void togglePadSelection (int column, int row);
@@ -474,6 +487,9 @@ private:
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
     std::vector<NoteEvent> notesInPad (int column, int row) const;
     void fitPadsToNotes();
+    void showNoteOnPads (const NoteEvent& note);  // Moves the pads (if needed) so that they show the note
+    void drawPushNotes (juce::Graphics& g);
+    void drawPushCurve (juce::Graphics& g);
     int padsLowestNote = 64;
     double padsBeatOffset = 0.0;
 
