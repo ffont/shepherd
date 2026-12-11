@@ -41,7 +41,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 - **On-screen keyboard and pads**: piano, 4x4 drum pads and a melodic grid with scales, playable with expression.
 - **8 knobs** at the top that follow what you are doing (clip settings, instrument parameters, assignable per track).
 - **Ableton Push 2 or Push 3** as a controller, on desktop and iPad: pads, buttons, encoders and its display (see
-  [below](#using-a-push-2-or-push-3-as-a-controller)).
+  [below](#using-a-push-2-or-push-3-as-a-controller)). Plugins can have their own pages on it
+  ([guide for plugin developers](https://ffont.github.io/shepherd/guides/push-plugin-pages/)).
 
 
 ## Screenshots

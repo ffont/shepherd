@@ -36,6 +36,9 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   Source/push/             Push 2 and Push 3 support (protocol, display renderer, PushPage: a page on the Push, the
                            real Push: its MIDI ports and its display over USB with IOKit, usbfs or WinUSB, simulator
                            window on macOS)
+  Source/push/pushui/      Plugin pages on the Push: the protocol (PushUIProtocol.h), the display list Shepherd plays,
+                           the connection (PushUIServer: plugins connect on 127.0.0.1), the demo page, and client/ShepherdPushUI.h
+                           (the helper plugins include; MIT). DeviceUIPage (ui/PushPages) shows them
   Source/freesound/        Freesound client and OAuth login
   Source/common/           Fifo (SPSC queue), ReleasePool, ValueTreeObjectList
   Source/ios/              iPad-only code (audio file picker; PushDisplayDriver: the DriverKit extension of the Push
@@ -48,6 +51,7 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
 .github/workflows/         release-builds.yml: the Windows and Linux builds of a release
   Builds/, RaspberryPi/,
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
+examples/PushUIExample/    A small JUCE synth with a page on the Push (CMake), to try plugin pages
 pyshepherd/                Python package to control Shepherd over WebSocket, with tests (pyshepherd/tests) and examples
 legacy/                    The old README and the Python Push 2 controller (no longer maintained)
 docs/                      The API documentation site (MkDocs, mkdocs.yml; GitHub Pages), the Push user manual (docs/push.md,
@@ -192,8 +196,11 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
-  `SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes|grid` opens
+  `SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|deviceui|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes|grid` opens
   that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
+  `deviceui` is track 1's device page (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT`); `SHEPHERD_DEBUG_PUSH_UI=demo|demo-drawn`
+  gives every plugin the demo page, `SHEPHERD_DEBUG_PUSH_UI_TEST=knobs|lists|menu|text|confirm` presses some of its
+  controls.
   A real Push is used when Setup > Push is on (`pushEnabled` in `backendSettings.json`; the Push's
   ports are found by name, `Push2Hardware::findPushPort`; use `SHEPHERD_DEBUG_DATA_LOCATION` to try it without changing yours). Both can be connected at once (Push2Device
   sends to all its transports).

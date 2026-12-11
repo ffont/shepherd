@@ -47,6 +47,7 @@ nav:
       - Sessions and scenes: guides/sessions.md
       - Tracks, instruments and effects: guides/tracks.md
       - Devices and audio setup: guides/devices.md
+      - Plugin pages on the Push: guides/push-plugin-pages.md
   - Reference:
       - Python API: reference/python.md
       - Actions: reference/actions.md

@@ -236,7 +236,10 @@ Pressing a plugin (the instrument or an effect) that is already selected opens i
 Show plugin UI in the track menu on the Push. Upper row button 1 is Back (to the chain; Device does the same). The
 other buttons and the lower row are the plugin's: the generic page shows the plugin's parameter groups (or pages of
 8 parameters) on them, and the encoders are the parameters of the one selected (Page left / right: more groups,
-Select + touch an encoder: assign a master knob). The page closes if the plugin is removed or replaced.
+Select + touch an encoder: assign a master knob). Plugins can have their own page instead, which can use the
+display, the encoders, the buttons and, if they ask, the pads and the jog wheel (see
+[Plugin pages on the Push](guides/push-plugin-pages.md)); until the plugin answers, its generic page is shown. The page
+closes if the plugin is removed or replaced.
 
 For a MIDI device with a definition file, the encoders are its controls and Page left / right go through its pages,
 then on to the next section's: the line under the knobs names the section and the page.
