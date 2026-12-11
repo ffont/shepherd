@@ -21,6 +21,7 @@
     - Notifications (e.g. "Tempo: 120 bpm"), fading out in 3 seconds.
     - The open Push page (PushPage.h) or sheet can draw over the knobs
       (drawExtra), and use the lower row (its labels instead of the tracks).
+      A page can also draw the rows' labels or the knobs itself (regions).
 
     It can render more often than the state changes (the clips' playheads
     are updated in it 20 times per second): between updates, the playheads of
@@ -46,7 +47,7 @@ public:
     /** What to draw. showClips: the session page (otherwise, the knobs). */
     void update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
                  const std::array<PushButtonInfo, 8>& newUpperRow = {}, const juce::String& newPadModeText = {},
-                 std::optional<std::array<PushButtonInfo, 8>> newLowerRow = {});
+                 std::optional<std::array<PushButtonInfo, 8>> newLowerRow = {}, int newPageRegions = 0);
     /** The session page: the waveform (peaks 0..1, from the clip's start to its end) of the clip shown in each track,
         for audio clips and frozen clips (empty: its notes). */
     void setSessionWaveforms (std::array<std::vector<float>, 8> newWaveforms) { sessionWaveforms = std::move (newWaveforms); }
@@ -81,6 +82,7 @@ private:
     std::array<PushDisplay::KnobInfo, 8> knobs;
     std::array<PushButtonInfo, 8> upperRow;
     std::optional<std::array<PushButtonInfo, 8>> lowerRow;
+    int pageRegions = 0;  // The regions the open page draws itself (PushPage::DisplayRegion)
     std::array<std::vector<float>, 8> sessionWaveforms;
     bool sessionGrid = false;
     int gridFirstScene = 0, gridSelectedScene = 0;

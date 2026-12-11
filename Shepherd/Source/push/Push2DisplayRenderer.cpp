@@ -78,8 +78,9 @@ namespace
 
 void Push2DisplayRenderer::update (const juce::ValueTree& newState, bool newShowClips, int newSelectedTrack, const std::array<PushDisplay::KnobInfo, 8>& newKnobs,
                                    const std::array<PushButtonInfo, 8>& newUpperRow, const juce::String& newPadModeText,
-                                   std::optional<std::array<PushButtonInfo, 8>> newLowerRow)
+                                   std::optional<std::array<PushButtonInfo, 8>> newLowerRow, int newPageRegions)
 {
+    pageRegions = newPageRegions;
     upperRow = newUpperRow;
     lowerRow = std::move (newLowerRow);
     padModeText = newPadModeText;
@@ -122,10 +123,13 @@ void Push2DisplayRenderer::draw (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (13.0f)));
         g.drawText (padModeText, juce::Rectangle<float> (6.0f, (float) height - 38.0f, (float) width - 12.0f, 16.0f), juce::Justification::centredRight, true);
     }
-    if (lowerRow.has_value())
-        drawLowerRow (g);
-    else
-        drawTrackLabels (g);
+    if ((pageRegions & PushPage::lowerLabelsRegion) == 0)  // (otherwise the page draws them)
+    {
+        if (lowerRow.has_value())
+            drawLowerRow (g);
+        else
+            drawTrackLabels (g);
+    }
     drawNotification (g);
 }
 
@@ -272,69 +276,16 @@ double Push2DisplayRenderer::movingPlayhead (int track, const ClipInfo& clip)
 void Push2DisplayRenderer::drawKnobs (juce::Graphics& g)
 {
     // What the upper row buttons do (they are above the display), then a title (utils.show_title) and a value
-    // (utils.show_value) for each encoder, and a bar with its position
+    // (utils.show_value) for each encoder, and a bar with its position (PushDrawing). The page shown can draw
+    // either part itself.
     const bool hasUpperRow = std::any_of (upperRow.begin(), upperRow.end(), [] (const auto& button) { return button.label.isNotEmpty(); });
-    const float top = hasUpperRow ? 18.0f : 0.0f;
-    for (int i = 0; i < 8 && hasUpperRow; ++i)
-    {
-        const auto& button = upperRow[(size_t) i];
-        if (button.label.isEmpty())
-            continue;
-        const auto area = juce::Rectangle<float> (partWidth * (float) i + 2.0f, 0.0f, partWidth - 4.0f, 15.0f);
-        const bool coloured = button.colour.getSaturation() > 0.1f && button.colour.getBrightness() > 0.3f;
-        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : juce::Colour (0xff262626));
-        g.fillRect (area);
-        g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
-        g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText (button.label, area, juce::Justification::centred, true);
-    }
-    for (int i = 0; i < 8; ++i)
-    {
-        const auto& knob = knobs[(size_t) i];
-        if (knob.title.isEmpty())
-            continue;
-        const float x = partWidth * (float) i;
-        juce::Graphics::ScopedSaveState saved (g);
-        g.addTransform (juce::AffineTransform::translation (0.0f, top));
-        g.setColour (ShepherdColours::white);
-        g.setFont (juce::Font (juce::FontOptions ((float) height / 12.0f)));
-        if (knob.round)
-        {
-            // The title, a round knob (an arc from 7 to 5 o'clock, lit up to the value) and the value under it
-            g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 4.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
-            // (the arc's gap is at the bottom: its centre a little lower than the middle, so it looks centred)
-            const juce::Point<float> centre (x + partWidth * 0.5f, 52.0f);
-            const float radius = 24.0f, start = -2.36f, end = 2.36f;
-            juce::Path track, lit;
-            track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, end, true);
-            g.setColour (ShepherdColours::control);
-            g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            if (knob.position >= 0.0f)
-            {
-                const float angle = start + (end - start) * juce::jlimit (0.0f, 1.0f, knob.position);
-                lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, angle, true);
-                g.setColour (knob.colour);
-                g.strokePath (lit, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 2.5f);
-            }
-            g.setColour (knob.colour);
-            g.setFont (juce::Font (juce::FontOptions (15.0f)));
-            g.drawText (knob.value, juce::Rectangle<float> (x + 3.0f, 76.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
-            continue;
-        }
-        g.drawText (knob.title, juce::Rectangle<float> (x + 3.0f, 6.0f, partWidth - 6.0f, 18.0f), juce::Justification::centredLeft, true);
-        g.setColour (knob.colour);
-        g.setFont (juce::Font (juce::FontOptions ((float) height / 8.0f)));
-        g.drawText (knob.value, juce::Rectangle<float> (x + 3.0f, 26.0f, partWidth - 6.0f, 24.0f), juce::Justification::centredLeft, true);
-        if (knob.position >= 0.0f)
-        {
-            const juce::Rectangle<float> bar (x + 4.0f, 60.0f, partWidth - 8.0f, 6.0f);
-            g.setColour (ShepherdColours::control);
-            g.fillRect (bar);
-            g.setColour (knob.colour);
-            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, knob.position)));
-        }
-    }
+    const float top = hasUpperRow ? PushDrawing::upperRowHeight : 0.0f;
+    if ((pageRegions & PushPage::upperLabelsRegion) == 0)
+        for (int i = 0; i < 8 && hasUpperRow; ++i)
+            PushDrawing::upperLabel (g, PushDrawing::upperLabelArea (i), upperRow[(size_t) i]);
+    if ((pageRegions & PushPage::bodyRegion) == 0)
+        for (int i = 0; i < 8; ++i)
+            PushDrawing::knob (g, PushDrawing::part (i, top, (float) height), knobs[(size_t) i]);
 }
 
 void Push2DisplayRenderer::drawTrackLabels (juce::Graphics& g)
@@ -361,14 +312,7 @@ void Push2DisplayRenderer::drawLowerRow (juce::Graphics& g)
     // The page's lower row buttons: their labels, highlighted ones inverted
     const float labelHeight = 20.0f;
     for (int i = 0; i < 8; ++i)
-    {
-        const auto& button = (*lowerRow)[(size_t) i];
-        if (button.label.isEmpty())
-            continue;
-        const auto colour = button.colour == ShepherdColours::black ? ShepherdColours::white : button.colour;
-        showText (g, i, (float) height - labelHeight, button.label, labelHeight, button.highlighted ? ShepherdColours::black : colour,
-                  button.highlighted ? std::optional<juce::Colour> (colour) : std::optional<juce::Colour> (ShepherdColours::black));
-    }
+        PushDrawing::lowerLabel (g, PushDrawing::part (i, (float) height - labelHeight, (float) height), (*lowerRow)[(size_t) i]);
 }
 
 void Push2DisplayRenderer::drawNotification (juce::Graphics& g)

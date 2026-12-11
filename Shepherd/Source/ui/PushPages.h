@@ -21,7 +21,7 @@
     - ScenePage (Select + scene button): the scene's length and position on
       the encoders, its actions in the upper row (play, stop its clips,
       duplicate, copy, paste, clear, rename, remove), its clips below.
-    - DevicePage (Device), MixerPage (Mix), TextPage (a name to type),
+    - DevicePage (Device), DeviceUIPage (a device's page), MixerPage (Mix), TextPage (a name to type),
       SetupPage (Setup), FreesoundPage and BrowsePage (an audio clip's file):
       see their comments.
 
@@ -41,6 +41,7 @@
 #include "FreesoundClient.h"
 
 class ShepherdUI;
+struct PluginSlot;
 
 
 /** A menu for the screen (PopupMenu) or the Push (MenuPage), built with the same calls as a juce::PopupMenu. */
@@ -188,6 +189,14 @@ public:
     void showAddMenu();
     void showSourceMenu();
     juce::String recordSourceName (const juce::String& input) const;
+    /** Selects the instrument (empty) or an effect. */
+    void selectSlot (const juce::String& effectUuid);
+
+    /** A knob turned on a parameter (a controller, see TrackControllers): a step at a time if it has steps, otherwise
+        1% (Shift: 0.1%). */
+    static void incrementController (ShepherdUI& ui, int track, const juce::String& controller, int increment);
+    /** Select + touch a knob: a menu to assign its parameter to a master knob (and to rename that one). */
+    static void showAssignMenu (ShepherdUI& ui, int track, const juce::String& controller);
 
 private:
     struct Slot
@@ -204,6 +213,54 @@ private:
     int track;
     int selected = 0;
     std::map<juce::String, int> builtInPages;  // The page shown of the built-in effects with more than 8 parameters
+};
+
+
+/** A device's page (pressing the selected device again in DevicePage, or the track menu's Show plugin UI on the Push):
+    the page of a plugin, the instrument or an effect. Upper row button 1 is Back (to the chain); the others and the
+    lower row are the plugin's. Plugins without a page of their own get the generic page: their parameter groups (or
+    pages of 8 parameters) on the upper row's buttons 2..8 and the lower row (Page left/right: more), the parameters
+    of the selected one on the encoders. It closes if the plugin is removed or replaced, or the track changes. */
+class DeviceUIPage : public PushPage
+{
+public:
+    DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::String& effectUuidToShow);
+
+    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
+    void knobIncrement (int knob, int increment) override;
+    void knobTouched (int knob, bool touched) override;
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    bool usesLowerRow() const override { return true; }
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool getButtonColour (int cc, juce::Colour& colour) override;
+    void draw (juce::Graphics& g) override;
+    void update() override;
+
+    /** Whether a slot of the chain is a plugin (it has a device page). */
+    static bool hasPage (ShepherdUI& ui, int track, const juce::String& effectUuid);
+
+private:
+    struct Section
+    {
+        juce::String name;
+        juce::Array<int> parameters;  // Indices of the plugin's parameters
+    };
+    void buildSections();
+    juce::String controllerFor (int parameter) const;
+    juce::StringArray getControllers();
+    void selectSection (int section);  // Of all, scrolling the rows to show it
+
+    static constexpr int sectionsShown = 15;  // Upper row 2..8, lower row 1..8
+    ShepherdUI& ui;
+    int track;
+    juce::String effectUuid;  // Empty: the instrument
+    std::weak_ptr<PluginSlot> slot;
+    juce::AudioPluginInstance* instance = nullptr;  // (to know if the slot's plugin changed)
+    std::vector<Section> sections;
+    int selected = 0, firstShown = 0;
 };
 
 

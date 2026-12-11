@@ -412,6 +412,14 @@ void DevicePage::update()
     selected = juce::jlimit (0, (int) getSlots().size() - 1, selected);
 }
 
+void DevicePage::selectSlot (const juce::String& effectUuid)
+{
+    const auto slots = getSlots();
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (slots[i].effectUuid == effectUuid)
+            selected = (int) i;
+}
+
 int DevicePage::numPages()
 {
     auto& engine = *ui.audioEngine;
@@ -489,14 +497,18 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
 void DevicePage::knobIncrement (int knob, int increment)
 {
     const auto controllers = getControllers();
-    if (! juce::isPositiveAndBelow (knob, controllers.size()))
-        return;
-    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[knob]);
+    if (juce::isPositiveAndBelow (knob, controllers.size()))
+        incrementController (ui, track, controllers[knob], increment);
+}
+
+void DevicePage::incrementController (ShepherdUI& ui, int track, const juce::String& controller, int increment)
+{
+    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
     if (! info.valid)
         return;
     // Discrete parameters a step at a time; the others in steps of 1% (Shift: 0.1%)
     const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : ui.push.isButtonPressed (Push2::shift) ? 0.001f : 0.01f;
-    TrackControllers::setValue (*ui.audioEngine, ui.deviceDefinitions, track, controllers[knob], juce::jlimit (0.0f, 1.0f, info.value + step * (float) increment));
+    TrackControllers::setValue (*ui.audioEngine, ui.deviceDefinitions, track, controller, juce::jlimit (0.0f, 1.0f, info.value + step * (float) increment));
 }
 
 bool DevicePage::jogIncrement (int increment)
@@ -512,9 +524,12 @@ void DevicePage::knobTouched (int knob, bool touched)
     if (! touched || ! ui.push.isButtonPressed (Push2::select))
         return;
     const auto controllers = getControllers();
-    if (! juce::isPositiveAndBelow (knob, controllers.size()))
-        return;
-    const auto controller = controllers[knob];
+    if (juce::isPositiveAndBelow (knob, controllers.size()))
+        showAssignMenu (ui, track, controllers[knob]);
+}
+
+void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& controller)
+{
     const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
     MenuModel menu;
     menu.addSectionHeader ("Assign " + info.name + " to a master knob");
@@ -522,7 +537,7 @@ void DevicePage::knobTouched (int knob, bool touched)
     {
         const auto current = ui.audioEngine->getMasterKnob (track, m);
         const auto currentName = current.isEmpty() ? juce::String ("(none)") : TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, current).name;
-        menu.addItem ("Knob " + juce::String (m + 1) + ": " + currentName, true, current == controller, [this, m, controller, name = info.name]
+        menu.addItem ("Knob " + juce::String (m + 1) + ": " + currentName, true, current == controller, [&ui, track, m, controller, name = info.name]
         {
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (m), controller });
             ui.notify ("Master knob " + juce::String (m + 1) + ": " + name);
@@ -532,11 +547,11 @@ void DevicePage::knobTouched (int knob, bool touched)
     if (assigned >= 0)
     {
         menu.addSeparator();
-        menu.addItem ("Rename master knob " + juce::String (assigned + 1), [this, assigned, name = info.name]
+        menu.addItem ("Rename master knob " + juce::String (assigned + 1), [&ui, track, assigned, name = info.name]
         {
             const auto current = ui.audioEngine->getMasterKnobName (track, assigned);
             ui.askText ("Name of master knob " + juce::String (assigned + 1), current.isNotEmpty() ? current : name, { name },
-                        [this, assigned] (const juce::String& newName)
+                        [&ui, track, assigned] (const juce::String& newName)
             {
                 ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, track, { juce::String (assigned), newName });
             });
@@ -581,9 +596,15 @@ void DevicePage::upperRowPressed (int index)
         ui.notify (slot.name + (slot.bypassed ? ": on" : ": off"));
         return;
     }
+    if (index == selected && DeviceUIPage::hasPage (ui, track, slot.effectUuid))
+    {
+        // A plugin again: its page
+        ui.openPushPage (std::make_unique<DeviceUIPage> (ui, track, slot.effectUuid));
+        return;
+    }
     if (index == 0 && selected == 0)
     {
-        showSourceMenu();  // The instrument again: choose another
+        showSourceMenu();  // The instrument again (not a plugin): choose another
         return;
     }
     selected = index;
@@ -885,6 +906,259 @@ void DevicePage::draw (juce::Graphics& g)
     g.setOrigin (area.getPosition());
     visualization->paintEntireComponent (g, false);
 }
+
+//==============================================================================
+// DeviceUIPage
+
+bool DeviceUIPage::hasPage (ShepherdUI& ui, int track, const juce::String& effectUuid)
+{
+    if (ui.audioEngine == nullptr)
+        return false;
+    if (effectUuid.isEmpty())
+    {
+        if (TrackControllers::sourceOf (*ui.audioEngine, track) != "plugin")
+            return false;
+        const auto slot = ui.audioEngine->getInstrumentSlot (track);
+        return slot != nullptr && slot->instance != nullptr;
+    }
+    const auto slot = ui.audioEngine->getEffectPluginSlot (track, effectUuid);
+    return slot != nullptr && slot->instance != nullptr;
+}
+
+DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::String& effectUuidToShow)
+    : ui (uiToUse), track (trackToShow), effectUuid (effectUuidToShow)
+{
+    if (ui.audioEngine != nullptr)
+    {
+        const auto pluginSlot = effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track) : ui.audioEngine->getEffectPluginSlot (track, effectUuid);
+        slot = pluginSlot;
+        instance = pluginSlot != nullptr ? pluginSlot->instance.get() : nullptr;
+    }
+    buildSections();
+}
+
+void DeviceUIPage::buildSections()
+{
+    // The plugin's parameter groups (their parameters, from all levels), in pages of 8; the parameters outside groups
+    // first. Without groups: pages of 8 parameters.
+    sections.clear();
+    if (instance == nullptr)
+        return;
+    const auto& parameters = instance->getParameters();
+    auto indexOf = [&parameters] (const juce::AudioProcessorParameter* parameter) { return parameters.indexOf (const_cast<juce::AudioProcessorParameter*> (parameter)); };
+    auto addSections = [this] (const juce::String& name, const juce::Array<int>& indices)
+    {
+        for (int first = 0; first < indices.size(); first += 8)
+        {
+            Section section;
+            section.name = indices.size() <= 8 || first == 0 ? name : name + " " + juce::String (first / 8 + 1);
+            for (int i = first; i < juce::jmin (indices.size(), first + 8); ++i)
+                section.parameters.add (indices[i]);
+            sections.push_back (section);
+        }
+    };
+    juce::Array<int> ungrouped;
+    std::vector<std::pair<juce::String, juce::Array<int>>> groups;
+    for (const auto* node : instance->getParameterTree())
+    {
+        if (const auto* parameter = node->getParameter())
+        {
+            if (const int index = indexOf (parameter); index >= 0)
+                ungrouped.add (index);
+        }
+        else if (const auto* group = node->getGroup())
+        {
+            juce::Array<int> indices;
+            for (const auto* parameter : group->getParameters (true))
+                if (const int index = indexOf (parameter); index >= 0)
+                    indices.add (index);
+            if (! indices.isEmpty())
+                groups.emplace_back (group->getName().isNotEmpty() ? group->getName() : "Group " + juce::String (groups.size() + 1), indices);
+        }
+    }
+    if (groups.empty())
+    {
+        // No groups (or no tree): pages of 8 parameters, named by their range
+        juce::Array<int> all;
+        for (int i = 0; i < parameters.size(); ++i)
+            all.add (i);
+        for (int first = 0; first < all.size(); first += 8)
+        {
+            Section section;
+            section.name = juce::String (first + 1) + "-" + juce::String (juce::jmin (all.size(), first + 8));
+            for (int i = first; i < juce::jmin (all.size(), first + 8); ++i)
+                section.parameters.add (i);
+            sections.push_back (section);
+        }
+        return;
+    }
+    if (! ungrouped.isEmpty())
+        addSections ("Main", ungrouped);
+    for (const auto& [name, indices] : groups)
+        addSections (name, indices);
+}
+
+void DeviceUIPage::update()
+{
+    // Closes if the plugin is gone or replaced, or another track is selected
+    const auto pluginSlot = slot.lock();
+    const auto current = ui.audioEngine == nullptr ? nullptr
+                       : effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track) : ui.audioEngine->getEffectPluginSlot (track, effectUuid);
+    const bool stillThere = pluginSlot != nullptr && current == pluginSlot && pluginSlot->instance.get() == instance && instance != nullptr
+                            && (! effectUuid.isEmpty() || TrackControllers::sourceOf (*ui.audioEngine, track) == "plugin")
+                            && track < (int) ShepherdModel::getTracks (ui.state()).size() && ui.selectedTrack == track;
+    if (! stillThere && close)
+        close();
+}
+
+juce::String DeviceUIPage::controllerFor (int parameter) const
+{
+    return effectUuid.isEmpty() ? "param:" + juce::String (parameter) : "fx:" + effectUuid + ":" + juce::String (parameter);
+}
+
+juce::StringArray DeviceUIPage::getControllers()
+{
+    juce::StringArray controllers;
+    if (juce::isPositiveAndBelow (selected, (int) sections.size()))
+        for (int parameter : sections[(size_t) selected].parameters)
+            controllers.add (controllerFor (parameter));
+    return controllers;
+}
+
+std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
+{
+    std::array<PushDisplay::KnobInfo, 8> knobs {};
+    if (ui.audioEngine == nullptr)
+        return knobs;
+    const auto controllers = getControllers();
+    const auto colour = ShepherdColours::trackColour (track);
+    for (int k = 0; k < juce::jmin (8, controllers.size()); ++k)
+    {
+        const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[k]);
+        if (! info.valid)
+            continue;
+        const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
+        knobs[(size_t) k] = { info.name.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
+                              info.valueText, colour, info.value, true };
+    }
+    return knobs;
+}
+
+void DeviceUIPage::knobIncrement (int knob, int increment)
+{
+    const auto controllers = getControllers();
+    if (ui.audioEngine != nullptr && juce::isPositiveAndBelow (knob, controllers.size()))
+        DevicePage::incrementController (ui, track, controllers[knob], increment);
+}
+
+void DeviceUIPage::knobTouched (int knob, bool touched)
+{
+    // Select + touch: assign the parameter to a master knob
+    if (! touched || ! ui.push.isButtonPressed (Push2::select) || ui.audioEngine == nullptr)
+        return;
+    const auto controllers = getControllers();
+    if (juce::isPositiveAndBelow (knob, controllers.size()))
+        DevicePage::showAssignMenu (ui, track, controllers[knob]);
+}
+
+std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    row[0] = { "< Back", ShepherdColours::white };
+    const auto colour = ShepherdColours::trackColour (track);
+    for (int i = 0; i < 7; ++i)
+    {
+        const int section = firstShown + i;
+        if (juce::isPositiveAndBelow (section, (int) sections.size()))
+            row[(size_t) i + 1] = { shortLabel (sections[(size_t) section].name), colour, false, section == selected };
+    }
+    return row;
+}
+
+void DeviceUIPage::upperRowPressed (int index)
+{
+    if (index == 0)
+    {
+        if (close)
+            close();
+        return;
+    }
+    if (juce::isPositiveAndBelow (firstShown + index - 1, (int) sections.size()))
+        selected = firstShown + index - 1;
+}
+
+std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
+{
+    std::array<PushButtonInfo, 8> row;
+    const auto colour = ShepherdColours::trackColour (track);
+    for (int i = 0; i < 8; ++i)
+    {
+        const int section = firstShown + 7 + i;
+        if (juce::isPositiveAndBelow (section, (int) sections.size()))
+            row[(size_t) i] = { shortLabel (sections[(size_t) section].name), colour, false, section == selected };
+    }
+    return row;
+}
+
+void DeviceUIPage::lowerRowPressed (int index)
+{
+    if (juce::isPositiveAndBelow (firstShown + 7 + index, (int) sections.size()))
+        selected = firstShown + 7 + index;
+}
+
+void DeviceUIPage::selectSection (int section)
+{
+    selected = juce::jlimit (0, juce::jmax (0, (int) sections.size() - 1), section);
+    firstShown = (selected / sectionsShown) * sectionsShown;
+}
+
+bool DeviceUIPage::buttonPressed (int cc, bool /*shift*/)
+{
+    switch (cc)
+    {
+        case Push2::device:
+            // Back to the chain
+            if (close)
+                close();
+            return true;
+        case Push2::pageLeft:
+        case Push2::pageRight:
+            // More sections (the rows show 15)
+            selectSection (cc == Push2::pageRight ? juce::jmin ((int) sections.size() - 1, firstShown + sectionsShown) : juce::jmax (0, firstShown - sectionsShown));
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool DeviceUIPage::getButtonColour (int cc, juce::Colour& colour)
+{
+    if (cc == Push2::pageLeft || cc == Push2::pageRight)
+    {
+        const bool more = cc == Push2::pageRight ? firstShown + sectionsShown < (int) sections.size() : firstShown > 0;
+        colour = more ? ShepherdColours::white : ShepherdColours::black;
+        return true;
+    }
+    if (cc == Push2::device)
+    {
+        colour = ShepherdColours::white;
+        return true;
+    }
+    return false;
+}
+
+void DeviceUIPage::draw (juce::Graphics& g)
+{
+    // The plugin's name and the section shown, under the knobs
+    const auto name = instance != nullptr ? instance->getName() : juce::String ("Plugin");
+    juce::String line = name;
+    if (juce::isPositiveAndBelow (selected, (int) sections.size()))
+        line << "  |  " << sections[(size_t) selected].name << "  (" << (selected + 1) << " of " << (int) sections.size() << ")";
+    else
+        line << "  |  no parameters";
+    text (g, line, { 6.0f, 118.0f, displayWidth - 12.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+}
+
 
 //==============================================================================
 // MixerPage

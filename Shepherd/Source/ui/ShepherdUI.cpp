@@ -2444,7 +2444,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
     pushDisplay.setSessionGrid (pushSessionGrid, firstScene, selectedScene);
     pushDisplay.update (state(), showsClipsOnPushDisplay(), selectedTrack, knobInfo, upperRow,
                             noteMode && currentPushPage() == nullptr ? pushPadModeText() + (instrumentControlsActive() ? "  |  " + instrumentControlsText() : juce::String()) : juce::String(),
-                            lowerRow);
+                            lowerRow, currentPushPage() != nullptr ? currentPushPage()->getRegionsDrawnByPage() : 0);
     push.flush();
 }
 
@@ -2497,6 +2497,18 @@ void ShepherdUI::openPushPage (std::unique_ptr<PushPage> newPage)
     pushPages.push_back (std::move (newPage));
     pagePadPresses.clear();
     update();
+}
+
+void ShepherdUI::openDeviceUIPage (int track, const juce::String& effectUuid)
+{
+    // The track's devices (the chain, where Back goes), then the device's page on it
+    if (audioEngine == nullptr || ! DeviceUIPage::hasPage (*this, track, effectUuid))
+        return;
+    selectTrack (track);
+    auto devicePage = std::make_unique<DevicePage> (*this, track);
+    devicePage->selectSlot (effectUuid);
+    openPushPage (std::move (devicePage));
+    openPushPage (std::make_unique<DeviceUIPage> (*this, track, effectUuid));
 }
 
 void ShepherdUI::closePushPage (PushPage* pageToClose)
@@ -3350,7 +3362,11 @@ void ShepherdUI::showTrackMenu (int track)
                                && slot != nullptr && slot->instance != nullptr;
         menu.addItem ("Show plugin UI", hasPlugin, false, [this, track, slot]
         {
-            showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name);
+            // On the Push: its device page; on the screen: its own window
+            if (actingFromPush)
+                openDeviceUIPage (track, {});
+            else
+                showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name);
         });
     }
     {
@@ -4467,6 +4483,29 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
         pagePointer->showSourceMenu();
         currentPushPage()->upperRowPressed (1);
     }
+    else if (name == "deviceui" && audioEngine != nullptr)
+    {
+        // The device page of track 1's instrument plugin (e.g. with SHEPHERD_DEBUG_TRACK_PANEL=1 and
+        // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin>): once the plugin is loaded (tries for 15 s)
+        auto tries = std::make_shared<int> (0);
+        auto tryOpening = std::make_shared<std::function<void()>>();
+        *tryOpening = [safe = juce::Component::SafePointer<ShepherdUI> (this), tries, tryOpening]
+        {
+            if (safe == nullptr)
+                return;
+            if (DeviceUIPage::hasPage (*safe, 0, {}))
+            {
+                safe->closeSheet();
+                safe->openDeviceUIPage (0, {});
+                *tryOpening = nullptr;  // (it holds itself)
+            }
+            else if (++*tries < 30)
+                juce::Timer::callAfterDelay (500, *tryOpening);
+            else
+                *tryOpening = nullptr;
+        };
+        (*tryOpening)();
+    }
     else if (name == "device" && audioEngine != nullptr)
     {
         // Track 1 with the test synth, a filter and a compressor; the filter selected (with
@@ -4536,11 +4575,11 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes|grid: opens
+    // SHEPHERD_DEBUG_PUSH_PAGE=clipmenu|trackmenu|scene|confirm|device|deviceui|audioinput|mixer|setup[:<tab>]|text|browse|freesound|notes|grid: opens
     //                             that Push page (as if asked from the Push) after 1.5 s, for snapshots of the Push
     //                             display (device: track 1 with the test synth, a filter and a compressor; text: renaming
     //                             scene 2; freesound: searches "drum loop"; setup:Devices opens that tab; grid: the grid of clips; notes: the note
-    //                             pads, with the instrument's knobs)
+    //                             pads, with the instrument's knobs; deviceui: the device page of track 1's instrument plugin)
     const auto debugPushPage = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_PAGE", {});
     if (debugPushPage.isNotEmpty())
         juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ShepherdUI> (this), debugPushPage]

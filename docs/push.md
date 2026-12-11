@@ -217,7 +217,7 @@ and built-in effects draw their curve (filter, EQ, delay, reverb, drive, compres
 
 | On the Push | Does |
 |---|---|
-| Upper row | Selects a device (the instrument again: choose another instrument; + Add: add an effect) |
+| Upper row | Selects a device (a plugin again: its device page; another instrument again: choose another instrument; + Add: add an effect) |
 | Encoders | The device's parameters, 8 at a time (a master knob assigned to one is shown in brackets) |
 | Page left / right | The next or previous 8 parameters |
 | Left / Right | The previous or next device |
@@ -229,6 +229,14 @@ and built-in effects draw their curve (filter, EQ, delay, reverb, drive, compres
 | Add Device | Add an effect: the built-in ones and the effect plugins |
 
 The page follows the selected track: a track button shows that track's devices.
+
+### Device pages
+
+Pressing a plugin (the instrument or an effect) that is already selected opens its **device page**, and so does
+Show plugin UI in the track menu on the Push. Upper row button 1 is Back (to the chain; Device does the same). The
+other buttons and the lower row are the plugin's: the generic page shows the plugin's parameter groups (or pages of
+8 parameters) on them, and the encoders are the parameters of the one selected (Page left / right: more groups,
+Select + touch an encoder: assign a master knob). The page closes if the plugin is removed or replaced.
 
 For a MIDI device with a definition file, the encoders are its controls and Page left / right go through its pages,
 then on to the next section's: the line under the knobs names the section and the page.

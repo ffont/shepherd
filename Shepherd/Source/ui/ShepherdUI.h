@@ -155,6 +155,7 @@ class ShepherdUI : public juce::Component,
     // The Push's pages use the UI's functions (scenes, tracks, actions...)
     friend class ScenePage;
     friend class DevicePage;
+    friend class DeviceUIPage;
     friend class MixerPage;
     friend class SetupPage;
     friend class TextPage;
@@ -458,6 +459,8 @@ private:
     void endSessionPeek (bool stayInSession);
     void openPushPage (std::unique_ptr<PushPage> newPage);
     void closePushPage (PushPage* pageToClose);
+    /** The device page of a plugin of a track (its instrument: effectUuid empty), on the device chain. */
+    void openDeviceUIPage (int track, const juce::String& effectUuid);
     void closeAllPushPages();
     bool actingFromPush = false;
     /** A pad or button pressed with another held (Select, Duplicate, Convert, Undo, Delete, Stop, Shift...): true if

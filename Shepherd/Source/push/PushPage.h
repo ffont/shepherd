@@ -71,7 +71,12 @@ public:
     virtual bool getButtonColour (int /*cc*/, juce::Colour& /*colour*/) { return false; }
 
     // Display ---------------------------------------------------------------------------------------------------------
-    /** Draws the page on the 960x160 display, over the knobs (if any) and under the rows' labels. */
+    /** The parts of the display that the page draws itself (or of DisplayRegion), instead of Shepherd: the upper row's
+        labels, the body (the knobs) or the lower row's labels (or the track names). */
+    enum DisplayRegion { upperLabelsRegion = 1, bodyRegion = 2, lowerLabelsRegion = 4 };
+    virtual int getRegionsDrawnByPage() { return 0; }
+    /** Draws the page on the 960x160 display, over the knobs (if any) and under the rows' labels (unless the page
+        draws them, see getRegionsDrawnByPage). */
     virtual void draw (juce::Graphics& /*g*/) {}
     /** Whether the frames change by themselves (e.g. a playhead or meters). */
     virtual bool isAnimating() const { return false; }
@@ -86,6 +91,95 @@ namespace PushDrawing
     constexpr float partWidth = 120.0f;
     constexpr float displayWidth = 960.0f, displayHeight = 160.0f;
     constexpr float upperRowHeight = 18.0f, lowerRowTop = 140.0f;
+
+    /** The area of a part (0..7) of the display, between two heights. */
+    inline juce::Rectangle<float> part (int index, float top = 0.0f, float bottom = displayHeight)
+    {
+        return { partWidth * (float) index, top, partWidth, bottom - top };
+    }
+
+    /** An upper row button's label (as Shepherd's pages): a dark box, inverted (in its colour) if highlighted. The
+        area is a part's top row (see upperLabelArea). */
+    inline void upperLabel (juce::Graphics& g, juce::Rectangle<float> area, const PushButtonInfo& button)
+    {
+        if (button.label.isEmpty())
+            return;
+        area = area.reduced (2.0f, 0.0f).withHeight (juce::jmin (15.0f, area.getHeight()));
+        const bool coloured = button.colour.getSaturation() > 0.1f && button.colour.getBrightness() > 0.3f;
+        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : juce::Colour (0xff262626));
+        g.fillRect (area);
+        g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText (button.label, area, juce::Justification::centred, true);
+    }
+    inline juce::Rectangle<float> upperLabelArea (int index) { return part (index, 0.0f, upperRowHeight); }
+
+    /** A lower row button's label (as the track names): in its colour, inverted if highlighted. */
+    inline void lowerLabel (juce::Graphics& g, juce::Rectangle<float> area, const PushButtonInfo& button)
+    {
+        if (button.label.isEmpty())
+            return;
+        const auto colour = button.colour == ShepherdColours::black ? ShepherdColours::white : button.colour;
+        if (button.highlighted)
+        {
+            g.setColour (colour);
+            g.fillRect (area);
+        }
+        const float fontSize = std::round (area.getHeight() * 0.8f);
+        g.setColour (button.highlighted ? ShepherdColours::black : colour);
+        g.setFont (juce::Font (juce::FontOptions (fontSize)));
+        g.drawText (button.label, area.withTrimmedLeft (4.0f), juce::Justification::centredLeft, false);
+    }
+    inline juce::Rectangle<float> lowerLabelArea (int index) { return part (index, lowerRowTop, displayHeight); }
+
+    /** A knob as Shepherd's pages draw it, in an area as wide as a part (120) from the knob's top: its title, a round
+        knob or a bar (if it has a position) and its value. Other widths scale it. */
+    inline void knob (juce::Graphics& g, juce::Rectangle<float> area, const PushDisplay::KnobInfo& knob)
+    {
+        if (knob.title.isEmpty())
+            return;
+        juce::Graphics::ScopedSaveState saved (g);
+        const float scale = area.getWidth() / partWidth;
+        g.addTransform (juce::AffineTransform::scale (scale).translated (area.getX(), area.getY()));
+        g.setColour (ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (displayHeight / 12.0f)));
+        if (knob.round)
+        {
+            // The title, a round knob (an arc from 7 to 5 o'clock, lit up to the value) and the value under it
+            g.drawText (knob.title, juce::Rectangle<float> (3.0f, 4.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
+            // (the arc's gap is at the bottom: its centre a little lower than the middle, so it looks centred)
+            const juce::Point<float> centre (partWidth * 0.5f, 52.0f);
+            const float radius = 24.0f, start = -2.36f, end = 2.36f;
+            juce::Path track, lit;
+            track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, end, true);
+            g.setColour (ShepherdColours::control);
+            g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            if (knob.position >= 0.0f)
+            {
+                const float angle = start + (end - start) * juce::jlimit (0.0f, 1.0f, knob.position);
+                lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, angle, true);
+                g.setColour (knob.colour);
+                g.strokePath (lit, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 2.5f);
+            }
+            g.setColour (knob.colour);
+            g.setFont (juce::Font (juce::FontOptions (15.0f)));
+            g.drawText (knob.value, juce::Rectangle<float> (3.0f, 76.0f, partWidth - 6.0f, 18.0f), juce::Justification::centred, true);
+            return;
+        }
+        g.drawText (knob.title, juce::Rectangle<float> (3.0f, 6.0f, partWidth - 6.0f, 18.0f), juce::Justification::centredLeft, true);
+        g.setColour (knob.colour);
+        g.setFont (juce::Font (juce::FontOptions (displayHeight / 8.0f)));
+        g.drawText (knob.value, juce::Rectangle<float> (3.0f, 26.0f, partWidth - 6.0f, 24.0f), juce::Justification::centredLeft, true);
+        if (knob.position >= 0.0f)
+        {
+            const juce::Rectangle<float> bar (4.0f, 60.0f, partWidth - 8.0f, 6.0f);
+            g.setColour (ShepherdColours::control);
+            g.fillRect (bar);
+            g.setColour (knob.colour);
+            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, knob.position)));
+        }
+    }
 
     inline void text (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, float size, juce::Colour colour,
                       juce::Justification justification = juce::Justification::centredLeft, bool bold = false)
