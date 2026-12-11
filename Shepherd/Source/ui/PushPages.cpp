@@ -910,6 +910,8 @@ void DevicePage::draw (juce::Graphics& g)
 //==============================================================================
 // DeviceUIPage
 
+namespace pu = shepherd::pushui;
+
 bool DeviceUIPage::hasPage (ShepherdUI& ui, int track, const juce::String& effectUuid)
 {
     if (ui.audioEngine == nullptr)
@@ -933,8 +935,30 @@ DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::St
         const auto pluginSlot = effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track) : ui.audioEngine->getEffectPluginSlot (track, effectUuid);
         slot = pluginSlot;
         instance = pluginSlot != nullptr ? pluginSlot->instance.get() : nullptr;
+        // The plugin's own page, if it has one: opened now, its first frame asked in update()
+        connection = PushUIConnection::connect (pluginSlot);
+        if (connection != nullptr)
+        {
+            send (pu::MessageType::open, pu::Object().set (pu::fVersion, (int) pu::protocolVersion).set (pu::fWidth, pu::displayWidth).set (pu::fHeight, pu::displayHeight)
+                                             .set (pu::fStyle, PushUIDisplayList::makeStyle (ShepherdColours::trackColour (track)).toObject())
+                                             .set (pu::fHostName, "Shepherd"));
+            if (! opened)
+                connection.reset();  // No page after all: the generic one
+        }
     }
     buildSections();
+}
+
+DeviceUIPage::~DeviceUIPage()
+{
+    if (connection != nullptr && opened)
+        send (pu::MessageType::close);
+}
+
+void DeviceUIPage::stopPage()
+{
+    connection.reset();
+    opened = false;
 }
 
 void DeviceUIPage::buildSections()
@@ -1007,8 +1031,147 @@ void DeviceUIPage::update()
     const bool stillThere = pluginSlot != nullptr && current == pluginSlot && pluginSlot->instance.get() == instance && instance != nullptr
                             && (! effectUuid.isEmpty() || TrackControllers::sourceOf (*ui.audioEngine, track) == "plugin")
                             && track < (int) ShepherdModel::getTracks (ui.state()).size() && ui.selectedTrack == track;
-    if (! stillThere && close)
-        close();
+    if (! stillThere)
+    {
+        stopPage();
+        if (close)
+            close();
+        return;
+    }
+    // The plugin's page: a frame (if it changed) at its frame rate
+    if (connection != nullptr && opened && ! connection->isWaiting())
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        const int frameRate = displayList.hasFrame() ? displayList.getLayout().frameRate : 30;
+        if (now - lastFrameRequest >= 1.0 / (double) frameRate - 0.005)
+        {
+            lastFrameRequest = now;
+            send (pu::MessageType::requestFrame, pu::Object().set (pu::fRevision, (int64_t) displayList.getRevision()));
+        }
+    }
+}
+
+void DeviceUIPage::send (pu::MessageType type, pu::Object object)
+{
+    if (connection == nullptr)
+        return;
+    if (! connection->send (pu::makeMessage (type, std::move (object)), [this] (const pu::Message& answer) { handleAnswer (answer); }))
+        stopPage();  // (the plugin doesn't answer any more)
+}
+
+void DeviceUIPage::handleAnswer (const pu::Message& answer)
+{
+    switch (answer.type)
+    {
+        case pu::MessageType::hello:
+            opened = true;
+            break;
+        case pu::MessageType::frame:
+            displayList.applyFrame (answer.object);
+            lastFrameChange = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            break;
+        default:
+            break;
+    }
+    if (const auto requests = answer.object.getList (pu::fRequests); ! requests.empty())
+    {
+        // Later (not while a message is being answered), as if asked from the Push
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (&ui), page = this, requests]
+        {
+            if (safe == nullptr)
+                return;
+            for (const auto& p : safe->pushPages)
+                if (p.get() == page)
+                    return page->handleRequests (requests);
+        });
+    }
+}
+
+void DeviceUIPage::handleRequests (const pu::List& requests)
+{
+    const juce::ScopedValueSetter<bool> fromPush (ui.actingFromPush, true);
+    for (const auto& item : requests)
+    {
+        const auto& r = item.getObject();
+        const int requestId = (int) r.getInt (pu::fRequestId);
+        switch ((pu::Request) r.getInt (pu::fCommand))
+        {
+            case pu::Request::notify:
+                ui.notify (juce::String (r.getString (pu::fText)));
+                break;
+            case pu::Request::confirm:
+                ui.askConfirmation (instance != nullptr ? instance->getName() : juce::String(),
+                                    juce::String (r.getString (pu::fText)), juce::String (r.getString (pu::fLabel)),
+                                    [this, requestId, uiPointer = &ui]
+                                    {
+                                        for (const auto& p : uiPointer->pushPages)
+                                            if (p.get() == this)
+                                                return sendResult (requestId, false, 0, {});
+                                    });
+                break;
+            case pu::Request::textEntry:
+            {
+                juce::StringArray suggestions;
+                for (const auto& suggestion : r.getList (pu::fLists))
+                    suggestions.add (juce::String (suggestion.getString()));
+                ui.askText (juce::String (r.getString (pu::fTitle)), juce::String (r.getString (pu::fText)), suggestions,
+                            [this, requestId, uiPointer = &ui] (const juce::String& text)
+                            {
+                                for (const auto& p : uiPointer->pushPages)
+                                    if (p.get() == this)
+                                        return sendResult (requestId, false, 0, text);
+                            });
+                break;
+            }
+            case pu::Request::menu:
+            {
+                std::function<MenuModel (const pu::List&)> makeMenu = [&] (const pu::List& items)
+                {
+                    MenuModel menu;
+                    for (const auto& entry : items)
+                    {
+                        const auto& o = entry.getObject();
+                        const auto label = juce::String (o.getString (pu::fLabel));
+                        const auto submenu = o.getList (pu::fLists);
+                        if (o.getBool (pu::fHeader))
+                            menu.addSectionHeader (label);
+                        else if (! submenu.empty())
+                            menu.addSubMenu (label, makeMenu (submenu));
+                        else
+                            menu.addItem (label, true, o.getBool (pu::fChecked), [this, requestId, id = (int) o.getInt (pu::fId), uiPointer = &ui]
+                            {
+                                for (const auto& p : uiPointer->pushPages)
+                                    if (p.get() == this)
+                                        return sendResult (requestId, false, id, {});
+                            });
+                    }
+                    return menu;
+                };
+                auto menu = makeMenu (r.getList (pu::fLists));
+                if (const auto title = juce::String (r.getString (pu::fTitle)); title.isNotEmpty())
+                {
+                    MenuModel titled;
+                    titled.addSectionHeader (title);
+                    for (const auto& i : menu.items)
+                        titled.items.push_back (i);
+                    menu = titled;
+                }
+                ui.openPushPage (std::make_unique<MenuPage> (menu));
+                break;
+            }
+        }
+    }
+}
+
+void DeviceUIPage::sendResult (int requestId, bool cancelled, int index, const juce::String& text)
+{
+    send (pu::MessageType::result, pu::Object().set (pu::fRequestId, requestId).set (pu::fCancelled, cancelled).set (pu::fIndex, index).set (pu::fText, text.toStdString()));
+}
+
+uint32_t DeviceUIPage::modifiers() const
+{
+    return (ui.push.isButtonPressed (Push2::shift) ? pu::modShift : 0u) | (ui.push.isButtonPressed (Push2::select) ? pu::modSelect : 0u)
+           | (ui.push.isButtonPressed (Push2::deleteButton) ? pu::modDelete : 0u);
 }
 
 juce::String DeviceUIPage::controllerFor (int parameter) const
@@ -1018,7 +1181,14 @@ juce::String DeviceUIPage::controllerFor (int parameter) const
 
 juce::StringArray DeviceUIPage::getControllers()
 {
+    // The controller of each knob ("" for the plugin page's knobs without a parameter)
     juce::StringArray controllers;
+    if (isCustom())
+    {
+        for (const auto& knob : displayList.getLayout().knobs)
+            controllers.add (knob.parameter >= 0 ? controllerFor (knob.parameter) : juce::String());
+        return controllers;
+    }
     if (juce::isPositiveAndBelow (selected, (int) sections.size()))
         for (int parameter : sections[(size_t) selected].parameters)
             controllers.add (controllerFor (parameter));
@@ -1034,12 +1204,23 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
     const auto colour = ShepherdColours::trackColour (track);
     for (int k = 0; k < juce::jmin (8, controllers.size()); ++k)
     {
+        const pu::Knob* declared = isCustom() ? &displayList.getLayout().knobs[k] : nullptr;
+        if (controllers[k].isEmpty())
+        {
+            // A knob of the plugin's page
+            if (declared != nullptr && ! declared->title.empty())
+                knobs[(size_t) k] = { juce::String (declared->title), juce::String (declared->valueText),
+                                      PushUIDisplayList::resolve (declared->colour, colour, colour), declared->value, declared->round };
+            continue;
+        }
         const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[k]);
         if (! info.valid)
             continue;
         const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
-        knobs[(size_t) k] = { info.name.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
-                              info.valueText, colour, info.value, true };
+        const auto title = declared != nullptr && ! declared->title.empty() ? juce::String (declared->title) : info.name.toUpperCase().substring (0, 14);
+        knobs[(size_t) k] = { title + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()), info.valueText,
+                              declared != nullptr ? PushUIDisplayList::resolve (declared->colour, colour, colour) : colour, info.value,
+                              declared == nullptr || declared->round };
     }
     return knobs;
 }
@@ -1047,18 +1228,40 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
 void DeviceUIPage::knobIncrement (int knob, int increment)
 {
     const auto controllers = getControllers();
-    if (ui.audioEngine != nullptr && juce::isPositiveAndBelow (knob, controllers.size()))
+    if (ui.audioEngine == nullptr || ! juce::isPositiveAndBelow (knob, controllers.size()))
+        return;
+    if (controllers[knob].isNotEmpty())
         DevicePage::incrementController (ui, track, controllers[knob], increment);
+    else if (isCustom())
+        send (pu::MessageType::knob, pu::Object().set (pu::fIndex, knob).set (pu::fIncrement, increment).set (pu::fModifiers, modifiers()));
 }
 
 void DeviceUIPage::knobTouched (int knob, bool touched)
 {
+    if (isCustom())
+        send (pu::MessageType::knobTouch, pu::Object().set (pu::fIndex, knob).set (pu::fTouched, touched));
     // Select + touch: assign the parameter to a master knob
     if (! touched || ! ui.push.isButtonPressed (Push2::select) || ui.audioEngine == nullptr)
         return;
     const auto controllers = getControllers();
-    if (juce::isPositiveAndBelow (knob, controllers.size()))
+    if (juce::isPositiveAndBelow (knob, controllers.size()) && controllers[knob].isNotEmpty())
         DevicePage::showAssignMenu (ui, track, controllers[knob]);
+}
+
+bool DeviceUIPage::jogIncrement (int increment)
+{
+    if (! isCustom() || ! displayList.getLayout().usesJog)
+        return false;
+    send (pu::MessageType::jog, pu::Object().set (pu::fIncrement, increment));
+    return true;
+}
+
+namespace
+{
+    PushButtonInfo buttonInfo (const pu::Button& b, juce::Colour trackColour)
+    {
+        return { juce::String (b.label), PushUIDisplayList::resolve (b.colour, trackColour, ShepherdColours::black), b.pulse, b.highlighted };
+    }
 }
 
 std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
@@ -1066,6 +1269,12 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
     std::array<PushButtonInfo, 8> row;
     row[0] = { "< Back", ShepherdColours::white };
     const auto colour = ShepherdColours::trackColour (track);
+    if (isCustom())
+    {
+        for (int i = 0; i < 7; ++i)
+            row[(size_t) i + 1] = buttonInfo (displayList.getLayout().upperRow[i], colour);
+        return row;
+    }
     for (int i = 0; i < 7; ++i)
     {
         const int section = firstShown + i;
@@ -1083,6 +1292,11 @@ void DeviceUIPage::upperRowPressed (int index)
             close();
         return;
     }
+    if (isCustom())
+    {
+        send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowUpper).set (pu::fIndex, index - 1).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
+        return;
+    }
     if (juce::isPositiveAndBelow (firstShown + index - 1, (int) sections.size()))
         selected = firstShown + index - 1;
 }
@@ -1091,6 +1305,12 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
 {
     std::array<PushButtonInfo, 8> row;
     const auto colour = ShepherdColours::trackColour (track);
+    if (isCustom())
+    {
+        for (int i = 0; i < 8; ++i)
+            row[(size_t) i] = buttonInfo (displayList.getLayout().lowerRow[i], colour);
+        return row;
+    }
     for (int i = 0; i < 8; ++i)
     {
         const int section = firstShown + 7 + i;
@@ -1102,8 +1322,29 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
 
 void DeviceUIPage::lowerRowPressed (int index)
 {
+    if (isCustom())
+    {
+        send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowLower).set (pu::fIndex, index).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
+        return;
+    }
     if (juce::isPositiveAndBelow (firstShown + 7 + index, (int) sections.size()))
         selected = firstShown + 7 + index;
+}
+
+std::array<std::array<BottomSheet::PadLed, 8>, 8> DeviceUIPage::getPads()
+{
+    std::array<std::array<BottomSheet::PadLed, 8>, 8> pads {};
+    const auto colour = ShepherdColours::trackColour (track);
+    for (int row = 0; row < 8; ++row)
+        for (int column = 0; column < 8; ++column)
+            pads[(size_t) row][(size_t) column].colour = PushUIDisplayList::resolve (displayList.getLayout().pads[row * 8 + column], colour, ShepherdColours::black);
+    return pads;
+}
+
+void DeviceUIPage::padPressed (int column, int row, int velocity, bool longPress)
+{
+    if (! longPress)
+        send (pu::MessageType::pad, pu::Object().set (pu::fColumn, column).set (pu::fRow, row).set (pu::fVelocity, velocity).set (pu::fPressed, true));
 }
 
 void DeviceUIPage::selectSection (int section)
@@ -1123,8 +1364,21 @@ bool DeviceUIPage::buttonPressed (int cc, bool /*shift*/)
             return true;
         case Push2::pageLeft:
         case Push2::pageRight:
+            if (isCustom())
+            {
+                if (! displayList.getLayout().usesPageButtons)
+                    return false;
+                send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) (cc == Push2::pageLeft ? pu::rowPageLeft : pu::rowPageRight)).set (pu::fIndex, 0)
+                                                   .set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
+                return true;
+            }
             // More sections (the rows show 15)
             selectSection (cc == Push2::pageRight ? juce::jmin ((int) sections.size() - 1, firstShown + sectionsShown) : juce::jmax (0, firstShown - sectionsShown));
+            return true;
+        case Push2::jogPress:
+            if (! isCustom() || ! displayList.getLayout().usesJog)
+                return false;
+            send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowJogPress).set (pu::fIndex, 0).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
             return true;
         default:
             return false;
@@ -1135,7 +1389,8 @@ bool DeviceUIPage::getButtonColour (int cc, juce::Colour& colour)
 {
     if (cc == Push2::pageLeft || cc == Push2::pageRight)
     {
-        const bool more = cc == Push2::pageRight ? firstShown + sectionsShown < (int) sections.size() : firstShown > 0;
+        const bool more = isCustom() ? displayList.getLayout().usesPageButtons
+                        : cc == Push2::pageRight ? firstShown + sectionsShown < (int) sections.size() : firstShown > 0;
         colour = more ? ShepherdColours::white : ShepherdColours::black;
         return true;
     }
@@ -1147,8 +1402,26 @@ bool DeviceUIPage::getButtonColour (int cc, juce::Colour& colour)
     return false;
 }
 
+bool DeviceUIPage::isAnimating() const
+{
+    // While the plugin's page sends new frames
+    return isCustom() && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastFrameChange < 0.25;
+}
+
 void DeviceUIPage::draw (juce::Graphics& g)
 {
+    if (isCustom())
+    {
+        // The plugin's drawing, then Back over it (always Shepherd's)
+        displayList.draw (g, ShepherdColours::trackColour (track));
+        if ((displayList.getLayout().regions & pu::regionUpperLabels) != 0)
+        {
+            g.setColour (ShepherdColours::black);
+            g.fillRect (upperLabelArea (0));
+            upperLabel (g, upperLabelArea (0), getUpperRow()[0]);
+        }
+        return;
+    }
     // The plugin's name and the section shown, under the knobs
     const auto name = instance != nullptr ? instance->getName() : juce::String ("Plugin");
     juce::String line = name;

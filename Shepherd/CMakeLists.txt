@@ -100,7 +100,9 @@ target_sources(Shepherd PRIVATE
     Source/push/Push2Hardware.cpp
     Source/push/Push2Usb.cpp
     Source/push/Push2DisplayRenderer.cpp
-    Source/push/Push2SimulatorWindow.cpp)
+    Source/push/Push2SimulatorWindow.cpp
+    Source/push/pushui/PushUIDisplayList.cpp
+    Source/push/pushui/PushUIConnection.cpp)
 
 # The Push 2 simulator page (macOS, View menu)
 juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html Resources/freesound_logo.svg Resources/rita_aurora_hens.png)

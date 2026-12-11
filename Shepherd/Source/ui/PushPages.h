@@ -38,6 +38,8 @@
 
 #include <JuceHeader.h>
 #include "push/PushPage.h"
+#include "push/pushui/PushUIConnection.h"
+#include "push/pushui/PushUIDisplayList.h"
 #include "FreesoundClient.h"
 
 class ShepherdUI;
@@ -225,22 +227,31 @@ class DeviceUIPage : public PushPage
 {
 public:
     DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::String& effectUuidToShow);
+    ~DeviceUIPage() override;
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTouched (int knob, bool touched) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
-    bool usesLowerRow() const override { return true; }
+    bool usesLowerRow() const override { return ! isCustom() || displayList.getLayout().usesLowerRow; }
     std::array<PushButtonInfo, 8> getLowerRow() override;
     void lowerRowPressed (int index) override;
+    bool usesPads() const override { return isCustom() && displayList.getLayout().usesPads; }
+    std::array<std::array<BottomSheet::PadLed, 8>, 8> getPads() override;
+    void padPressed (int column, int row, int velocity, bool longPress) override;
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
+    int getRegionsDrawnByPage() override { return isCustom() ? (int) displayList.getLayout().regions : 0; }
     void draw (juce::Graphics& g) override;
+    bool isAnimating() const override;
     void update() override;
 
     /** Whether a slot of the chain is a plugin (it has a device page). */
     static bool hasPage (ShepherdUI& ui, int track, const juce::String& effectUuid);
+    /** Whether it shows the plugin's own page (otherwise the generic one). */
+    bool isCustom() const { return connection != nullptr && displayList.hasFrame(); }
 
 private:
     struct Section
@@ -253,6 +264,14 @@ private:
     juce::StringArray getControllers();
     void selectSection (int section);  // Of all, scrolling the rows to show it
 
+    // The plugin's own page (PushUIProtocol.h)
+    void send (shepherd::pushui::MessageType type, shepherd::pushui::Object object = {});
+    void handleAnswer (const shepherd::pushui::Message& answer);
+    void handleRequests (const shepherd::pushui::List& requests);
+    void sendResult (int requestId, bool cancelled, int index, const juce::String& text);
+    uint32_t modifiers() const;
+    void stopPage();  // The plugin is gone: no more messages
+
     static constexpr int sectionsShown = 15;  // Upper row 2..8, lower row 1..8
     ShepherdUI& ui;
     int track;
@@ -261,6 +280,11 @@ private:
     juce::AudioPluginInstance* instance = nullptr;  // (to know if the slot's plugin changed)
     std::vector<Section> sections;
     int selected = 0, firstShown = 0;
+
+    std::unique_ptr<PushUIConnection> connection;
+    PushUIDisplayList displayList;
+    bool opened = false;
+    double lastFrameRequest = 0.0, lastFrameChange = 0.0;
 };
 
 

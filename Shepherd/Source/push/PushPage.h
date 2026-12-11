@@ -181,6 +181,80 @@ namespace PushDrawing
         }
     }
 
+    /** A slider: a bar (horizontal or vertical) lit up to the value (bipolar: from the middle), with an optional
+        label above it (or left of it) and a value text. */
+    inline void slider (juce::Graphics& g, juce::Rectangle<float> area, float value, bool vertical, juce::Colour colour,
+                        bool bipolar = false, const juce::String& label = {}, const juce::String& valueText = {})
+    {
+        value = juce::jlimit (0.0f, 1.0f, value);
+        auto bar = area;
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        if (vertical)
+        {
+            if (label.isNotEmpty())
+            {
+                g.setColour (ShepherdColours::white);
+                g.drawText (label, bar.removeFromTop (15.0f), juce::Justification::centred, true);
+            }
+            if (valueText.isNotEmpty())
+            {
+                g.setColour (colour);
+                g.drawText (valueText, bar.removeFromBottom (15.0f), juce::Justification::centred, true);
+            }
+            bar = bar.withSizeKeepingCentre (juce::jmin (10.0f, bar.getWidth()), bar.getHeight());
+            g.setColour (ShepherdColours::control);
+            g.fillRect (bar);
+            g.setColour (colour);
+            const float from = bipolar ? 0.5f : 0.0f;
+            const float y1 = bar.getBottom() - bar.getHeight() * juce::jmax (from, value), y2 = bar.getBottom() - bar.getHeight() * juce::jmin (from, value);
+            g.fillRect (bar.getX(), y1, bar.getWidth(), juce::jmax (1.0f, y2 - y1));
+            return;
+        }
+        if (label.isNotEmpty() || valueText.isNotEmpty())
+        {
+            auto top = bar.removeFromTop (juce::jmin (16.0f, bar.getHeight() * 0.5f));
+            g.setColour (ShepherdColours::white);
+            g.drawText (label, top, juce::Justification::centredLeft, true);
+            g.setColour (colour);
+            g.drawText (valueText, top, juce::Justification::centredRight, true);
+        }
+        bar = bar.withSizeKeepingCentre (bar.getWidth(), juce::jmin (6.0f, bar.getHeight()));
+        g.setColour (ShepherdColours::control);
+        g.fillRect (bar);
+        g.setColour (colour);
+        const float from = bipolar ? 0.5f : 0.0f;
+        const float x1 = bar.getX() + bar.getWidth() * juce::jmin (from, value), x2 = bar.getX() + bar.getWidth() * juce::jmax (from, value);
+        g.fillRect (x1, bar.getY(), juce::jmax (1.0f, x2 - x1), bar.getHeight());
+    }
+
+    /** A level meter (0..1): green, then yellow and red near the top. */
+    inline void meter (juce::Graphics& g, juce::Rectangle<float> area, float level, bool vertical = true)
+    {
+        level = juce::jlimit (0.0f, 1.0f, level);
+        g.setColour (ShepherdColours::control);
+        g.fillRect (area);
+        const auto colour = level > 0.9f ? ShepherdColours::red : level > 0.7f ? ShepherdColours::yellow : ShepherdColours::green;
+        g.setColour (colour);
+        if (vertical)
+            g.fillRect (area.withTop (area.getBottom() - area.getHeight() * level));
+        else
+            g.fillRect (area.withWidth (area.getWidth() * level));
+    }
+
+    /** A row of a list: selected rows inverted, checked ones green with a mark, headers dim. */
+    inline void listRow (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& label, bool selected, bool checked = false, bool header = false)
+    {
+        if (selected)
+        {
+            g.setColour (ShepherdColours::white);
+            g.fillRect (area);
+        }
+        const float size = juce::jmin (14.0f, area.getHeight() * 0.8f);
+        g.setColour (selected ? ShepherdColours::black : header ? ShepherdColours::grayLight : checked ? ShepherdColours::green : ShepherdColours::white);
+        g.setFont (juce::Font (juce::FontOptions (size, header ? juce::Font::bold : juce::Font::plain)));
+        g.drawText ((checked ? "* " : "") + label, area.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+    }
+
     inline void text (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, float size, juce::Colour colour,
                       juce::Justification justification = juce::Justification::centredLeft, bool bold = false)
     {
