@@ -31,8 +31,11 @@ public:
     uint32_t getRevision() const { return revision; }
     const shepherd::pushui::Layout& getLayout() const { return layout; }
 
-    /** Draws the display list. trackColour: the colour of colour 0 and of roleTrack. */
-    void draw (juce::Graphics& g, juce::Colour trackColour) const;
+    /** Draws the display list. trackColour: the colour of colour 0 and of roleTrack. drawList: draws a list or tile
+        grid of the layout (by its id), where the display list has it. */
+    void draw (juce::Graphics& g, juce::Colour trackColour, const std::function<void (juce::Graphics&, int)>& drawList = nullptr) const;
+    /** An image the plugin sent (an invalid image if there is none with that id). */
+    juce::Image getImage (int64_t id) const { const auto it = images.find (id); return it != images.end() ? it->second : juce::Image(); }
 
     /** A colour of the protocol (ARGB or a style role). */
     static juce::Colour resolve (uint32_t colour, juce::Colour trackColour, juce::Colour fallback = juce::Colours::white);

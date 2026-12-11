@@ -271,6 +271,13 @@ private:
     void sendResult (int requestId, bool cancelled, int index, const juce::String& text);
     uint32_t modifiers() const;
     void stopPage();  // The plugin is gone: no more messages
+    // Its lists and tile grids (Shepherd scrolls them and keeps their selection)
+    struct ListState { int selected = 0, declared = -1, first = 0, accumulated = 0; };
+    const shepherd::pushui::ListDeclaration* findList (int encoder) const;  // Scrolled by an encoder (-1: the jog wheel)
+    void scrollList (const shepherd::pushui::ListDeclaration& list, int increment);
+    void updateLists();  // After a frame: the page's selections, the lists gone
+    void drawList (juce::Graphics& g, int id);
+    std::map<int, ListState> lists;
 
     static constexpr int sectionsShown = 15;  // Upper row 2..8, lower row 1..8
     ShepherdUI& ui;

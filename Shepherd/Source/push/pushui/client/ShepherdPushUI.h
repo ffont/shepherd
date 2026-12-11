@@ -284,6 +284,16 @@ private:
         return it->second;
     }
 
+public:
+    /** An image's id (sent to Shepherd if it doesn't have it), e.g. for the tiles of a tile grid. */
+    int registerImage (const juce::Image& image)
+    {
+        const int id = idForImage (image);
+        output.usedImages.insert (id);
+        return id;
+    }
+
+private:
     int idForImage (const juce::Image& image)
     {
         // By its content (an FNV-1a hash of its pixels and size)
@@ -389,6 +399,16 @@ public:
     {
         context.addCommand (with (area, Object().set (fCommand, (int) Command::meter)).set (fLevel, level).set (fVertical, vertical));
     }
+    /** The id of an image for the tiles of a tile grid (ListItem::image). */
+    int imageId (const juce::Image& image) { return context.registerImage (image); }
+
+    /** Where a list or tile grid of the layout (Layout::lists, by its id) is drawn, by Shepherd (scrolled to its
+        selection). */
+    void list (int id)
+    {
+        context.addCommand (Object().set (fCommand, (int) Command::list).set (fId, id));
+    }
+
     /** A row of a list, as Shepherd's menus. */
     void listRow (juce::Rectangle<float> area, const juce::String& t, bool selected, bool checked = false, bool header = false)
     {

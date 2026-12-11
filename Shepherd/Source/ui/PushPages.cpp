@@ -1069,6 +1069,7 @@ void DeviceUIPage::handleAnswer (const pu::Message& answer)
         case pu::MessageType::frame:
             displayList.applyFrame (answer.object);
             lastFrameChange = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            updateLists();
             break;
         default:
             break;
@@ -1230,7 +1231,9 @@ void DeviceUIPage::knobIncrement (int knob, int increment)
     const auto controllers = getControllers();
     if (ui.audioEngine == nullptr || ! juce::isPositiveAndBelow (knob, controllers.size()))
         return;
-    if (controllers[knob].isNotEmpty())
+    if (const auto* list = isCustom() ? findList (knob) : nullptr)
+        scrollList (*list, increment);
+    else if (controllers[knob].isNotEmpty())
         DevicePage::incrementController (ui, track, controllers[knob], increment);
     else if (isCustom())
         send (pu::MessageType::knob, pu::Object().set (pu::fIndex, knob).set (pu::fIncrement, increment).set (pu::fModifiers, modifiers()));
@@ -1250,6 +1253,11 @@ void DeviceUIPage::knobTouched (int knob, bool touched)
 
 bool DeviceUIPage::jogIncrement (int increment)
 {
+    if (const auto* list = isCustom() ? findList (-1) : nullptr)
+    {
+        scrollList (*list, increment);
+        return true;
+    }
     if (! isCustom() || ! displayList.getLayout().usesJog)
         return false;
     send (pu::MessageType::jog, pu::Object().set (pu::fIncrement, increment));
@@ -1376,6 +1384,12 @@ bool DeviceUIPage::buttonPressed (int cc, bool /*shift*/)
             selectSection (cc == Push2::pageRight ? juce::jmin ((int) sections.size() - 1, firstShown + sectionsShown) : juce::jmax (0, firstShown - sectionsShown));
             return true;
         case Push2::jogPress:
+            if (const auto* list = isCustom() ? findList (-1) : nullptr)
+            {
+                // Pressing the list's item
+                send (pu::MessageType::listEvent, pu::Object().set (pu::fListId, list->id).set (pu::fIndex, lists[list->id].selected).set (pu::fPressed, true));
+                return true;
+            }
             if (! isCustom() || ! displayList.getLayout().usesJog)
                 return false;
             send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowJogPress).set (pu::fIndex, 0).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
@@ -1402,6 +1416,118 @@ bool DeviceUIPage::getButtonColour (int cc, juce::Colour& colour)
     return false;
 }
 
+const pu::ListDeclaration* DeviceUIPage::findList (int encoder) const
+{
+    for (const auto& list : displayList.getLayout().lists)
+        if (list.encoder == encoder)
+            return &list;
+    return nullptr;
+}
+
+void DeviceUIPage::updateLists()
+{
+    // The page's selection when it changes (or the list is new); lists gone are forgotten
+    std::map<int, ListState> updated;
+    for (const auto& list : displayList.getLayout().lists)
+    {
+        auto state = lists.count (list.id) > 0 ? lists[list.id] : ListState();
+        if (list.selected != state.declared)
+        {
+            state.declared = list.selected;
+            state.selected = list.selected;
+        }
+        state.selected = juce::jlimit (0, juce::jmax (0, (int) list.items.size() - 1), state.selected);
+        updated[list.id] = state;
+    }
+    lists = updated;
+}
+
+void DeviceUIPage::scrollList (const pu::ListDeclaration& list, int increment)
+{
+    // An item every 2 ticks of an encoder (Shift: every tick), every tick of the jog wheel; headers are skipped
+    auto& state = lists[list.id];
+    const bool jog = list.encoder < 0;
+    state.accumulated += increment;
+    const int ticksPerItem = jog || ui.push.isButtonPressed (Push2::shift) ? 1 : 2;
+    int steps = state.accumulated / ticksPerItem;
+    state.accumulated -= steps * ticksPerItem;
+    if (steps == 0 || list.items.empty())
+        return;
+    int index = state.selected;
+    const int direction = steps > 0 ? 1 : -1;
+    for (int s = 0; s < std::abs (steps); ++s)
+    {
+        int next = index + direction;
+        while (juce::isPositiveAndBelow (next, (int) list.items.size()) && list.items[(size_t) next].header)
+            next += direction;
+        if (! juce::isPositiveAndBelow (next, (int) list.items.size()))
+            break;
+        index = next;
+    }
+    if (index == state.selected)
+        return;
+    state.selected = index;
+    send (pu::MessageType::listEvent, pu::Object().set (pu::fListId, list.id).set (pu::fIndex, index).set (pu::fPressed, false));
+}
+
+void DeviceUIPage::drawList (juce::Graphics& g, int id)
+{
+    const pu::ListDeclaration* list = nullptr;
+    for (const auto& l : displayList.getLayout().lists)
+        if (l.id == id)
+            list = &l;
+    if (list == nullptr)
+        return;
+    auto& state = lists[id];
+    const juce::Rectangle<float> area (list->x, list->y, list->width, list->height);
+    g.reduceClipRegion (area.getSmallestIntegerContainer());
+    const auto colour = ShepherdColours::trackColour (track);
+    const float rowHeight = juce::jmax (8.0f, list->rowHeight);
+    const int columns = juce::jmax (1, list->columns);
+    const int visibleRows = juce::jmax (1, (int) (area.getHeight() / rowHeight));
+    // Scrolled so that the selection is visible (a row of margin when there is more)
+    const int selectedRow = state.selected / columns;
+    if (selectedRow < state.first + (state.first > 0 ? 1 : 0))
+        state.first = juce::jmax (0, selectedRow - 1);
+    const int numRows = ((int) list->items.size() + columns - 1) / columns;
+    if (selectedRow >= state.first + visibleRows - (selectedRow < numRows - 1 ? 1 : 0))
+        state.first = juce::jmin (juce::jmax (0, numRows - visibleRows), selectedRow - visibleRows + (selectedRow < numRows - 1 ? 2 : 1));
+    state.first = juce::jlimit (0, juce::jmax (0, numRows - visibleRows), state.first);
+    for (int row = 0; row < visibleRows + 1; ++row)
+        for (int column = 0; column < columns; ++column)
+        {
+            const int index = (state.first + row) * columns + column;
+            if (! juce::isPositiveAndBelow (index, (int) list->items.size()))
+                continue;
+            const auto& item = list->items[(size_t) index];
+            const bool isSelected = index == state.selected;
+            if (list->columns == 0)
+            {
+                listRow (g, { area.getX(), area.getY() + rowHeight * (float) row, area.getWidth(), rowHeight }, juce::String (item.label), isSelected, item.checked, item.header);
+                continue;
+            }
+            // A tile: its colour (or picture), its label, the selected one framed
+            const float tileWidth = area.getWidth() / (float) columns;
+            const auto tile = juce::Rectangle<float> (area.getX() + tileWidth * (float) column, area.getY() + rowHeight * (float) row, tileWidth, rowHeight).reduced (2.0f);
+            const auto tileColour = PushUIDisplayList::resolve (item.colour, colour, colour);
+            if (const auto image = item.image > 0 ? displayList.getImage (item.image) : juce::Image(); image.isValid())
+                g.drawImage (image, tile, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+            else
+            {
+                g.setColour (ShepherdColours::darker1 (tileColour));
+                g.fillRect (tile);
+            }
+            if (item.label.size() > 0)
+                text (g, juce::String (item.label), tile.reduced (3.0f, 0.0f), juce::jmin (12.0f, tile.getHeight() * 0.6f),
+                      ShepherdColours::white, juce::Justification::centredLeft);
+            if (isSelected)
+            {
+                g.setColour (ShepherdColours::white);
+                g.drawRect (tile.expanded (1.0f), 2.0f);
+            }
+        }
+}
+
 bool DeviceUIPage::isAnimating() const
 {
     // While the plugin's page sends new frames
@@ -1413,7 +1539,7 @@ void DeviceUIPage::draw (juce::Graphics& g)
     if (isCustom())
     {
         // The plugin's drawing, then Back over it (always Shepherd's)
-        displayList.draw (g, ShepherdColours::trackColour (track));
+        displayList.draw (g, ShepherdColours::trackColour (track), [this] (juce::Graphics& listGraphics, int id) { drawList (listGraphics, id); });
         if ((displayList.getLayout().regions & pu::regionUpperLabels) != 0)
         {
             g.setColour (ShepherdColours::black);

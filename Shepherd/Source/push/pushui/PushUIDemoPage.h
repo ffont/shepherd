@@ -12,7 +12,8 @@
     demo: knobs 1-4 are the plugin's first parameters, 5-8 the page's own
     values; upper row buttons choose a mode, the lower row's first button
     shows a menu, the second asks for a text, the third a confirmation.
-    demo-drawn: the same, drawn by the page (a list scrolled by knob 8).
+    demo-drawn: the same, drawn by the page, with a list (scrolled by knob 8)
+    and a tile grid (the jog wheel), both kept by Shepherd.
 
   ==============================================================================
 */
@@ -53,6 +54,28 @@ public:
         layout.lowerRow[7] = { textValue.toStdString(), 0xff00b294u, false, false };
         layout.usesLowerRow = true;
         layout.regions = drawn ? (regionUpperLabels | regionBody | regionLowerLabels) : 0;
+        if (drawn)
+        {
+            ListDeclaration sounds;
+            sounds.id = 1;
+            sounds.x = 720.0f; sounds.y = 22.0f; sounds.width = 236.0f; sounds.height = 90.0f;
+            sounds.encoder = 7;
+            sounds.items.push_back ({ "Sounds", 0, false, true });
+            for (const char* name : { "Kick", "Snare", "Hat", "Clap", "Tom", "Ride", "Crash", "Perc", "Shaker", "Cowbell" })
+                sounds.items.push_back ({ name, 0, std::string (name) == chosenSound.toStdString() });
+            sounds.selected = 1;
+            layout.lists.push_back (sounds);
+            ListDeclaration tiles;
+            tiles.id = 2;
+            tiles.x = 486.0f; tiles.y = 76.0f; tiles.width = 228.0f; tiles.height = 40.0f;
+            tiles.columns = 4;
+            tiles.rowHeight = 20.0f;
+            tiles.encoder = -1;
+            const uint32_t colours[] = { 0xffff8c00, 0xfffff100, 0xff00b294, 0xffbad80a, 0xffe81123, 0xffec008c, 0xff68217a, 0xff00188f };
+            for (int i = 0; i < 12; ++i)
+                tiles.items.push_back ({ std::to_string (i + 1), colours[i % 8] });
+            layout.lists.push_back (tiles);
+        }
     }
 
     void paint (juce::Graphics& g, shepherd::pushui::PushCanvas& c) override
@@ -88,17 +111,11 @@ public:
         for (int k = 2; k < 4 && k < parameters.size(); ++k)
             c.slider (c.part (k, 26.0f, 112.0f).reduced (20.0f, 0.0f), parameters[k]->getValue(), true, PushCanvas::role (roleTrack), false,
                       parameters[k]->getName (8), parameters[k]->getCurrentValueAsText());
+        c.meter ({ 466.0f, 30.0f, 8.0f, 80.0f }, values[2]);
         c.slider (c.part (4, 30.0f, 70.0f).withWidth (230.0f).reduced (8.0f, 0.0f), values[0], false, PushCanvas::role (roleAccent), false, "VALUE 1",
                   juce::String (juce::roundToInt (values[0] * 100.0f)) + "%");
-        c.slider (c.part (4, 72.0f, 110.0f).withWidth (230.0f).reduced (8.0f, 0.0f), values[1], false, PushCanvas::role (roleAccent), true, "VALUE 2",
-                  juce::String (juce::roundToInt (values[1] * 100.0f)) + "%");
-        c.meter ({ 466.0f, 30.0f, 8.0f, 80.0f }, values[2]);
-        const char* items[] = { "Kick", "Snare", "Hat", "Clap", "Tom", "Ride", "Crash", "Perc", "Shaker", "Cowbell" };
-        const int selected = juce::jlimit (0, 9, juce::roundToInt (values[3] * 9.0f));
-        const int first = juce::jlimit (0, 5, selected - 2);
-        c.listRow ({ 720.0f, 22.0f, 236.0f, 18.0f }, "Sounds", false, false, true);
-        for (int i = 0; i < 5; ++i)
-            c.listRow ({ 720.0f, 40.0f + 18.0f * (float) i, 236.0f, 18.0f }, items[first + i], first + i == selected, first + i == 0);
+        c.list (1);
+        c.list (2);
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (13.0f));
         g.drawText ("Drawn by the page  |  " + lastEvent, juce::Rectangle<float> (6.0f, 118.0f, 700.0f, 18.0f), juce::Justification::centredLeft);
@@ -127,6 +144,14 @@ public:
             confirm (3, "Reset the demo values?", "Reset");
     }
 
+    void listEvent (int listId, int index, bool pressed) override
+    {
+        lastEvent = "list " + juce::String (listId) + ": " + juce::String (index) + (pressed ? " pressed" : "");
+        const char* names[] = { "Sounds", "Kick", "Snare", "Hat", "Clap", "Tom", "Ride", "Crash", "Perc", "Shaker", "Cowbell" };
+        if (listId == 1 && juce::isPositiveAndBelow (index, 11))
+            chosenSound = names[index];
+    }
+
     void requestResult (int requestId, bool cancelled, int index, const juce::String& text) override
     {
         if (cancelled)
@@ -144,5 +169,5 @@ private:
     bool drawn;
     int mode = 0;
     std::array<float, 4> values { 0.5f, 0.5f, 0.3f, 0.0f };
-    juce::String textValue { "Text" }, lastEvent { "(no event yet)" };
+    juce::String textValue { "Text" }, lastEvent { "(no event yet)" }, chosenSound { "Kick" };
 };

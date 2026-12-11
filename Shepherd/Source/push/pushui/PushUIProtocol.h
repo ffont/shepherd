@@ -340,7 +340,10 @@ enum Field : uint16_t
     // Display list commands
     fCommand = 100, fX, fY, fW, fH, fPath, fTransform, fColours, fPositions, fGlyphIds, fScaleX, fScaleY, fImage,
     fOpacity, fRadial, fThickness, fJustification, fBold, fSize, fVertical, fPeaks, fLitStart, fLitEnd, fDimColour,
-    fLevel, fSelected, fChecked, fHeader, fId, fData, fX2, fY2, fBottomColour
+    fLevel, fSelected, fChecked, fHeader, fId, fData, fX2, fY2, fBottomColour,
+
+    // Lists and tile grids
+    fItems = 150, fColumns, fEncoder, fRowHeight
 };
 
 /** Modifiers held with a knob or button. */
@@ -368,7 +371,8 @@ enum class Command : int
     fillRect, fillPath, drawLine, glyphRun, drawImage,
     beginLayer, endLayer,
     // Shepherd's widgets
-    knob = 100, slider, upperLabel, lowerLabel, text, waveform, meter, listRow, list
+    knob = 100, slider, upperLabel, lowerLabel, text, waveform, meter, listRow,
+    list    // fId: a list or tile grid of the layout, drawn here by Shepherd
 };
 
 /** The style that Shepherd sends with Open: its colours (by StyleRole) and sizes. */
@@ -437,6 +441,59 @@ struct Button
     }
 };
 
+/** A list or a tile grid that Shepherd scrolls (with an encoder or the jog wheel) and draws (where the display
+    list has a Command::list with its id). The page gets listEvent when the selection changes (pressed false) and when
+    the jog wheel is pressed on it (pressed true). */
+struct ListItem
+{
+    std::string label;
+    uint32_t colour = 0;       // Tiles: their colour (0: the track's)
+    bool checked = false, header = false;
+    int image = 0;             // Tiles: a picture (drawImage's id, of an image drawn before in the same frame)
+
+    Object toObject() const { return Object().set (fLabel, label).set (fColour, colour).set (fChecked, checked).set (fHeader, header).set (fImage, image); }
+    static ListItem fromObject (const Object& o)
+    {
+        return { o.getString (fLabel), (uint32_t) o.getInt (fColour), o.getBool (fChecked), o.getBool (fHeader), (int) o.getInt (fImage) };
+    }
+};
+
+struct ListDeclaration
+{
+    int id = 0;
+    float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f;
+    std::vector<ListItem> items;
+    int columns = 0;           // 0: a list (rows); > 0: a tile grid with that many columns
+    float rowHeight = 18.0f;   // Of a row, or of a tile
+    int encoder = -1;          // 0..7: the encoder that scrolls it (not sent to the page), -1: the jog wheel
+    int selected = 0;          // The page's selection: Shepherd uses it when it changes (and when the list is new)
+
+    Object toObject() const
+    {
+        List list;
+        for (const auto& item : items)
+            list.emplace_back (item.toObject());
+        return Object().set (fId, id).set (fX, x).set (fY, y).set (fW, width).set (fH, height).set (fItems, list)
+                       .set (fColumns, columns).set (fRowHeight, rowHeight).set (fEncoder, encoder).set (fSelected, selected);
+    }
+    static ListDeclaration fromObject (const Object& o)
+    {
+        ListDeclaration d;
+        d.id = (int) o.getInt (fId);
+        d.x = o.getFloat (fX);
+        d.y = o.getFloat (fY);
+        d.width = o.getFloat (fW);
+        d.height = o.getFloat (fH);
+        for (const auto& item : o.getList (fItems))
+            d.items.push_back (ListItem::fromObject (item.getObject()));
+        d.columns = (int) o.getInt (fColumns);
+        d.rowHeight = o.getFloat (fRowHeight, 18.0f);
+        d.encoder = (int) o.getInt (fEncoder, -1);
+        d.selected = (int) o.getInt (fSelected);
+        return d;
+    }
+};
+
 /** What the page's controls are, whoever draws the display. */
 struct Layout
 {
@@ -448,6 +505,7 @@ struct Layout
     bool usesPads = false, usesJog = false, usesPageButtons = false;
     int frameRate = 30;        // 1..30
     uint32_t pads[64] = {};    // If usesPads: their colours (rows from the top)
+    std::vector<ListDeclaration> lists;
 
     Object toObject() const
     {
@@ -462,6 +520,13 @@ struct Layout
         {
             for (auto c : pads) p.emplace_back ((int64_t) c);
             o.set (fPads, p);
+        }
+        if (! lists.empty())
+        {
+            List declarations;
+            for (const auto& d : lists)
+                declarations.emplace_back (d.toObject());
+            o.set (fLists, declarations);
         }
         return o;
     }
@@ -478,6 +543,8 @@ struct Layout
         layout.usesPads = o.getBool (fUsesPads);
         layout.usesJog = o.getBool (fUsesJog);
         layout.usesPageButtons = o.getBool (fUsesPageButtons);
+        for (const auto& d : o.getList (fLists))
+            layout.lists.push_back (ListDeclaration::fromObject (d.getObject()));
         layout.frameRate = (int) o.getInt (fFrameRate, 30);
         if (layout.frameRate < 1) layout.frameRate = 1;
         if (layout.frameRate > 30) layout.frameRate = 30;

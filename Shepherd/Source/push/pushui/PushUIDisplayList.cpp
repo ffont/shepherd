@@ -93,7 +93,7 @@ pu::Style PushUIDisplayList::makeStyle (juce::Colour trackColour)
     return style;
 }
 
-void PushUIDisplayList::draw (juce::Graphics& g, juce::Colour trackColour) const
+void PushUIDisplayList::draw (juce::Graphics& g, juce::Colour trackColour, const std::function<void (juce::Graphics&, int)>& drawList) const
 {
     // The fill and opacity stay until the next set; save/restore keep them too (with the clip)
     // (the fill's opacity is its colour's alpha, as in JUCE's renderers)
@@ -170,6 +170,13 @@ void PushUIDisplayList::draw (juce::Graphics& g, juce::Colour trackColour) const
                 }
                 break;
             }
+            case pu::Command::list:
+                if (drawList != nullptr)
+                {
+                    juce::Graphics::ScopedSaveState listState (g);
+                    drawList (g, (int) c.getInt (pu::fId));
+                }
+                break;
             default:
                 drawWidget (g, c, trackColour);
                 break;
