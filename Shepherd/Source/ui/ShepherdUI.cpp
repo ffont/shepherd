@@ -1336,6 +1336,14 @@ void ShepherdUI::setUpPush()
         const int pad = track + 8 * scene;
         if (sessionPeek)
             sessionPeekUsed = true;  // (a pad while Session is held)
+        if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->usesPads() && pushPage->wantsPadPressesAndReleases())
+        {
+            // The page's pads, pressed and released
+            pagePadsDown.insert (pad);
+            pushPage->padDown (track, scene, velocity);
+            update();
+            return;
+        }
         if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->usesPads())
         {
             // The page's pads: a tap when released, or a long press (checkPushPadLongPresses)
@@ -1374,6 +1382,13 @@ void ShepherdUI::setUpPush()
     {
         const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
         const int pad = track + 8 * scene;
+        if (pagePadsDown.erase (pad) > 0)
+        {
+            if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->wantsPadPressesAndReleases())
+                pushPage->padUp (track, scene);
+            update();
+            return;
+        }
         if (const auto it = pagePadPresses.find (pad); it != pagePadPresses.end())
         {
             const auto press = it->second;
@@ -1870,6 +1885,8 @@ bool ShepherdUI::pushButtonCombo (int cc, bool shift)
 void ShepherdUI::pushButtonReleased (int cc)
 {
     const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
+    if (auto* pushPage = currentPushPage())
+        pushPage->buttonReleased (cc);
     if (noteRepeatRow >= 0 && cc == Push2::sceneButton (noteRepeatRow))
     {
         // Note repeat: another rate still held, or off
@@ -3135,30 +3152,38 @@ void ShepherdUI::showMenu (MenuModel& menu, juce::Rectangle<int> target)
     }
 }
 
-void ShepherdUI::askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed)
+void ShepherdUI::askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed,
+                                  std::function<void()> onCancelled)
 {
     // On the Push if it was asked from it (a menu of two), otherwise on the screen
     if (actingFromPush)
     {
         MenuModel menu;
         menu.addSectionHeader (title);
-        menu.addItem ("Cancel", [] {});
+        menu.addItem ("Cancel", [onCancelled] { if (onCancelled) onCancelled(); });
         menu.addItem (button, std::move (onConfirmed));
         openPushPage (std::make_unique<MenuPage> (menu, message));
         return;
     }
     juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (title)
                                       .withMessage (message).withButton (button, 1).withButton ("Cancel", 0),
-                                  [onConfirmed] (int result) { if (result == 1 && onConfirmed) onConfirmed(); });
+                                  [onConfirmed, onCancelled] (int result)
+                                  {
+                                      if (result == 1 && onConfirmed)
+                                          onConfirmed();
+                                      else if (result != 1 && onCancelled)
+                                          onCancelled();
+                                  });
 }
 
 void ShepherdUI::askText (const juce::String& title, const juce::String& initial, const juce::StringArray& suggestions,
-                          std::function<void (const juce::String&)> onDone, bool plainCharacters)
+                          std::function<void (const juce::String&)> onDone, bool plainCharacters, std::function<void()> onCancelled)
 {
     // On the Push if it was asked from it, otherwise on the screen
     if (actingFromPush)
     {
         auto textPage = std::make_unique<TextPage> (title, initial, suggestions, std::move (onDone), plainCharacters);
+        textPage->onCancel = std::move (onCancelled);
         textPage->isShiftHeld = [this] { return push.isButtonPressed (Push2::shift); };
         openPushPage (std::move (textPage));
         return;
@@ -3167,10 +3192,12 @@ void ShepherdUI::askText (const juce::String& title, const juce::String& initial
     window->addTextEditor ("text", initial);
     window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([window, onDone] (int result)
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([window, onDone, onCancelled] (int result)
     {
         if (result == 1 && onDone)
             onDone (window->getTextEditorContents ("text").trim());
+        else if (result != 1 && onCancelled)
+            onCancelled();
     }), true);
 }
 

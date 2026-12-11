@@ -63,10 +63,16 @@ public:
     virtual bool usesPads() const { return false; }
     virtual std::array<std::array<BottomSheet::PadLed, 8>, 8> getPads() { return {}; }
     virtual void padPressed (int /*column*/, int /*row*/, int /*velocity*/, bool /*longPress*/) {}
+    /** True: the page gets its pads' presses and releases (padDown, padUp) instead of taps and long presses. */
+    virtual bool wantsPadPressesAndReleases() const { return false; }
+    virtual void padDown (int /*column*/, int /*row*/, int /*velocity*/) {}
+    virtual void padUp (int /*column*/, int /*row*/) {}
 
     // Other buttons ---------------------------------------------------------------------------------------------------
     /** A button of the Push (CC): true if the page handled it (then nothing else does). */
     virtual bool buttonPressed (int /*cc*/, bool /*shift*/) { return false; }
+    /** A button released (any; the rows' too). */
+    virtual void buttonReleased (int /*cc*/) {}
     /** The colour of a button the page uses (false: as without the page). */
     virtual bool getButtonColour (int /*cc*/, juce::Colour& /*colour*/) { return false; }
 
@@ -132,6 +138,21 @@ namespace PushDrawing
     }
     inline juce::Rectangle<float> lowerLabelArea (int index) { return part (index, lowerRowTop, displayHeight); }
 
+    /** Marks at the values (0..1) modulation gives a bar (a slider, or a knob drawn as a bar). */
+    inline void modulationMarks (juce::Graphics& g, juce::Rectangle<float> bar, const std::vector<float>& values, bool vertical)
+    {
+        for (const auto value : values)
+        {
+            const float v = juce::jlimit (0.0f, 1.0f, value);
+            const auto mark = vertical ? juce::Rectangle<float> (bar.getX() - 2.0f, bar.getBottom() - bar.getHeight() * v - 1.5f, bar.getWidth() + 4.0f, 3.0f)
+                                       : juce::Rectangle<float> (bar.getX() + bar.getWidth() * v - 1.5f, bar.getY() - 2.0f, 3.0f, bar.getHeight() + 4.0f);
+            g.setColour (ShepherdColours::black);
+            g.fillRect (mark.expanded (1.0f));
+            g.setColour (ShepherdColours::white);
+            g.fillRect (mark);
+        }
+    }
+
     /** A knob as Shepherd's pages draw it, in an area as wide as a part (120) from the knob's top: its title, a round
         knob or a bar (if it has a position) and its value. Other widths scale it. */
     inline void knob (juce::Graphics& g, juce::Rectangle<float> area, const PushDisplay::KnobInfo& knob)
@@ -154,13 +175,32 @@ namespace PushDrawing
             track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, end, true);
             g.setColour (ShepherdColours::control);
             g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            const auto angleOf = [&] (float position) { return start + (end - start) * juce::jlimit (0.0f, 1.0f, position); };
             if (knob.position >= 0.0f)
             {
-                const float angle = start + (end - start) * juce::jlimit (0.0f, 1.0f, knob.position);
-                lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, angle, true);
+                // Lit from the start (bipolar: from the top) to the value
+                const float angle = angleOf (knob.position), from = knob.bipolar ? 0.0f : start;
+                lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, juce::jmin (from, angle), juce::jmax (from, angle), true);
                 g.setColour (knob.colour);
                 g.strokePath (lit, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 2.5f);
+                // Modulation: a thin arc from the value to a single modulated value, and a dot at each
+                if (knob.modulation.size() == 1)
+                {
+                    const float to = angleOf (knob.modulation[0]);
+                    juce::Path modulated;
+                    modulated.addCentredArc (centre.x, centre.y, radius + 5.5f, radius + 5.5f, 0.0f, juce::jmin (angle, to), juce::jmax (angle, to), true);
+                    g.setColour (knob.colour.brighter (0.6f).withAlpha (0.8f));
+                    g.strokePath (modulated, juce::PathStrokeType (1.5f));
+                }
+            }
+            for (const auto value : knob.modulation)
+            {
+                const auto dot = centre.getPointOnCircumference (radius, angleOf (value));
+                g.setColour (ShepherdColours::black);
+                g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (dot));
+                g.setColour (ShepherdColours::white);
+                g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (dot));
             }
             g.setColour (knob.colour);
             g.setFont (juce::Font (juce::FontOptions (15.0f)));
@@ -177,14 +217,17 @@ namespace PushDrawing
             g.setColour (ShepherdColours::control);
             g.fillRect (bar);
             g.setColour (knob.colour);
-            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, knob.position)));
+            const float value = juce::jlimit (0.0f, 1.0f, knob.position), from = knob.bipolar ? 0.5f : 0.0f;
+            g.fillRect (bar.getX() + bar.getWidth() * juce::jmin (from, value), bar.getY(), juce::jmax (1.0f, bar.getWidth() * std::abs (value - from)), bar.getHeight());
+            modulationMarks (g, bar, knob.modulation, false);
         }
     }
 
     /** A slider: a bar (horizontal or vertical) lit up to the value (bipolar: from the middle), with an optional
         label above it (or left of it) and a value text. */
     inline void slider (juce::Graphics& g, juce::Rectangle<float> area, float value, bool vertical, juce::Colour colour,
-                        bool bipolar = false, const juce::String& label = {}, const juce::String& valueText = {})
+                        bool bipolar = false, const juce::String& label = {}, const juce::String& valueText = {},
+                        const std::vector<float>& modulation = {})
     {
         value = juce::jlimit (0.0f, 1.0f, value);
         auto bar = area;
@@ -208,6 +251,7 @@ namespace PushDrawing
             const float from = bipolar ? 0.5f : 0.0f;
             const float y1 = bar.getBottom() - bar.getHeight() * juce::jmax (from, value), y2 = bar.getBottom() - bar.getHeight() * juce::jmin (from, value);
             g.fillRect (bar.getX(), y1, bar.getWidth(), juce::jmax (1.0f, y2 - y1));
+            modulationMarks (g, bar, modulation, true);
             return;
         }
         if (label.isNotEmpty() || valueText.isNotEmpty())
@@ -225,6 +269,7 @@ namespace PushDrawing
         const float from = bipolar ? 0.5f : 0.0f;
         const float x1 = bar.getX() + bar.getWidth() * juce::jmin (from, value), x2 = bar.getX() + bar.getWidth() * juce::jmax (from, value);
         g.fillRect (x1, bar.getY(), juce::jmax (1.0f, x2 - x1), bar.getHeight());
+        modulationMarks (g, bar, modulation, false);
     }
 
     /** A level meter (0..1): green, then yellow and red near the top. */

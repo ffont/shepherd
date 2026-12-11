@@ -336,7 +336,7 @@ enum Field : uint16_t
     fLists,
 
     // Knobs and buttons
-    fTitle = 80, fValueText, fValue, fParameter, fColour, fBipolar, fRound, fLabel, fHighlighted, fPulse, fParameterName,
+    fTitle = 80, fValueText, fValue, fParameter, fColour, fBipolar, fRound, fLabel, fHighlighted, fPulse, fParameterName, fModulation,
 
     // Display list commands
     fCommand = 100, fX, fY, fW, fH, fPath, fTransform, fColours, fPositions, fGlyphIds, fScaleX, fScaleY, fImage,
@@ -402,6 +402,22 @@ struct Style
     }
 };
 
+inline List floatList (const std::vector<float>& values)
+{
+    List list;
+    for (auto v : values)
+        list.emplace_back ((double) v);
+    return list;
+}
+
+inline std::vector<float> floatsOf (const List& list)
+{
+    std::vector<float> values;
+    for (const auto& v : list)
+        values.push_back ((float) v.getNumber());
+    return values;
+}
+
 struct Knob
 {
     std::string title, valueText;
@@ -411,11 +427,12 @@ struct Knob
                                // the parameters a host sees may not be the plugin's (Audio Units)
     uint32_t colour = 0;       // 0: the track's colour
     bool bipolar = false, round = true;
+    std::vector<float> modulation;  // Values (0..1) that modulation gives it now (e.g. one per voice), shown as dots
 
     Object toObject() const
     {
         return Object().set (fTitle, title).set (fValueText, valueText).set (fValue, value).set (fParameter, parameter)
-                       .set (fColour, colour).set (fBipolar, bipolar).set (fRound, round).set (fParameterName, parameterName);
+                       .set (fColour, colour).set (fBipolar, bipolar).set (fRound, round).set (fParameterName, parameterName).set (fModulation, floatList (modulation));
     }
     static Knob fromObject (const Object& o)
     {
@@ -428,6 +445,7 @@ struct Knob
         k.bipolar = o.getBool (fBipolar);
         k.round = o.getBool (fRound, true);
         k.parameterName = o.getString (fParameterName);
+        k.modulation = floatsOf (o.getList (fModulation));
         return k;
     }
 };

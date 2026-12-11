@@ -240,7 +240,10 @@ public:
     void lowerRowPressed (int index) override;
     bool usesPads() const override { return isCustom() && displayList.getLayout().usesPads; }
     std::array<std::array<BottomSheet::PadLed, 8>, 8> getPads() override;
-    void padPressed (int column, int row, int velocity, bool longPress) override;
+    bool wantsPadPressesAndReleases() const override { return isCustom(); }
+    void padDown (int column, int row, int velocity) override;
+    void padUp (int column, int row) override;
+    void buttonReleased (int cc) override;
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
     int getRegionsDrawnByPage() override { return isCustom() ? (int) displayList.getLayout().regions : 0; }
@@ -350,6 +353,7 @@ public:
     static const juce::StringArray& allCharacterRows();
     static const juce::StringArray& plainCharacterRows();
     std::function<bool()> isShiftHeld;
+    std::function<void()> onCancel;  // Cancel pressed
 
     static constexpr int maximumLength = 64;
 

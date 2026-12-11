@@ -13,8 +13,8 @@ Pages are for JUCE plugins in any format (AU, AUv3, VST3, LV2), on all of Shephe
 
 <img src="../../push/plugin-page.png" width="720"/>
 
-*The page of the example plugin: knobs 1 to 3 are its parameters, knob 4 and the upper row choose the wave, the page
-draws it, and knob 8 scrolls a list kept by Shepherd.*
+*The page of the example plugin: the knobs (drawn by the page as bars, the cutoff's with a mark where an LFO has
+it now), the waves to choose from, and the filter's curve, which moves with the LFO.*
 
 ## Adding a page to a plugin
 
@@ -119,13 +119,17 @@ as PNG) and transparency layers. Keep it to what changes: a frame is recorded ea
 
 - **Knobs.** `layout.knobs[k].parameter` binds encoder k to one of the plugin's parameters: Shepherd shows it and
   turns it. Other knobs are the
-  page's: it gets `knobTurned` and `knobTouched`, and sets their title, value and text.
+  page's: it gets `knobTurned` and `knobTouched`, and sets their title, value and text. `bipolar` lights a knob
+  from the middle; `modulation` (values 0..1, e.g. one per voice) shows where modulation has the value now, as dots
+  (and, for a single value, a thin arc from the knob's value). Sliders (`canvas.slider`) take them too.
 - **Buttons.** `layout.upperRow[0..6]` are upper row buttons 2 to 8, `layout.lowerRow[0..7]` the lower row (a label,
   the LED's colour, highlighted). With `layout.usesLowerRow = false` the lower row selects tracks again.
-  `buttonPressed (row, index, pressed, modifiers)` gets them: `rowUpper`, `rowLower`, and with
-  `layout.usesPageButtons`, `rowPageLeft`/`rowPageRight`. Modifiers: `modShift`, `modSelect`, `modDelete`.
+  `buttonPressed (row, index, pressed, modifiers)` gets their presses and releases (`pressed` false): `rowUpper`,
+  `rowLower`, and with `layout.usesPageButtons`, `rowPageLeft`/`rowPageRight`. Modifiers: `modShift`, `modSelect`,
+  `modDelete`.
 - **Jog wheel** (`layout.usesJog`): `jogTurned`, and its press as `buttonPressed (rowJogPress...)`.
-- **Pads** (`layout.usesPads`): `padPressed`; `layout.pads` sets their colours.
+- **Pads** (`layout.usesPads`): `padPressed (column, row, velocity, pressed)` when one is pressed (with its velocity)
+  and released; `layout.pads` sets their colours.
 - **Frame rate**: `layout.frameRate`, 1 to 30 frames a second at most.
 
 ## Lists and tile grids
@@ -141,7 +145,8 @@ picture, `image`: `canvas.imageId (image)`). Setting `selected` to another value
 From any of the page's functions:
 
 - `showMenu (requestId, title, items)`: a menu on the Push (with submenus, checked items, headers); the answer is
-  `requestResult (requestId, cancelled, itemId, {})`.
+  `requestResult (requestId, cancelled, itemId, {})`. Cancelling a menu, a text or a confirmation gives
+  `cancelled` true (a menu closed with Back gives nothing).
 - `askText (requestId, title, initialText)`: Shepherd's text entry; the answer has the text.
 - `confirm (requestId, message, buttonLabel)`: a confirmation.
 - `notify (message)`: a message shown for a moment.

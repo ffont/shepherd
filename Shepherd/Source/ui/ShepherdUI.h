@@ -320,14 +320,15 @@ private:
     /** A menu on the Push if it was asked from the Push (actingFromPush), otherwise on the screen. */
     void showMenu (MenuModel& menu, juce::Rectangle<int> target);
     /** Asks before doing something: on the Push if asked from it, otherwise on the screen. */
-    void askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed);
+    void askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed,
+                          std::function<void()> onCancelled = {});
     void stopSceneClips (int scene);
     void stopTrackClips (int track);
     void clearSceneClips (int scene);  // Asked first
     /** Asks for a text: on the Push (TextPage) if asked from it, otherwise on the screen. plainCharacters: on the
         Push, only letters, digits and the space (a session's name). */
     void askText (const juce::String& title, const juce::String& initial, const juce::StringArray& suggestions,
-                  std::function<void (const juce::String&)> onDone, bool plainCharacters = false);
+                  std::function<void (const juce::String&)> onDone, bool plainCharacters = false, std::function<void()> onCancelled = {});
     /** What the setup panel (and the Push's setup page) use: the sessions, devices, audio device... */
     SetupPanel::Callbacks makeSetupCallbacks();
     void setupKnobIncrement (int knob, int increment);
@@ -436,6 +437,7 @@ private:
     struct SheetPadPress { double time = 0.0; int velocity = 127; bool longPressed = false; };
     std::map<int, SheetPadPress> sheetPadPresses;  // Pads pressed in the sheet's pads (track + 8 * scene)
     std::map<int, SheetPadPress> pagePadPresses;   // Pads pressed in the Push page's pads
+    std::set<int> pagePadsDown;                    // Pads held, of a page that gets presses and releases
 
     // Push pages (PushPage.h): a stack, the top one is shown. They work without the window (menus, confirmations,
     // text entry, Setup...). While the Push's input is handled, actingFromPush is true: what asks the user something

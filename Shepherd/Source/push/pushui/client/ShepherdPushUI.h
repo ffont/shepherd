@@ -362,14 +362,15 @@ public:
     void knob (juce::Rectangle<float> area, const Knob& k)
     {
         context.addCommand (with (area, Object().set (fCommand, (int) Command::knob)).set (fTitle, k.title).set (fValueText, k.valueText)
-                                .set (fValue, k.value).set (fColour, k.colour).set (fBipolar, k.bipolar).set (fRound, k.round));
+                                .set (fValue, k.value).set (fColour, k.colour).set (fBipolar, k.bipolar).set (fRound, k.round)
+                                .set (fModulation, floatList (k.modulation)));
     }
     void slider (juce::Rectangle<float> area, float value, bool vertical, juce::Colour colour = role (roleTrack), bool bipolar = false,
-                 const juce::String& label = {}, const juce::String& valueText = {})
+                 const juce::String& label = {}, const juce::String& valueText = {}, const std::vector<float>& modulation = {})
     {
         context.addCommand (with (area, Object().set (fCommand, (int) Command::slider)).set (fValue, value).set (fVertical, vertical)
                                 .set (fColour, (int64_t) colour.getARGB()).set (fBipolar, bipolar).set (fLabel, label.toStdString())
-                                .set (fValueText, valueText.toStdString()));
+                                .set (fValueText, valueText.toStdString()).set (fModulation, floatList (modulation)));
     }
     void upperLabel (juce::Rectangle<float> area, const Button& b)
     {

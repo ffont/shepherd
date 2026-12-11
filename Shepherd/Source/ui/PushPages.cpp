@@ -1127,6 +1127,12 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                                         for (const auto& p : uiPointer->pushPages)
                                             if (p.get() == this)
                                                 return sendResult (requestId, false, 0, {});
+                                    },
+                                    [this, requestId, uiPointer = &ui]
+                                    {
+                                        for (const auto& p : uiPointer->pushPages)
+                                            if (p.get() == this)
+                                                return sendResult (requestId, true, 0, {});
                                     });
                 break;
             case pu::Request::textEntry:
@@ -1140,6 +1146,13 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                                 for (const auto& p : uiPointer->pushPages)
                                     if (p.get() == this)
                                         return sendResult (requestId, false, 0, text);
+                            },
+                            false,
+                            [this, requestId, uiPointer = &ui]
+                            {
+                                for (const auto& p : uiPointer->pushPages)
+                                    if (p.get() == this)
+                                        return sendResult (requestId, true, 0, {});
                             });
                 break;
             }
@@ -1242,7 +1255,8 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
             // A knob of the plugin's page
             if (declared != nullptr && ! declared->title.empty())
                 knobs[(size_t) k] = { juce::String (declared->title), juce::String (declared->valueText),
-                                      PushUIDisplayList::resolve (declared->colour, colour, colour), declared->value, declared->round };
+                                      PushUIDisplayList::resolve (declared->colour, colour, colour), declared->value, declared->round,
+                                      declared->bipolar, declared->modulation };
             continue;
         }
         const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[k]);
@@ -1252,7 +1266,8 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
         const auto title = declared != nullptr && ! declared->title.empty() ? juce::String (declared->title) : info.name.toUpperCase().substring (0, 14);
         knobs[(size_t) k] = { title + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()), info.valueText,
                               declared != nullptr ? PushUIDisplayList::resolve (declared->colour, colour, colour) : colour, info.value,
-                              declared == nullptr || declared->round };
+                              declared == nullptr || declared->round, declared != nullptr && declared->bipolar,
+                              declared != nullptr ? declared->modulation : std::vector<float>() };
     }
     return knobs;
 }
@@ -1380,10 +1395,33 @@ std::array<std::array<BottomSheet::PadLed, 8>, 8> DeviceUIPage::getPads()
     return pads;
 }
 
-void DeviceUIPage::padPressed (int column, int row, int velocity, bool longPress)
+void DeviceUIPage::padDown (int column, int row, int velocity)
 {
-    if (! longPress)
-        send (pu::MessageType::pad, pu::Object().set (pu::fColumn, column).set (pu::fRow, row).set (pu::fVelocity, velocity).set (pu::fPressed, true));
+    send (pu::MessageType::pad, pu::Object().set (pu::fColumn, column).set (pu::fRow, row).set (pu::fVelocity, velocity).set (pu::fPressed, true));
+}
+
+void DeviceUIPage::padUp (int column, int row)
+{
+    send (pu::MessageType::pad, pu::Object().set (pu::fColumn, column).set (pu::fRow, row).set (pu::fVelocity, 0).set (pu::fPressed, false));
+}
+
+void DeviceUIPage::buttonReleased (int cc)
+{
+    // The release of the plugin's buttons (the presses went to it)
+    if (! isCustom())
+        return;
+    const auto& layout = displayList.getLayout();
+    int row = -1, index = 0;
+    if (cc > Push2::upperRow1 && cc < Push2::upperRow1 + 8)
+        row = pu::rowUpper, index = cc - Push2::upperRow1 - 1;
+    else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8 && layout.usesLowerRow)
+        row = pu::rowLower, index = cc - Push2::lowerRow1;
+    else if ((cc == Push2::pageLeft || cc == Push2::pageRight) && layout.usesPageButtons)
+        row = cc == Push2::pageLeft ? pu::rowPageLeft : pu::rowPageRight;
+    else if (cc == Push2::jogPress && layout.usesJog && findList (-1) == nullptr)
+        row = pu::rowJogPress;
+    if (row >= 0)
+        send (pu::MessageType::button, pu::Object().set (pu::fRow, row).set (pu::fIndex, index).set (pu::fPressed, false).set (pu::fModifiers, modifiers()));
 }
 
 void DeviceUIPage::selectSection (int section)
@@ -1860,9 +1898,14 @@ void TextPage::lowerRowPressed (int index)
     switch (index)
     {
         case 0:
+        {
+            auto callback = onCancel;
             if (close)
                 close();
+            if (callback)
+                callback();
             break;
+        }
         case 1: add (selectedCharacter()); break;
         case 2: add (" "); break;
         case 3: deleteBackwards(); break;

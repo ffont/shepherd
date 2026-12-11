@@ -205,12 +205,15 @@ void PushUIDisplayList::drawWidget (juce::Graphics& g, const pu::Object& c, juce
             knob.colour = colour;
             knob.position = c.getFloat (pu::fValue, -1.0f);
             knob.round = c.getBool (pu::fRound, true);
+            knob.bipolar = c.getBool (pu::fBipolar);
+            knob.modulation = pu::floatsOf (c.getList (pu::fModulation));
             PushDrawing::knob (g, area, knob);
             break;
         }
         case pu::Command::slider:
             PushDrawing::slider (g, area, c.getFloat (pu::fValue), c.getBool (pu::fVertical), colour, c.getBool (pu::fBipolar),
-                                 juce::String (c.getString (pu::fLabel)), juce::String (c.getString (pu::fValueText)));
+                                 juce::String (c.getString (pu::fLabel)), juce::String (c.getString (pu::fValueText)),
+                                 pu::floatsOf (c.getList (pu::fModulation)));
             break;
         case pu::Command::upperLabel:
         case pu::Command::lowerLabel:
