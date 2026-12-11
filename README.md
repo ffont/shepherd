@@ -153,8 +153,13 @@ shows the clips playing and the knobs of what is open:
 </p>
 
 Almost everything the app's window does can be done from the Push alone. Pages open on its display over the clips
-(Session closes them all, Select closes one): their settings on the encoders, their choices in the upper row and, on
-some, their actions in the lower row.
+(Select closes one): their settings on the encoders, their choices in the upper row and, on some, their actions in the
+lower row. **Session** always goes back to the session view: it closes the pages and the open panel (e.g. the clip
+editor) and shows the clips on the pads (pressed again: the note pads, as Note). On a Push 3, the jog wheel picks
+from lists: turn it to move through a menu's items, the scenes (in the session view: the selected scene; press to
+play it), the devices of a track, the setup's sessions and devices, the Freesound results or the audio files, and
+press it to choose (in the browsers: preview; Shift + press: load). It is a shortcut: on a Push 2 the same is done
+with the buttons and encoders.
 
 | On the Push | What it does |
 |---|---|
@@ -171,8 +176,11 @@ some, their actions in the lower row.
 | Setup | General, Sessions (new, save, save as, load, delete), Recording, Devices, Audio, Network, Push (pad expression and curves), About |
 | Clip editor | Layout: steps or notes; Automate: the pads edit the selected note's expression or an automation lane; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
 
-Names are typed with the encoders: each one turns through the characters of a letter (Shift: a group at a time),
-Page left/right shows the next 8, and the upper row has suggestions. Confirmations and menus asked from the Push
+Names are typed on the display, which shows the text and all the characters (a-z, A-Z, digits and symbols): turn
+any of the first 7 encoders (or a Push 3's jog wheel) to select a character (Shift or Up/Down: a row at a time), then
+Add (or press the jog wheel) to type it at the cursor. The 8th encoder and Left/Right (the jog wheel tilted) move
+the cursor, Delete removes the character before it, and the upper row has suggestions. A session's name (Save as)
+has only letters, digits and spaces, as it names the session's folder. Confirmations and menus asked from the Push
 appear on its display, the ones asked from the window on the screen. The pads send their pressure (and slide and
 glide, on a Push 3) as MPE to MPE instruments and as polyphonic aftertouch to the others (Setup > Push on the Push).
 

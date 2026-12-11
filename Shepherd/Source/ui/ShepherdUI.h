@@ -323,9 +323,10 @@ private:
     void stopSceneClips (int scene);
     void stopTrackClips (int track);
     void clearSceneClips (int scene);  // Asked first
-    /** Asks for a text: on the Push (TextPage) if asked from it, otherwise on the screen. */
+    /** Asks for a text: on the Push (TextPage) if asked from it, otherwise on the screen. plainCharacters: on the
+        Push, only letters, digits and the space (a session's name). */
     void askText (const juce::String& title, const juce::String& initial, const juce::StringArray& suggestions,
-                  std::function<void (const juce::String&)> onDone);
+                  std::function<void (const juce::String&)> onDone, bool plainCharacters = false);
     /** What the setup panel (and the Push's setup page) use: the sessions, devices, audio device... */
     SetupPanel::Callbacks makeSetupCallbacks();
     void setupKnobIncrement (int knob, int increment);

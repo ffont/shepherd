@@ -13,6 +13,11 @@
       Page left/right for the others; in a submenu the first one is Back),
       their full names on the display below them, the title and a message
       (a confirmation: Cancel and the action). Select closes it.
+
+    On a Push 3 the jog wheel picks from the lists: its turn moves through
+    them (a menu's items, the scenes, the devices, the setup's sessions and
+    devices, the Freesound results, the audio files) and its press
+    chooses (as the item's button; Shift + press in the browsers: Load).
     - ScenePage (Select + scene button): the scene's length and position on
       the encoders, its actions in the upper row (play, stop its clips,
       duplicate, copy, paste, clear, rename, remove), its clips below.
@@ -114,6 +119,7 @@ public:
 
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
+    bool jogIncrement (int increment) override;
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
     void draw (juce::Graphics& g) override;
@@ -124,6 +130,7 @@ private:
         juce::String title;
         std::vector<MenuModel::Item> items;  // Without separators and headers
         int page = 0;
+        int jogCursor = -1;  // The item a Push 3's jog wheel points at, on the page shown (-1: none)
     };
     std::vector<Level> levels;  // The menu, then the submenus opened
     juce::String message;
@@ -142,6 +149,7 @@ public:
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool buttonPressed (int cc, bool shift) override;
@@ -167,6 +175,7 @@ public:
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTouched (int knob, bool touched) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool buttonPressed (int cc, bool shift) override;
@@ -223,19 +232,21 @@ private:
 };
 
 
-/** Text on the Push (a name to type): each of the 8 encoders is a character, turned through the letters, digits
-    and symbols (Shift: a group at a time); Page left/right shows the next or previous 8 characters. The upper row
-    has suggestions; the lower row: Cancel, Insert (a space where the knob touched last is), Delete (that
-    character), Clear, Done. */
+/** Text on the Push (a name to type). The display shows the text, with the cursor, and all the characters (a-z,
+    A-Z, digits, symbols and a space; for some texts only letters, digits and the space): turning any of the first 7 encoders (or a Push 3's jog wheel) moves through
+    them (Shift: a row at a time), Add (the lower row, a Push 3's jog wheel press) types the one selected at the
+    cursor. The 8th encoder (and Left/Right, a Push 3's jog wheel tilted) moves the cursor; Delete (the lower row,
+    the Push's Delete) removes the character before it. The upper row has suggestions; the lower row also has
+    Cancel, Space, Clear and Done. */
 class TextPage : public PushPage
 {
 public:
+    /** plainCharacters: only letters, digits and the space (e.g. a session's name, which is a folder's). */
     TextPage (const juce::String& titleToShow, const juce::String& initialText, const juce::StringArray& suggestionsToShow,
-              std::function<void (const juce::String&)> onDoneToCall);
+              std::function<void (const juce::String&)> onDoneToCall, bool plainCharacters = false);
 
-    std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
-    void knobTouched (int knob, bool touched) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool usesLowerRow() const override { return true; }
@@ -245,14 +256,26 @@ public:
     bool getButtonColour (int cc, juce::Colour& colour) override;
     void draw (juce::Graphics& g) override;
 
-    static const juce::String& characters();
+    /** The characters, in the rows shown (the space is the last one): all of them, or only letters, digits and the space. */
+    static const juce::StringArray& allCharacterRows();
+    static const juce::StringArray& plainCharacterRows();
     std::function<bool()> isShiftHeld;
 
+    static constexpr int maximumLength = 64;
+
 private:
+    void moveSelection (int increment, bool byRow);
+    void add (const juce::String& character);
+    void deleteBackwards();
+    juce::String selectedCharacter() const;
+
     juce::String title, text;
     juce::StringArray suggestions;
     std::function<void (const juce::String&)> onDone;
-    int offset = 0, cursor = 0;  // The first character shown; the one touched last
+    const juce::StringArray& rows;  // The characters shown
+    int cursor = 0;                 // Where the next character goes (0..text.length())
+    int row = 0, column = 0;        // The character selected
+    int knobRemainder = 0;          // The encoders move a character every 2 steps (they are fine)
 };
 
 
@@ -268,6 +291,7 @@ public:
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool usesLowerRow() const override { return true; }
@@ -310,6 +334,7 @@ public:
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool usesLowerRow() const override { return true; }
@@ -345,6 +370,7 @@ public:
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
+    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool usesLowerRow() const override { return true; }

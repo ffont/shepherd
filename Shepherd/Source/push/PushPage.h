@@ -48,6 +48,8 @@ public:
     virtual std::array<PushDisplay::KnobInfo, 8> getKnobs() { return {}; }
     virtual void knobIncrement (int /*knob*/, int /*increment*/) {}
     virtual void knobTouched (int /*knob*/, bool /*touched*/) {}
+    /** A Push 3's jog wheel turned: true if the page used it (its press is the button Push2::jogPress). */
+    virtual bool jogIncrement (int /*increment*/) { return false; }
 
     // Upper and lower rows --------------------------------------------------------------------------------------------
     virtual std::array<PushButtonInfo, 8> getUpperRow() { return {}; }

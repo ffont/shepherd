@@ -1495,12 +1495,17 @@ void ShepherdUI::pushButtonPressed (int cc)
             update();
             return;
         }
-        if (cc == Push2::session)
-        {
-            closeAllPushPages();
-            update();
-            return;
-        }
+    }
+    if (cc == Push2::session && (currentPushPage() != nullptr || sheet != nullptr || page != Page::session || pushPadMode != PushPadMode::clips))
+    {
+        // Session: back to the session (the clips on the pads), from anywhere: the Push's pages and the open panel close
+        closeAllPushPages();
+        if (sheet != nullptr)
+            closeSheet();
+        page = Page::session;
+        setPushPadMode (PushPadMode::clips);
+        update();
+        return;
     }
     if (pushButtonCombo (cc, shift))
     {
@@ -1522,8 +1527,14 @@ void ShepherdUI::pushButtonPressed (int cc)
                           : pushPadMode == PushPadMode::rhythmic ? PushPadMode::slices : PushPadMode::melodic);
             update();
             return;
+        case Push2::jogPress:
+            // A Push 3's jog wheel pressed: plays the selected scene
+            if (numScenes() > 0)
+                sceneTapped (selectedScene);
+            return;
         case Push2::session:
-            setPushPadMode (pushPadMode == PushPadMode::clips ? lastPushNoteMode : PushPadMode::clips);
+            // Already in the session: the last note mode (as Note)
+            setPushPadMode (lastPushNoteMode);
             update();
             return;
         case Push2::octaveUp:
@@ -1854,6 +1865,21 @@ void ShepherdUI::pushEncoderRotated (int encoder, int increment)
     {
         pushPage->knobIncrement (encoder, increment);
         update();
+        return;
+    }
+    if (encoder == Push2::jogEncoder)
+    {
+        // A Push 3's jog wheel: the page's list (e.g. a menu's items, the text page's characters), or else the
+        // selected scene (shown; the jog wheel's press plays it)
+        if (auto* pushPage = currentPushPage(); pushPage != nullptr && pushPage->jogIncrement (increment))
+            update();
+        else if (currentPushPage() == nullptr && numScenes() > 0)
+        {
+            selectedScene = juce::jlimit (0, numScenes() - 1, selectedScene + (increment > 0 ? 1 : -1));
+            showScene (selectedScene);
+            notify ("Scene " + juce::String (selectedScene + 1));
+            update();
+        }
         return;
     }
     if (encoder < 8)
@@ -2985,12 +3011,12 @@ void ShepherdUI::askConfirmation (const juce::String& title, const juce::String&
 }
 
 void ShepherdUI::askText (const juce::String& title, const juce::String& initial, const juce::StringArray& suggestions,
-                          std::function<void (const juce::String&)> onDone)
+                          std::function<void (const juce::String&)> onDone, bool plainCharacters)
 {
     // On the Push if it was asked from it, otherwise on the screen
     if (actingFromPush)
     {
-        auto textPage = std::make_unique<TextPage> (title, initial, suggestions, std::move (onDone));
+        auto textPage = std::make_unique<TextPage> (title, initial, suggestions, std::move (onDone), plainCharacters);
         textPage->isShiftHeld = [this] { return push.isButtonPressed (Push2::shift); };
         openPushPage (std::move (textPage));
         return;

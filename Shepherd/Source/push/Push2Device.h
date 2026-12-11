@@ -12,7 +12,9 @@
     controller did, see AbleTon's "Push 2 MIDI and Display Interface"):
 
     - Input: pads (notes 36..99), buttons (CCs), encoders (relative CCs, and
-      touch notes 0..10). They are reported with the callbacks.
+      touch notes 0..10; a Push 3's jog wheel is CC 70, its press CC 94 and its
+      tilts left and right CCs 93 and 95, reported as Left and Right). They are
+      reported with the callbacks.
     - Output: the colours of the pads and buttons as palette indices (note on
       / CC values; the MIDI channel is the LED animation). The palette is set
       with sysex messages when the transport connects: the colours of the app
@@ -44,15 +46,17 @@ namespace Push2
         session = 51, addDevice = 52, addTrack = 53, octaveDown = 54, octaveUp = 55, repeat = 56, accent = 57, scale = 58,
         user = 59, mute = 60, solo = 61, pageLeft = 62, pageRight = 63, play = 85, record = 86, newButton = 87,
         duplicate = 88, automate = 89, fixedLength = 90, upperRow1 = 102, device = 110, browse = 111, mix = 112, clip = 113,
-        quantize = 116, doubleLoop = 117, deleteButton = 118, undo = 119
+        quantize = 116, doubleLoop = 117, deleteButton = 118, undo = 119,
+        jogPress = 94  // Push 3: pressing its jog wheel (tilting it left or right is reported as Left and Right)
     };
 
     /** CC of a scene button (scene 0 is the top one, 1/32t). */
     inline int sceneButton (int scene) { return scene1_32t - scene; }
 
-    // Encoders: 0..7 the ones above the display, 8 master, 9 tempo, 10 swing
+    // Encoders: 0..7 the ones above the display, 8 master, 9 tempo, 10 swing (the ones with touch notes), 11 a Push 3's
+    // jog wheel
     constexpr int numEncoders = 11;
-    constexpr int masterEncoder = 8, tempoEncoder = 9, swingEncoder = 10;
+    constexpr int masterEncoder = 8, tempoEncoder = 9, swingEncoder = 10, jogEncoder = 11;
 
     // LED animations (the MIDI channel of the colour messages)
     constexpr int animationStatic = 0, animationPulsingQuarter = 9, animationBlinkingQuarter = 14;

@@ -220,12 +220,17 @@ void Push2Device::handleIncomingMidi (const juce::MidiMessage& message)
     }
     if (! message.isController())
         return;
-    const int cc = message.getControllerNumber(), value = message.getControllerValue();
+    int cc = message.getControllerNumber();
+    const int value = message.getControllerValue();
+    // A Push 3's jog wheel tilted left or right: its Left and Right arrows
+    if (cc == 93) cc = Push2::left;
+    else if (cc == 95) cc = Push2::right;
     int encoder = -1;
     if (cc >= 71 && cc <= 78) encoder = cc - 71;
     else if (cc == 79) encoder = Push2::masterEncoder;
     else if (cc == 14) encoder = Push2::tempoEncoder;
     else if (cc == 15) encoder = Push2::swingEncoder;
+    else if (cc == 70) encoder = Push2::jogEncoder;
     if (encoder >= 0)
     {
         // Relative values: 1..63 clockwise, 127..64 anticlockwise

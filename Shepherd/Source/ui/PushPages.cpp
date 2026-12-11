@@ -123,8 +123,39 @@ void MenuPage::upperRowPressed (int index)
         item.action();
 }
 
+bool MenuPage::jogIncrement (int increment)
+{
+    // Through the items, from page to page
+    auto& level = levels.back();
+    const int shown = (int) shownItems().size();
+    if (level.jogCursor < 0)
+    {
+        level.jogCursor = increment > 0 ? 0 : shown - 1;
+        return true;
+    }
+    level.jogCursor += increment > 0 ? 1 : -1;
+    if (level.jogCursor >= shown && level.page < numPages() - 1)
+    {
+        level.page++;
+        level.jogCursor = levels.size() > 1 ? 1 : 0;  // (after Back)
+    }
+    else if (level.jogCursor < (levels.size() > 1 ? 1 : 0) && level.page > 0)
+    {
+        level.page--;
+        level.jogCursor = (int) shownItems().size() - 1;
+    }
+    level.jogCursor = juce::jlimit (0, juce::jmax (0, (int) shownItems().size() - 1), level.jogCursor);
+    return true;
+}
+
 bool MenuPage::buttonPressed (int cc, bool)
 {
+    if (cc == Push2::jogPress)
+    {
+        if (levels.back().jogCursor >= 0)
+            upperRowPressed (levels.back().jogCursor);
+        return true;
+    }
     if (cc == Push2::select)
     {
         if (close)
@@ -135,6 +166,7 @@ bool MenuPage::buttonPressed (int cc, bool)
     {
         auto& level = levels.back();
         level.page = juce::jlimit (0, numPages() - 1, level.page + (cc == Push2::pageRight ? 1 : -1));
+        level.jogCursor = -1;
         return true;
     }
     return false;
@@ -160,6 +192,12 @@ void MenuPage::draw (juce::Graphics& g)
     for (size_t i = 0; i < shown.size() && i < 8; ++i)
     {
         const auto area = juce::Rectangle<float> (partWidth * (float) i + 4.0f, 22.0f, partWidth - 8.0f, 50.0f);
+        if ((int) i == levels.back().jogCursor)
+        {
+            // The item the jog wheel points at
+            g.setColour (ShepherdColours::orange);
+            g.drawRect (area.expanded (2.0f, 2.0f), 2.0f);
+        }
         if (shown[i] == nullptr)
         {
             text (g, "Back to " + levels[levels.size() - 2].title, area, 13.0f, ShepherdColours::grayLight, juce::Justification::topLeft);
@@ -235,6 +273,12 @@ void ScenePage::knobIncrement (int knob, int increment)
     }
 }
 
+bool ScenePage::jogIncrement (int increment)
+{
+    knobIncrement (0, increment);  // The scene
+    return true;
+}
+
 std::array<PushButtonInfo, 8> ScenePage::getUpperRow()
 {
     const auto white = ShepherdColours::white;
@@ -262,6 +306,11 @@ void ScenePage::upperRowPressed (int index)
 
 bool ScenePage::buttonPressed (int cc, bool)
 {
+    if (cc == Push2::jogPress)
+    {
+        upperRowPressed (0);  // Play
+        return true;
+    }
     if (cc == Push2::select)
     {
         if (close)
@@ -449,6 +498,13 @@ void DevicePage::knobIncrement (int knob, int increment)
     // Discrete parameters a step at a time; the others in steps of 1% (Shift: 0.1%)
     const float step = info.numSteps > 1 ? 1.0f / (float) (info.numSteps - 1) : ui.push.isButtonPressed (Push2::shift) ? 0.001f : 0.01f;
     TrackControllers::setValue (*ui.audioEngine, ui.deviceDefinitions, track, controllers[knob], juce::jlimit (0.0f, 1.0f, info.value + step * (float) increment));
+}
+
+bool DevicePage::jogIncrement (int increment)
+{
+    // The instrument and the effects (as Left/Right)
+    selected = juce::jlimit (0, juce::jmax (0, (int) getSlots().size() - 1), selected + (increment > 0 ? 1 : -1));
+    return true;
 }
 
 void DevicePage::knobTouched (int knob, bool touched)
@@ -959,89 +1015,123 @@ void MixerPage::draw (juce::Graphics& g)
 //==============================================================================
 // TextPage
 
-const juce::String& TextPage::characters()
+const juce::StringArray& TextPage::allCharacterRows()
 {
-    // The groups (Shift + turn: the next group): a space, lowercase, uppercase, digits, symbols
-    static const juce::String chars (" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,()&+#'!?/:");
-    return chars;
+    static const juce::StringArray rows { "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789-_.,()&+#'!?/: " };
+    return rows;
+}
+
+const juce::StringArray& TextPage::plainCharacterRows()
+{
+    static const juce::StringArray rows { "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789 " };
+    return rows;
 }
 
 TextPage::TextPage (const juce::String& titleToShow, const juce::String& initialText, const juce::StringArray& suggestionsToShow,
-                    std::function<void (const juce::String&)> onDoneToCall)
-    : title (titleToShow), text (initialText), suggestions (suggestionsToShow), onDone (std::move (onDoneToCall))
+                    std::function<void (const juce::String&)> onDoneToCall, bool plainCharacters)
+    : title (titleToShow), text (initialText.substring (0, maximumLength)), suggestions (suggestionsToShow), onDone (std::move (onDoneToCall)),
+      rows (plainCharacters ? plainCharacterRows() : allCharacterRows())
 {
+    if (plainCharacters)
+    {
+        // Only the characters that can be typed (the initial text and the suggestions too)
+        const auto allowed = rows.joinIntoString ({});
+        text = text.retainCharacters (allowed);
+        for (auto& suggestion : suggestions)
+            suggestion = suggestion.retainCharacters (allowed);
+    }
     suggestions.removeEmptyStrings();
     suggestions.removeDuplicates (false);
-    cursor = juce::jmin (text.length(), 63);
-    offset = (cursor / 8) * 8;
+    cursor = text.length();
 }
 
-std::array<PushDisplay::KnobInfo, 8> TextPage::getKnobs()
+juce::String TextPage::selectedCharacter() const
 {
-    std::array<PushDisplay::KnobInfo, 8> knobs {};
-    for (int k = 0; k < 8; ++k)
+    return rows[row].substring (column, column + 1);
+}
+
+void TextPage::moveSelection (int increment, bool byRow)
+{
+    if (byRow)
     {
-        const int position = offset + k;
-        const auto c = position < text.length() ? text.substring (position, position + 1) : juce::String();
-        knobs[(size_t) k] = { juce::String (position + 1) + (position == cursor ? " <" : ""), c == " " ? juce::String ("_") : c,
-                              position == cursor ? ShepherdColours::orange : ShepherdColours::white,
-                              c.isEmpty() ? 0.0f : (float) juce::jmax (0, characters().indexOf (c)) / (float) (characters().length() - 1) };
+        // The same column in the next (or previous) row, or its last character
+        row = (row + (increment > 0 ? 1 : -1) + rows.size()) % rows.size();
+        column = juce::jmin (column, rows[row].length() - 1);
+        return;
     }
-    return knobs;
+    // Through all the characters, row after row (and back to the first one)
+    int total = 0, index = 0;
+    for (int r = 0; r < rows.size(); ++r)
+    {
+        if (r == row)
+            index = total + column;
+        total += rows[r].length();
+    }
+    index = ((index + increment) % total + total) % total;
+    for (row = 0; index >= rows[row].length(); ++row)
+        index -= rows[row].length();
+    column = index;
+}
+
+void TextPage::add (const juce::String& character)
+{
+    if (text.length() >= maximumLength)
+        return;
+    text = text.substring (0, cursor) + character + text.substring (cursor);
+    ++cursor;
+}
+
+void TextPage::deleteBackwards()
+{
+    if (cursor == 0)
+        return;
+    text = text.substring (0, cursor - 1) + text.substring (cursor);
+    --cursor;
 }
 
 void TextPage::knobIncrement (int knob, int increment)
 {
-    const int position = offset + knob;
-    cursor = position;
-    if (position > 63)
+    // The 8th encoder: the cursor; the others: the character (a step every 2, so that it can be stopped on one)
+    knobRemainder += increment;
+    const int steps = knobRemainder / 2;
+    knobRemainder -= steps * 2;
+    if (steps == 0)
         return;
-    while (text.length() <= position)
-        text << " ";
-    const auto& chars = characters();
-    int index = juce::jmax (0, chars.indexOf (text.substring (position, position + 1)));
-    if (isShiftHeld && isShiftHeld())
-    {
-        // The start of the next (or previous) group: space, a, A, 0, symbols
-        const int starts[] = { 0, 1, 27, 53, 63 };
-        int group = 0;
-        for (int g = 0; g < 5; ++g)
-            if (index >= starts[g])
-                group = g;
-        index = starts[juce::jlimit (0, 4, group + (increment > 0 ? 1 : (index == starts[group] ? -1 : 0)))];
-    }
+    if (knob == 7)
+        cursor = juce::jlimit (0, text.length(), cursor + steps);
     else
-        index = (index + increment % chars.length() + chars.length()) % chars.length();
-    text = text.substring (0, position) + chars.substring (index, index + 1) + text.substring (position + 1);
+        moveSelection (steps, isShiftHeld && isShiftHeld());
 }
 
-void TextPage::knobTouched (int knob, bool touched)
+bool TextPage::jogIncrement (int increment)
 {
-    if (touched)
-        cursor = offset + knob;
+    // The jog wheel has detents: a character each
+    moveSelection (increment > 0 ? 1 : -1, isShiftHeld && isShiftHeld());
+    return true;
 }
 
 std::array<PushButtonInfo, 8> TextPage::getUpperRow()
 {
-    std::array<PushButtonInfo, 8> row;
+    std::array<PushButtonInfo, 8> upper;
     for (int i = 0; i < juce::jmin (8, suggestions.size()); ++i)
-        row[(size_t) i] = { shortLabel (suggestions[i]), ShepherdColours::grayLight };
-    return row;
+        upper[(size_t) i] = { shortLabel (suggestions[i]), ShepherdColours::grayLight };
+    return upper;
 }
 
 void TextPage::upperRowPressed (int index)
 {
     if (! juce::isPositiveAndBelow (index, juce::jmin (8, suggestions.size())))
         return;
-    text = suggestions[index];
-    cursor = juce::jmin (text.length(), 63);
-    offset = (cursor / 8) * 8;
+    text = suggestions[index].substring (0, maximumLength);
+    cursor = text.length();
 }
 
 std::array<PushButtonInfo, 8> TextPage::getLowerRow()
 {
-    return {{ { "Cancel", ShepherdColours::red }, { "Insert", ShepherdColours::white }, { "Delete", ShepherdColours::white },
-              { "Clear", ShepherdColours::white }, {}, {}, {}, { "Done", ShepherdColours::green } }};
+    const auto character = selectedCharacter();
+    return {{ { "Cancel", ShepherdColours::red }, { "Add " + (character == " " ? juce::String ("space") : character), ShepherdColours::orange },
+              { "Space", ShepherdColours::white }, { "Delete", ShepherdColours::white }, { "Clear", ShepherdColours::white },
+              {}, {}, { "Done", ShepherdColours::green } }};
 }
 
 void TextPage::lowerRowPressed (int index)
@@ -1052,17 +1142,12 @@ void TextPage::lowerRowPressed (int index)
             if (close)
                 close();
             break;
-        case 1:
-            if (cursor <= text.length() && text.length() < 64)
-                text = text.substring (0, cursor) + " " + text.substring (cursor);
-            break;
-        case 2:
-            if (cursor < text.length())
-                text = text.substring (0, cursor) + text.substring (cursor + 1);
-            break;
-        case 3:
+        case 1: add (selectedCharacter()); break;
+        case 2: add (" "); break;
+        case 3: deleteBackwards(); break;
+        case 4:
             text = {};
-            cursor = offset = 0;
+            cursor = 0;
             break;
         case 7:
         {
@@ -1082,46 +1167,87 @@ void TextPage::lowerRowPressed (int index)
 bool TextPage::buttonPressed (int cc, bool shift)
 {
     juce::ignoreUnused (shift);
-    if (cc == Push2::pageLeft || cc == Push2::pageRight || cc == Push2::left || cc == Push2::right)
+    switch (cc)
     {
-        // A page of 8 characters (Left/Right: the cursor)
-        if (cc == Push2::left || cc == Push2::right)
-            cursor = juce::jlimit (0, 63, cursor + (cc == Push2::right ? 1 : -1));
-        else
-            cursor = juce::jlimit (0, 56, offset + (cc == Push2::pageRight ? 8 : -8));
-        offset = (cursor / 8) * 8;
-        return true;
+        case Push2::left:
+        case Push2::right:
+            cursor = juce::jlimit (0, text.length(), cursor + (cc == Push2::right ? 1 : -1));
+            return true;
+        case Push2::pageLeft:  cursor = 0; return true;
+        case Push2::pageRight: cursor = text.length(); return true;
+        case Push2::up:
+        case Push2::down:
+            moveSelection (cc == Push2::down ? 1 : -1, true);
+            return true;
+        case Push2::jogPress:     add (selectedCharacter()); return true;
+        case Push2::deleteButton: deleteBackwards(); return true;
+        case Push2::select:       return true;  // Not closed by Select (Cancel or Done)
+        default: return false;
     }
-    return cc == Push2::select;  // Not closed by Select (Cancel or Done)
 }
 
 bool TextPage::getButtonColour (int cc, juce::Colour& colour)
 {
-    if (cc == Push2::pageLeft) { colour = offset > 0 ? ShepherdColours::white : ShepherdColours::black; return true; }
-    if (cc == Push2::pageRight) { colour = offset < 56 ? ShepherdColours::white : ShepherdColours::black; return true; }
-    if (cc == Push2::left || cc == Push2::right) { colour = ShepherdColours::white; return true; }
-    return false;
+    switch (cc)
+    {
+        case Push2::left: case Push2::pageLeft:   colour = cursor > 0 ? ShepherdColours::white : ShepherdColours::black; return true;
+        case Push2::right: case Push2::pageRight: colour = cursor < text.length() ? ShepherdColours::white : ShepherdColours::black; return true;
+        case Push2::up: case Push2::down:         colour = ShepherdColours::white; return true;
+        case Push2::deleteButton:                 colour = cursor > 0 ? ShepherdColours::white : ShepherdColours::black; return true;
+        default: return false;
+    }
 }
 
 void TextPage::draw (juce::Graphics& g)
 {
-    // The title, then the whole text with the characters on the encoders underlined and the cursor
-    PushDrawing::text (g, title, { 6.0f, 84.0f, 600.0f, 18.0f }, 13.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+    // The title and the text with its cursor, then the characters with the selected one
+    const bool hasUpperRow = suggestions.size() > 0;
+    const float top = hasUpperRow ? 20.0f : 4.0f;
+    PushDrawing::text (g, title, { 8.0f, top, 360.0f, 18.0f }, 13.0f, ShepherdColours::grayLight);
+    PushDrawing::text (g, "Turn: a character (Shift: a row)  |  8th encoder, Left/Right: cursor  |  Delete: back",
+                       { 360.0f, top, 592.0f, 18.0f }, 11.0f, ShepherdColours::grayDark, juce::Justification::centredRight);
+
     const juce::Font font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::plain));
     g.setFont (font);
     const float charWidth = juce::GlyphArrangement::getStringWidth (font, "M");
-    const float x0 = 6.0f, y = 104.0f;
+    const float textY = top + 20.0f, textHeight = 26.0f;
+    // Scrolled so that the cursor is shown
+    const int fits = (int) ((PushDrawing::displayWidth - 16.0f) / charWidth) - 1;
+    const int first = juce::jmax (0, cursor - fits);
     g.setColour (ShepherdColours::control);
-    g.fillRect (x0 + charWidth * (float) offset, y + 26.0f, charWidth * 8.0f, 2.0f);
-    g.setColour (ShepherdColours::orange);
-    g.fillRect (x0 + charWidth * (float) cursor, y, charWidth, 26.0f);
-    for (int i = 0; i < text.length(); ++i)
+    g.fillRect (8.0f, textY, PushDrawing::displayWidth - 16.0f, textHeight);
+    for (int i = first; i < text.length(); ++i)
     {
-        g.setColour (i == cursor ? ShepherdColours::black : (i >= offset && i < offset + 8) ? ShepherdColours::white : ShepherdColours::grayDark);
-        g.drawText (text.substring (i, i + 1), juce::Rectangle<float> (x0 + charWidth * (float) i, y, charWidth, 26.0f), juce::Justification::centred);
+        g.setColour (ShepherdColours::white);
+        g.drawText (text.substring (i, i + 1), juce::Rectangle<float> (12.0f + charWidth * (float) (i - first), textY, charWidth, textHeight), juce::Justification::centred);
     }
-    PushDrawing::text (g, "Shift + turn: a, A, 0, symbols  |  Page: 8 more", { 600.0f, 84.0f, 354.0f, 18.0f }, 11.0f, ShepherdColours::grayLight,
-                       juce::Justification::centredRight);
+    const float cursorX = 12.0f + charWidth * (float) (cursor - first);
+    g.setColour (ShepherdColours::orange);
+    g.fillRect (cursorX - 1.0f, textY + 2.0f, 3.0f, textHeight - 4.0f);
+    if (text.isEmpty())
+        PushDrawing::text (g, "(empty)", { cursorX + 8.0f, textY, 200.0f, textHeight }, 13.0f, ShepherdColours::grayDark);
+
+    // The characters: rows of cells, from under the text to the lower row's labels
+    const float gridTop = textY + textHeight + 4.0f, gridBottom = PushDrawing::lowerRowTop - 2.0f;
+    const float cellHeight = (gridBottom - gridTop) / (float) rows.size(), cellWidth = (PushDrawing::displayWidth - 16.0f) / 26.0f;
+    g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jmin (16.0f, cellHeight - 2.0f), juce::Font::plain)));
+    for (int r = 0; r < rows.size(); ++r)
+        for (int c = 0; c < rows[r].length(); ++c)
+        {
+            const juce::Rectangle<float> cell (8.0f + cellWidth * (float) c, gridTop + cellHeight * (float) r, cellWidth, cellHeight);
+            const bool selected = r == row && c == column;
+            if (selected)
+            {
+                g.setColour (ShepherdColours::orange);
+                g.fillRect (cell.reduced (1.0f, 0.0f));
+            }
+            const auto character = rows[r].substring (c, c + 1);
+            g.setColour (selected ? ShepherdColours::black : ShepherdColours::white);
+            if (character == " ")
+                PushDrawing::text (g, "SP", cell, 11.0f, selected ? ShepherdColours::black : ShepherdColours::grayLight, juce::Justification::centred);
+            else
+                g.drawText (character, cell, juce::Justification::centred);
+        }
 }
 
 //==============================================================================
@@ -1305,6 +1431,15 @@ std::array<PushDisplay::KnobInfo, 8> SetupPage::getKnobs()
     return {};
 }
 
+bool SetupPage::jogIncrement (int increment)
+{
+    // The sessions or the devices, in their tabs (the tabs are the upper row's)
+    if (tab != sessions && tab != devices)
+        return false;
+    knobIncrement (0, increment);
+    return true;
+}
+
 void SetupPage::knobIncrement (int knob, int increment)
 {
     switch (tab)
@@ -1472,7 +1607,7 @@ void SetupPage::lowerRowPressed (int index)
             {
                 if (safe != nullptr && name.isNotEmpty())
                     safe->saveSession (safe->sequencer.sessionFileFor (name));
-            });
+            }, true);  // Letters, digits and spaces (the session's folder is named after it)
         else if (index == 3 && selected != juce::File())
             ui.askConfirmation ("Load session", "Load " + selected.getFileNameWithoutExtension() + "? (Save the current session first if you want to keep its changes.)",
                                 "Load", [callbacks, selected] { callbacks.loadSession (selected); });
@@ -1536,6 +1671,12 @@ void SetupPage::lowerRowPressed (int index)
 
 bool SetupPage::buttonPressed (int cc, bool)
 {
+    if (cc == Push2::jogPress)
+    {
+        if (tab == sessions)
+            lowerRowPressed (3);  // Load the selected session (asks first)
+        return true;
+    }
     if (cc == Push2::setup || cc == Push2::select)
     {
         if (close)
@@ -1764,6 +1905,12 @@ void FreesoundPage::knobIncrement (int knob, int increment)
     }
 }
 
+bool FreesoundPage::jogIncrement (int increment)
+{
+    knobIncrement (0, increment);  // The result selected
+    return true;
+}
+
 std::array<PushButtonInfo, 8> FreesoundPage::getUpperRow()
 {
     std::array<PushButtonInfo, 8> row;
@@ -1836,8 +1983,17 @@ void FreesoundPage::lowerRowPressed (int index)
     }
 }
 
-bool FreesoundPage::buttonPressed (int cc, bool)
+bool FreesoundPage::buttonPressed (int cc, bool shift)
 {
+    if (cc == Push2::jogPress)
+    {
+        // Previews the result selected (Shift: loads it)
+        if (shift)
+            lowerRowPressed (7);
+        else if (juce::isPositiveAndBelow (selected, (int) results.size()))
+            preview();
+        return true;
+    }
     if (cc == Push2::pageLeft || cc == Push2::pageRight)
     {
         // The next (or previous) page of results
@@ -1972,6 +2128,12 @@ void BrowsePage::knobIncrement (int knob, int increment)
         selected = juce::jlimit (0, juce::jmax (0, (int) entries.size() - 1), selected + (increment > 0 ? 1 : -1));
 }
 
+bool BrowsePage::jogIncrement (int increment)
+{
+    knobIncrement (0, increment);  // The folder or file selected
+    return true;
+}
+
 std::array<PushButtonInfo, 8> BrowsePage::getUpperRow()
 {
     std::array<PushButtonInfo, 8> row;
@@ -2044,8 +2206,17 @@ void BrowsePage::lowerRowPressed (int index)
     }
 }
 
-bool BrowsePage::buttonPressed (int cc, bool)
+bool BrowsePage::buttonPressed (int cc, bool shift)
 {
+    if (cc == Push2::jogPress)
+    {
+        // As the entry's button: opens the folder or previews the file (Shift: loads it)
+        if (shift)
+            lowerRowPressed (7);
+        else
+            upperRowPressed (selected % 8);
+        return true;
+    }
     if (cc == Push2::select || cc == Push2::browse)
     {
         if (close) close();
