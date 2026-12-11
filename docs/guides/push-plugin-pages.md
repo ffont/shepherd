@@ -13,8 +13,9 @@ Pages are for JUCE plugins in any format (AU, AUv3, VST3, LV2), on all of Shephe
 
 <img src="../../push/plugin-page.png" width="720"/>
 
-*The page of the example plugin: the knobs (drawn by the page as bars, the cutoff's with a mark where an LFO has
-it now), the waves to choose from, and the filter's curve, which moves with the LFO.*
+*The page of the example plugin: its parameters on the knobs (drawn by the page as bars, the cutoff's with a mark
+where an LFO has it now), the waves (the wave knob goes through them), and the filter's curve, which moves with the
+LFO. The lower row still selects tracks.*
 
 ## Adding a page to a plugin
 

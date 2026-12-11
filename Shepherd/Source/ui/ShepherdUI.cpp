@@ -4525,7 +4525,7 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
                 safe->closeSheet();
                 safe->openDeviceUIPage (0, {});
                 // SHEPHERD_DEBUG_PUSH_UI_TEST=knobs|lists|menu|text|confirm: a second later, as if from the Push: knob
-                // 5 up by 20 and upper row button 3 (knobs), knob 8 and the jog wheel (lists), or lower row button 1, 2
+                // 5 up by 20, knob 4 up by 12 and upper row button 3 (knobs), knob 8 and the jog wheel (lists), or lower row button 1, 2
                 // or 3 (the demo page: a menu, a text, a confirmation)
                 const auto test = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_UI_TEST", {});
                 if (test.isNotEmpty())
@@ -4538,6 +4538,7 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
                         if (test == "knobs")
                         {
                             page->knobIncrement (4, 20);
+                            page->knobIncrement (3, 12);
                             page->upperRowPressed (2);
                         }
                         else if (test == "lists")

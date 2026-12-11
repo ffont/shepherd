@@ -9,12 +9,14 @@
     display (regionBody):
 
     - Knobs 1-8: Gain, Attack, Release, Wave, Cutoff, Resonance, LFO rate,
-      LFO depth. All but Wave are the plugin's parameters (Shepherd turns
-      them); the cutoff knob shows where the LFO has it (modulation dot).
-    - Under knobs 1-4, the waves (the upper row's buttons 2-5 choose them
-      too); under knobs 5-8, the filter's curve, moving with the LFO (the
-      upper row's buttons 6-8: low pass, band pass, high pass).
-    - The lower row's first button asks for a name (text entry).
+      LFO depth, the plugin's parameters (Shepherd turns them; the wave knob
+      goes through the waves); the cutoff knob shows where the LFO has it
+      (modulation mark).
+    - Under knobs 1-4, the waves (the one chosen lit); under knobs 5-8, the
+      filter's curve, moving with the LFO (the upper row's buttons 6-8: low
+      pass, band pass, high pass).
+    - The upper row's button 2 asks for a name (text entry). The lower row
+      and the track names stay Shepherd's.
 
     Shepherd finds the page through updateTrackProperties (see
     PushUIExtension). MIT, as Shepherd.
@@ -65,7 +67,6 @@ public:
     void paint (juce::Graphics& g, pu::PushCanvas& canvas) override;
     void opened() override { startTimerHz (30); }
     void closed() override { stopTimer(); }
-    void knobTurned (int knob, int increment, uint32_t modifiers) override;
     void buttonPressed (int row, int index, bool pressed, uint32_t modifiers) override;
     void requestResult (int requestId, bool cancelled, int index, const juce::String& text) override;
 
@@ -75,7 +76,6 @@ private:
     void paintFilter (juce::Graphics& g, pu::PushCanvas& canvas);
 
     ExampleProcessor& processor;
-    int knobTicks = 0;
     float lastCutoff = 0.0f;
 };
 
@@ -112,7 +112,6 @@ public:
     juce::String title { "My synth" };
 
     int getWave() const { return wave->getIndex(); }
-    void setWave (int index) { *wave = juce::jlimit (0, waveNames.size() - 1, index); }
     /** The cutoff the LFO gives now (any thread). */
     float getModulatedCutoff() const { return modulatedCutoff.load(); }
 
@@ -218,22 +217,20 @@ private:
 //==============================================================================
 namespace
 {
-    // The plugin's parameters on the knobs (-1: the wave, the page's own knob)
-    const int knobParameters[8] = { 0, 1, 2, -1, 4, 5, 7, 8 };
+    // The plugin's parameters on the knobs
+    const int knobParameters[8] = { 0, 1, 2, 3, 4, 5, 7, 8 };
 }
 
 void ExamplePage::getLayout (pu::Layout& layout)
 {
     for (int k = 0; k < 8; ++k)
         layout.knobs[k].parameter = knobParameters[k];  // Shepherd turns them (the page draws them)
-    for (int i = 0; i < waveNames.size(); ++i)
-        layout.upperRow[i] = { waveNames[i].toStdString(), i == processor.getWave() ? 0xffffffffu : 0xff5a5a5au, i == processor.getWave(), false };
+    layout.upperRow[0] = { "Rename", 0xffffffffu, false, false };
     const char* filterLabels[] = { "LP", "BP", "HP" };
     for (int i = 0; i < 3; ++i)
         layout.upperRow[4 + i] = { filterLabels[i], i == processor.filterType->getIndex() ? 0xffffffffu : 0xff5a5a5au,
                                    i == processor.filterType->getIndex(), false };
-    layout.lowerRow[0] = { "Rename", 0xffffffffu, false, false };
-    layout.usesLowerRow = true;
+    layout.usesLowerRow = false;  // The lower row selects tracks, the display shows their names
     layout.regions = pu::regionBody;
     layout.frameRate = 30;
 }
@@ -245,21 +242,12 @@ void ExamplePage::paint (juce::Graphics& g, pu::PushCanvas& canvas)
     {
         pu::Knob knob;
         knob.round = false;
-        if (knobParameters[k] < 0)
-        {
-            knob.title = "WAVE";
-            knob.value = (float) processor.getWave() / (float) (waveNames.size() - 1);
-            knob.valueText = waveNames[processor.getWave()].toStdString();
-        }
-        else
-        {
-            auto* parameter = processor.getParameters()[knobParameters[k]];
-            knob.title = parameter->getName (20).toUpperCase().toStdString();
-            knob.value = parameter->getValue();
-            knob.valueText = parameter->getCurrentValueAsText().toStdString();
-            if (parameter == processor.cutoff && processor.lfoDepth->get() > 0.0f)
-                knob.modulation = { processor.cutoff->convertTo0to1 (processor.getModulatedCutoff()) };
-        }
+        auto* parameter = processor.getParameters()[knobParameters[k]];
+        knob.title = parameter->getName (20).toUpperCase().toStdString();
+        knob.value = parameter->getValue();
+        knob.valueText = parameter->getCurrentValueAsText().toStdString();
+        if (parameter == processor.cutoff && processor.lfoDepth->get() > 0.0f)
+            knob.modulation = { processor.cutoff->convertTo0to1 (processor.getModulatedCutoff()) };
         canvas.knob (canvas.part (k, 20.0f, 84.0f), knob);
     }
     paintWaves (g, canvas);
@@ -360,28 +348,14 @@ void ExamplePage::timerCallback()
     }
 }
 
-void ExamplePage::knobTurned (int knob, int increment, uint32_t)
-{
-    if (knobParameters[knob] >= 0)
-        return;
-    knobTicks += increment;
-    if (std::abs (knobTicks) >= 6)
-    {
-        processor.setWave (processor.getWave() + (knobTicks > 0 ? 1 : -1));
-        knobTicks = 0;
-    }
-}
-
 void ExamplePage::buttonPressed (int row, int index, bool pressed, uint32_t)
 {
     if (! pressed)
         return;
-    if (row == pu::rowUpper && index < waveNames.size())
-        processor.setWave (index);
+    if (row == pu::rowUpper && index == 0)
+        askText (1, "Name", processor.title);
     else if (row == pu::rowUpper && index >= 4)
         *processor.filterType = index - 4;
-    else if (row == pu::rowLower && index == 0)
-        askText (1, "Name", processor.title);
 }
 
 void ExamplePage::requestResult (int requestId, bool cancelled, int, const juce::String& text)
