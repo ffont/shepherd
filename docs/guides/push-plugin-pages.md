@@ -145,9 +145,10 @@ picture, `image`: `canvas.imageId (image)`). Setting `selected` to another value
 
 From any of the page's functions:
 
-- `showMenu (requestId, title, items)`: a menu on the Push (with submenus, checked items, headers); the answer is
-  `requestResult (requestId, cancelled, itemId, {})`. Cancelling a menu, a text or a confirmation gives
-  `cancelled` true (a menu closed with Back gives nothing).
+- `showMenu (requestId, title, items)`: a flat menu uses Shepherd's wrapping list selector. Turn an encoder or the
+  jog wheel to browse and press Select or the jog wheel to choose. The answer is
+  `requestResult (requestId, cancelled, itemId, {})`. Back cancels the selector. Menus with submenus use the upper-row
+  buttons and send a result when an item is chosen.
 - `askText (requestId, title, initialText)`: Shepherd's text entry; the answer has the text.
 - `confirm (requestId, message, buttonLabel)`: a confirmation.
 - `notify (message)`: a message shown for a moment.

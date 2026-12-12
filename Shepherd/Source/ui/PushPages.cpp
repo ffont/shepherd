@@ -245,7 +245,8 @@ namespace
     }
 }
 
-PushListPage::PushListPage (MenuModel menu) : title (menu.getTitle())
+PushListPage::PushListPage (MenuModel menu, std::function<void()> onCancel)
+    : title (menu.getTitle()), cancel (std::move (onCancel))
 {
     for (auto& item : menu.items)
         if (item.kind == MenuModel::Item::Kind::item)
@@ -299,8 +300,13 @@ bool PushListPage::goBack()
 {
     if (choosingChild)
         choosingChild = false;
-    else if (close)
-        close();
+    else
+    {
+        if (close)
+            close();
+        if (cancel)
+            cancel();
+    }
     return true;
 }
 
@@ -1408,6 +1414,12 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
             }
             case pu::Request::menu:
             {
+                const auto respond = [this, requestId, uiPointer = &ui] (bool cancelled, int id)
+                {
+                    for (const auto& page : uiPointer->pushPages())
+                        if (page.get() == this)
+                            return sendResult (requestId, cancelled, id, {});
+                };
                 std::function<MenuModel (const pu::List&)> makeMenu = [&] (const pu::List& items)
                 {
                     MenuModel menu;
@@ -1421,11 +1433,9 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                         else if (! submenu.empty())
                             menu.addSubMenu (label, makeMenu (submenu));
                         else
-                            menu.addItem (label, true, o.getBool (pu::fChecked), [this, requestId, id = (int) o.getInt (pu::fId), uiPointer = &ui]
+                            menu.addItem (label, true, o.getBool (pu::fChecked), [respond, id = (int) o.getInt (pu::fId)]
                             {
-                                for (const auto& p : uiPointer->pushPages())
-                                    if (p.get() == this)
-                                        return sendResult (requestId, false, id, {});
+                                respond (false, id);
                             });
                     }
                     return menu;
@@ -1439,7 +1449,11 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                         titled.items.push_back (i);
                     menu = titled;
                 }
-                ui.openPushPage (std::make_unique<MenuPage> (menu));
+                const bool hasSubmenus = std::any_of (menu.items.begin(), menu.items.end(), [] (const auto& item) { return item.hasSubmenu; });
+                if (hasSubmenus)
+                    ui.openPushPage (std::make_unique<MenuPage> (menu));
+                else
+                    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu), [respond] { respond (true, 0); }));
                 break;
             }
         }

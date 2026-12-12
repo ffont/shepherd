@@ -148,7 +148,7 @@ private:
 class PushListPage : public PushPage
 {
 public:
-    explicit PushListPage (MenuModel menu);
+    explicit PushListPage (MenuModel menu, std::function<void()> onCancel = {});
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     void knobIncrement (int knob, int increment) override;
@@ -163,6 +163,7 @@ private:
     int row = 0, choice = 0;
     int primaryColumnSlots = 1, childColumnSlots = 1;
     bool choosingChild = false;
+    std::function<void()> cancel;
 };
 
 /** The scene settings (Shift + scene button, a panel of Session view): the scene, its length and position on the
