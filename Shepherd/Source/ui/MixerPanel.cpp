@@ -107,7 +107,6 @@ bool ChannelStrip::isOn (const juce::Identifier& property) const
 void ChannelStrip::update()
 {
     float db = 0.0f;
-    std::pair<float, float> levels;
     if (track >= 0)
     {
         const auto audio = engine.getTrackAudioState (track, false);
@@ -261,6 +260,13 @@ MixerPanel::~MixerPanel()
 int MixerPanel::getNumTracks() const
 {
     return juce::jmin (8, (int) ShepherdModel::getTracks (sequencer.getState()).size());
+}
+
+std::pair<float, float> MixerPanel::getPeakLevels (int track) const
+{
+    const int master = strips.size() - 1;
+    const auto* strip = track < 0 ? strips[master] : track < master ? strips[track] : nullptr;
+    return strip != nullptr ? strip->getPeakLevels() : std::pair<float, float> {};
 }
 
 void MixerPanel::update()

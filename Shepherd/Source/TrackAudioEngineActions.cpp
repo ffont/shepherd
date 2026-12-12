@@ -184,7 +184,7 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     static const juce::StringArray trackActions {
         ACTION_ADDRESS_TRACK_SET_SOURCE, ACTION_ADDRESS_TRACK_SET_INSTRUMENT, ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE,
         ACTION_ADDRESS_TRACK_SET_GAIN, ACTION_ADDRESS_TRACK_SET_PAN, ACTION_ADDRESS_TRACK_SET_MUTE, ACTION_ADDRESS_TRACK_SET_SOLO,
-        ACTION_ADDRESS_TRACK_SET_PARAMETER, ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, ACTION_ADDRESS_TRACK_ADD_EFFECT,
+        ACTION_ADDRESS_TRACK_SET_PARAMETER, ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, ACTION_ADDRESS_TRACK_ADD_EFFECT,
         ACTION_ADDRESS_TRACK_REMOVE_EFFECT, ACTION_ADDRESS_TRACK_MOVE_EFFECT, ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED,
         ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS,
         ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE };
@@ -279,6 +279,23 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         if (parameters[1].isNotEmpty() && ! getEffectState (track, parameters[1]).isValid())
             return ActionResult::fail ("No effect with uuid " + parameters[1]);
         setPluginParameterPage (track, parameters[1], parameters[2].getIntValue());
+        return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM)
+    {
+        if (auto error = need (2, "the effect (empty for the instrument) and the preset index")) return error;
+        if (parameters[2].isEmpty() || parameters[2].length() > 10 || ! parameters[2].containsOnly ("0123456789"))
+            return ActionResult::fail ("The preset index must be a non-negative integer");
+        if (parameters[1].isNotEmpty())
+            if (auto error = effectOf()) return error;
+        const auto slot = parameters[1].isEmpty() ? getInstrumentSlot (track) : getEffectPluginSlot (track, parameters[1]);
+        if (slot == nullptr || slot->instance == nullptr)
+            return ActionResult::fail ("The plugin is unavailable");
+        const auto program = parameters[2].getLargeIntValue();
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        if (program >= slot->instance->getNumPrograms())
+            return ActionResult::fail ("No plugin preset at index " + parameters[2]);
+        slot->instance->setCurrentProgram ((int) program);
         return ActionResult::ok();
     }
     if (action == ACTION_ADDRESS_TRACK_ADD_EFFECT)

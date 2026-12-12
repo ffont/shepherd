@@ -162,13 +162,20 @@ public:
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTapped (int knob) override;
-    /** Push 2 upper row: Play and Quantize where the Python controller had them (1 and 3), then the other buttons. */
+    /** Push upper row (Clip view): the clip's actions (Double and Delete are the Push's own buttons). Generate, Load
+        audio file and Freesound are panels: the generator's has Back first. */
     std::array<LedButton*, 8> getUpperRowButtons() override
     {
+        if (mode == Mode::generator)
+            return { &generatorBackButton, &runGeneratorButton, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
         if (audioMode())
-            return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, &undoButton, &clearButton, nullptr };
-        return { &playButton, &recordButton, &quantizeButton, &doubleButton, &clearButton, &undoButton, &deleteNoteButton, &generateButton };
+            return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, nullptr, &copyButton, &pasteButton };
+        if (mode == Mode::note)
+            return { &noteBackButton, &playButton, &recordButton, &quantizeButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
+        return { &playButton, &recordButton, &quantizeButton, nullptr, &copyButton, &pasteButton, &freezeButton, &generateButton };
     }
+    /** Leaves the generator or clears the note selection. */
+    bool goBack();
     /** Below the knobs: audio clips, the whole file's waveform, the clip's part lit; MIDI clips, all the notes, the
         selected ones in white, and the pads' area, or with Automate the curve the pads edit (the selected note's
         expression, or the lane). */
@@ -421,7 +428,7 @@ private:
     struct AudioPosition { std::shared_ptr<const AudioClipPlayback> playback; double total = 0.0, start = 0.0, secondsPerBeat = 0.5; };
     AudioPosition getAudioPosition() const;
     double lastPushAudioTurn = 0.0;  // Stretch, pitch and audio BPM turned on the Push: applied once they stop turning
-    void applyPendingAudioValues();
+    void applyPendingAudioValues (bool immediately = false);
     void loadAudioFile();
     std::unique_ptr<juce::FileChooser> fileChooser;
     NoteValueControl gainControl { "Gain" }, speedControl { "Speed" }, stretchControl { "Stretch" }, pitchControl { "Pitch" };
@@ -486,6 +493,7 @@ private:
     // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
     std::vector<NoteEvent> notesInPad (int column, int row) const;
+    void clampPushPadRows();
     void fitPadsToNotes();
     void showNoteOnPads (const NoteEvent& note);  // Moves the pads (if needed) so that they show the note
     void drawPushNotes (juce::Graphics& g);
@@ -551,6 +559,9 @@ private:
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, quantizeButton { "Quantize", Icon::quantize };
     LedButton doubleButton { "Double", Icon::doubleClip }, clearButton { "Clear", Icon::deleteClip }, undoButton { "Undo", Icon::undo };
     LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
+    LedButton copyButton { "Copy" }, pasteButton { "Paste" };  // On the Push (the clip menu's)
+    LedButton noteBackButton { "< Back" };
+    LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" };  // The generator's panel on the Push
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows

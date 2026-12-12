@@ -149,6 +149,29 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     freezeButton.onTap = [this] { if (onFreeze) onFreeze (track, scene); };
     deleteNoteButton.onTap = [this] { deleteSelectedNotes(); };
     generateButton.onTap = [this] { setGeneratorShown (mode != Mode::generator); };
+    noteBackButton.onTap = [this] { goBack(); };
+    generatorBackButton.onTap = [this] { goBack(); };
+    runGeneratorButton.onTap = [this] { generateSequence(); };
+    copyButton.onTap = [this]
+    {
+        if (clipInfo().isEmpty())
+        {
+            if (notify) notify ("The clip is empty");
+            return;
+        }
+        clipAction (ACTION_ADDRESS_CLIP_COPY);
+        if (notify) notify ("Copied clip " + juce::String (track + 1) + "-" + juce::String (scene + 1));
+    };
+    pasteButton.onTap = [this]
+    {
+        if (! sequencer.hasCopiedClip())
+        {
+            if (notify) notify ("No clip copied: Copy one first");
+            return;
+        }
+        clipAction (ACTION_ADDRESS_CLIP_PASTE);
+        if (notify) notify ("Pasted in clip " + juce::String (track + 1) + "-" + juce::String (scene + 1));
+    };
     // The step's length (the step sequencer's; the piano roll snaps to 16th notes)
     gridButton.onTap = [this]
     {
@@ -412,6 +435,7 @@ void ClipEditor::setStepsMode (bool steps)
         lowestNote = stepBaseNote();
     else
         centreViewOnNotes();
+    clampPushPadRows();
     resized();
     generatorPanel.refresh();
     update();
@@ -796,6 +820,8 @@ void ClipEditor::layoutOverlays()
 void ClipEditor::setClip (int trackIndex, int sceneIndex)
 {
     const bool changed = trackIndex != track || sceneIndex != scene;
+    if (changed)
+        applyPendingAudioValues (true);
     track = trackIndex;
     scene = sceneIndex;
     if (changed || ! lastState.isValid())
@@ -816,6 +842,13 @@ void ClipEditor::setClip (int trackIndex, int sceneIndex)
 //==============================================================================
 // Push 2 step editor (Push2Controller's ClipEditMode)
 
+void ClipEditor::clampPushPadRows()
+{
+    const int first = stepsMode() ? juce::jmin (120, stepBaseNote()) : 0;
+    const int last = stepsMode() ? juce::jlimit (first, 120, stepBaseNote() + stepRows() - 8) : 120;
+    padsLowestNote = juce::jlimit (first, last, padsLowestNote);
+}
+
 void ClipEditor::fitPadsToNotes()
 {
     // The clip's notes on the 8 rows (centred if they take fewer; the lowest ones if they take more), from its start
@@ -831,7 +864,7 @@ void ClipEditor::fitPadsToNotes()
         }
         padsLowestNote = highest - lowest < 8 ? lowest - (7 - (highest - lowest)) / 2 : lowest;
     }
-    padsLowestNote = juce::jlimit (0, 120, padsLowestNote);
+    clampPushPadRows();
     padsBeatOffset = 0.0;
 }
 
@@ -995,6 +1028,8 @@ void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
     else
     {
         const int midiNote = padsLowestNote + (7 - row);
+        if (stepsMode() && (midiNote < stepBaseNote() || midiNote >= stepBaseNote() + stepRows()))
+            return;
         addNote (midiNote, padsBeatOffset + column * padStep(), padStep(), (float) juce::jlimit (1, 127, velocity) / 127.0f);
         previewNote (midiNote, padStep(), (float) juce::jlimit (1, 127, velocity) / 127.0f);
     }
@@ -1005,7 +1040,8 @@ bool ClipEditor::arrowPressed (int dx, int dy, bool shift)
 {
     if (dy != 0)
     {
-        padsLowestNote = juce::jlimit (0, 120, padsLowestNote + dy * (shift ? 1 : 7));
+        padsLowestNote += dy * (shift ? 1 : 7);
+        clampPushPadRows();
         if (notify)
             notify ("Pads: notes " + noteName (padsLowestNote) + " to " + noteName (padsLowestNote + 7));
     }
@@ -1024,9 +1060,8 @@ LedButton* ClipEditor::getPushActionButton (const juce::String& name)
 {
     if (name == "double") return &doubleButton;
     if (name == "quantize") return &quantizeButton;
-    if (name == "delete") return &clearButton;
+    if (name == "delete") return &clearButton;  // The selected notes, or else the clip
     if (name == "record") return &recordButton;
-    if (name == "clip") return &generateButton;
     if (name == "automate") return audioMode() ? nullptr : &automateButton;
     if (name == "layout") return audioMode() ? nullptr : &viewButton;
     return nullptr;
@@ -1811,7 +1846,6 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
         }};
         if (algorithm == 1)
             knobs[3] = { "MAX DUR", juce::String (generatorMaxDuration, 3) };
-        knobs[7] = { "GENERATE", "Tap knob 1", ShepherdColours::orange };
         return knobs;
     }
     if (mode == Mode::note)
@@ -1828,7 +1862,7 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
                 { "EXPRESSION", ClipExpression::name (expressionDimension), colour, (float) expressionDimension / 2.0f },
                 polymeter() ? PushDisplay::KnobInfo { "ROW LENGTH", Polymeter::rowSteps (clipState(), note->midiNote) > 0
                                                                        ? juce::String (Polymeter::rowSteps (clipState(), note->midiNote)) + " steps" : juce::String ("Clip's"), colour }
-                            : PushDisplay::KnobInfo { "VIEW", noteName (lowestNote) + "+" },
+                            : PushDisplay::KnobInfo { "SCROLL V", noteName (padsLowestNote) },
             }};
         }
     }
@@ -1837,15 +1871,26 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
         { "LENGTH", juce::String (info.length, 1), colour, (float) juce::jmin (1.0, info.length / 64.0) },
         { "QUANTIZATION", quantizationLabel (info.quantizationStep) },
         { "BPM MULTIPLIER", juce::String (info.bpmMultiplier, 3) },
-        { "VIEW SCALE", juce::String (viewLength(), 1) + (viewScale > 0.0 ? "" : " (fit)") },
-        { "GRID", snapLabel (snapStep()), colour, (float) snapIndex / (float) (snaps.size() - 1) },
         {},
-        { "VIEW", noteName (lowestNote) + "+", colour, (float) lowestNote / 127.0f },
+        { "GRID", snapLabel (snapStep()), colour, (float) snapIndex / (float) (snaps.size() - 1) },
+        { "SCROLL H", juce::String (padsBeatOffset, 2) + " beats", colour, info.length > 0.0 ? (float) (padsBeatOffset / info.length) : 0.0f },
+        { "SCROLL V", noteName (padsLowestNote), colour, (float) padsLowestNote / 120.0f },
     }};
 }
 
 void ClipEditor::knobIncrement (int knob, int increment)
 {
+    if (knob == 0 && mode == Mode::clip)
+    {
+        const auto trackState = ShepherdModel::getTracks (sequencer.getState());
+        if (juce::isPositiveAndBelow (track, (int) trackState.size()))
+        {
+            const auto clips = ShepherdModel::getClips (trackState[(size_t) track]);
+            if (! clips.empty())
+                setClip (track, juce::jlimit (0, (int) clips.size() - 1, scene + increment));
+        }
+        return;
+    }
     if (audioMode() && mode != Mode::generator)
     {
         audioKnobIncrement (knob, increment);
@@ -1860,8 +1905,14 @@ void ClipEditor::knobIncrement (int knob, int increment)
     }
     if (knob == 7 && mode != Mode::generator)
     {
-        lowestNote += increment;
-        clampLowestNote();
+        // The lowest note of the pads (the frame on the display and the piano roll follow)
+        padsLowestNote += increment;
+        clampPushPadRows();
+        if (padsLowestNote < lowestNote || padsLowestNote + 7 >= lowestNote + roll.numVisibleRows())
+        {
+            lowestNote = padsLowestNote;
+            clampLowestNote();
+        }
         roll.repaint();
         return;
     }
@@ -1927,13 +1978,6 @@ void ClipEditor::knobIncrement (int knob, int increment)
     const auto info = clipInfo();
     switch (knob)
     {
-        case 0:
-        {
-            // Another clip of the track
-            const auto clips = ShepherdModel::getClips (ShepherdModel::getTracks (sequencer.getState())[(size_t) track]);
-            setClip (track, juce::jlimit (0, juce::jmax (0, (int) clips.size() - 1), scene + increment));
-            break;
-        }
         case 1: setLength (info.length + increment); break;
         case 2:
         {
@@ -1946,8 +1990,8 @@ void ClipEditor::knobIncrement (int knob, int increment)
             break;
         }
         case 3: clipAction (ACTION_ADDRESS_CLIP_SET_BPM_MULTIPLIER, { juce::String (juce::jmax (0.001, info.bpmMultiplier + increment * 0.001)) }); break;
-        case 4: viewScale = juce::jlimit (1.0, 128.0, viewLength() + increment); break;
         case 5: snapIndex = juce::jlimit (0, (int) snaps.size() - 1, snapIndex + increment); break;
+        case 6: padsBeatOffset = juce::jlimit (0.0, juce::jmax (0.0, length() - padStep()), padsBeatOffset + increment * padStep()); break;
         default: break;
     }
     roll.repaint();
@@ -1964,7 +2008,7 @@ void ClipEditor::knobTapped (int knob)
         generateSequence();
     else if (mode == Mode::clip && knob == 0)
         clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP);
-    else if (mode == Mode::clip && knob == 4)
+    else if (mode == Mode::clip && knob == 7)
         fitToNotes();  // The pads and the piano roll
 }
 
@@ -3779,16 +3823,16 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getAudioKnobs()
     const double start = value (AudioClipIDs::audioStart, 0.0);
     const double fileSeconds = audio.playback != nullptr ? audio.playback->source->originalSeconds : 0.0;
     return {{
-        { "START", juce::String (start, 2) + " s", colour, fileSeconds > 0.0 ? (float) (start / fileSeconds) : 0.0f },
+        { "CLIP", juce::String (track + 1) + "-" + juce::String (scene + 1), colour },
         { "LENGTH", std::fmod (info.length, (double) juce::jmax (1, meter())) == 0.0 ? juce::String ((int) (info.length / juce::jmax (1, meter()))) + " bars"
                                                                                   : juce::String (info.length, 1) + " beats",
           colour, (float) juce::jmin (1.0, info.length / 64.0) },
+        { "START", juce::String (start, 2) + " s", colour, fileSeconds > 0.0 ? (float) (start / fileSeconds) : 0.0f },
         { "GAIN", (gain > 0.0 ? "+" : "") + juce::String (gain, 1) + " dB", colour, (float) ((gain + 60.0) / 72.0) },
         { "SPEED", "x" + juce::String (speed, 3), ShepherdColours::white, (float) (0.5 + std::log2 (speed) / 4.0) },
         { "STRETCH", "x" + juce::String (stretch, 3), ShepherdColours::white, (float) (0.5 + std::log2 (stretch) / 4.0) },
         { "PITCH", (pitch > 0.0 ? "+" : "") + juce::String (pitch, 1) + " st", ShepherdColours::white, (float) ((pitch + 24.0) / 48.0) },
         { "AUDIO BPM", juce::String (bpm, 1), follow ? colour : ShepherdColours::white },
-        { "FOLLOW TEMPO", follow ? "On" : "Off", follow ? colour : ShepherdColours::white, follow ? 1.0f : 0.0f },
     }};
 }
 
@@ -3798,7 +3842,7 @@ void ClipEditor::audioKnobIncrement (int knob, int increment)
     auto value = [&state] (const juce::Identifier& id, double defaultValue) { return (double) state.getProperty (id, defaultValue); };
     switch (knob)
     {
-        case 0:
+        case 2:
         {
             // A 400th of the file per step (the audio's seconds before stretching)
             const auto audio = getAudioPosition();
@@ -3812,24 +3856,20 @@ void ClipEditor::audioKnobIncrement (int knob, int increment)
             if (! refuseIfFrozen())
                 setLength (juce::jlimit (1.0, 1024.0, clipInfo().length + increment));
             break;
-        case 2: setClipProperty (AudioClipIDs::audioGain, juce::jlimit (-60.0, 12.0, value (AudioClipIDs::audioGain, 0.0) + 0.5 * increment)); break;
-        case 3: setClipProperty (AudioClipIDs::audioSpeed, juce::jlimit (0.25, 4.0, std::round (value (AudioClipIDs::audioSpeed, 1.0) * std::pow (2.0, increment / 96.0) * 1000.0) / 1000.0)); break;
+        case 3: setClipProperty (AudioClipIDs::audioGain, juce::jlimit (-60.0, 12.0, value (AudioClipIDs::audioGain, 0.0) + 0.5 * increment)); break;
+        case 4: setClipProperty (AudioClipIDs::audioSpeed, juce::jlimit (0.25, 4.0, std::round (value (AudioClipIDs::audioSpeed, 1.0) * std::pow (2.0, increment / 96.0) * 1000.0) / 1000.0)); break;
         // Stretch, pitch and audio BPM take a while to apply (the audio is stretched again): applied when they stop
-        case 4:
+        case 5:
             pendingStretch = (float) juce::jlimit (0.25, 4.0, (pendingStretch > 0.0f ? (double) pendingStretch : value (AudioClipIDs::audioStretch, 1.0)) * std::pow (2.0, increment / 96.0));
             lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
             break;
-        case 5:
+        case 6:
             pendingPitch = (float) juce::jlimit (-24.0, 24.0, (pendingPitch > -50.0f ? (double) pendingPitch : value (AudioClipIDs::audioPitch, 0.0)) + 0.1 * increment);
             lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
             break;
-        case 6:
+        case 7:
             pendingAudioBpm = (float) juce::jlimit (10.0, 999.0, (pendingAudioBpm > 0.0f ? (double) pendingAudioBpm : value (AudioClipIDs::audioBpm, clipInfo().tempo (state))) + 0.1 * increment);
             lastPushAudioTurn = juce::Time::getMillisecondCounterHiRes() * 0.001;
-            break;
-        case 7:
-            if ((increment > 0) != (bool) state.getProperty (AudioClipIDs::audioFollowTempo, false))
-                followTempoButton.onTap();
             break;
         default: break;
     }
@@ -3841,21 +3881,21 @@ void ClipEditor::audioKnobTapped (int knob)
     // Shift + touch: back to the default (audio BPM: the tempo now)
     switch (knob)
     {
-        case 0: setClipProperty (AudioClipIDs::audioStart, 0.0); break;
-        case 2: gainControl.onReset(); break;
-        case 3: speedControl.onReset(); break;
-        case 4: stretchControl.onReset(); break;
-        case 5: pitchControl.onReset(); break;
-        case 6: audioBpmControl.onReset(); break;
-        case 7: followTempoButton.onTap(); break;
+        case 0: clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP); break;
+        case 2: setClipProperty (AudioClipIDs::audioStart, 0.0); break;
+        case 3: gainControl.onReset(); break;
+        case 4: speedControl.onReset(); break;
+        case 5: stretchControl.onReset(); break;
+        case 6: pitchControl.onReset(); break;
+        case 7: audioBpmControl.onReset(); break;
         default: break;
     }
     audioView.repaint();
 }
 
-void ClipEditor::applyPendingAudioValues()
+void ClipEditor::applyPendingAudioValues (bool immediately)
 {
-    if (lastPushAudioTurn <= 0.0 || juce::Time::getMillisecondCounterHiRes() * 0.001 - lastPushAudioTurn < 0.6)
+    if (lastPushAudioTurn <= 0.0 || (! immediately && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastPushAudioTurn < 0.6))
         return;
     lastPushAudioTurn = 0.0;
     if (pendingStretch > 0.0f)
@@ -3946,8 +3986,8 @@ void ClipEditor::drawPushNotes (juce::Graphics& g)
         const float left = x (note.timestamp), width = juce::jmax (2.0f, x (note.timestamp + duration) - left - 1.0f);
         g.fillRect (left, y (note.midiNote), juce::jmin (width, area.getRight() - left), juce::jmax (1.5f, rowHeight - 0.5f));
     }
-    // The pads' area (8 notes by 8 steps)
-    g.setColour (ShepherdColours::white.withAlpha (0.8f));
+    // The pads' area (8 notes by 8 steps), in the track's colour
+    g.setColour (colour.brighter (0.3f));
     const float padsLeft = x (padsBeatOffset), padsRight = juce::jmin (area.getRight(), x (padsBeatOffset + 8 * padStep()));
     g.drawRect (juce::Rectangle<float>::leftTopRightBottom (padsLeft, juce::jmax (area.getY(), y (padsLowestNote + 7)) - 1.0f,
                                                              padsRight, juce::jmin (area.getBottom(), y (padsLowestNote - 1)) + 1.0f), 1.0f);
@@ -4026,10 +4066,27 @@ void ClipEditor::drawPushCurve (juce::Graphics& g)
                        ShepherdColours::grayLight, juce::Justification::centredLeft);
 }
 
+bool ClipEditor::goBack()
+{
+    if (mode == Mode::generator)
+        setGeneratorShown (false);
+    else if (mode == Mode::note)
+        selectNote ({});
+    else
+        return false;
+    return true;
+}
+
 void ClipEditor::drawPushDisplay (juce::Graphics& g)
 {
     if (mode == Mode::generator)
         return;
+    if (clipInfo().isEmpty() && ! clipInfo().recording && ! audioMode())
+    {
+        PushDrawing::text (g, "Empty clip: record in it (Rec), play notes, or generate some", { 6.0f, 90.0f, 948.0f, 46.0f }, 15.0f,
+                           ShepherdColours::grayLight, juce::Justification::centred);
+        return;
+    }
     if (! audioMode())
     {
         if ((padView == PadView::expression && getNote (selectedNote).has_value()) || (padView == PadView::lane && getShownLane().has_value()))
@@ -4045,7 +4102,7 @@ void ClipEditor::drawPushDisplay (juce::Graphics& g)
     const auto audio = getAudioPosition();
     if (audio.playback == nullptr || audio.total <= 0.0)
     {
-        PushDrawing::text (g, info.recording ? "Recording the audio input..." : "No audio: load a file, or record the audio input (Rec)",
+        PushDrawing::text (g, info.recording ? "Recording the audio input..." : "Empty clip: load or record audio",
                            area, 15.0f, ShepherdColours::grayLight, juce::Justification::centred);
         return;
     }

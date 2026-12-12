@@ -27,15 +27,16 @@ open it uses the display too, so quit Live to see Shepherd's.
 
 | Control | In Shepherd |
 |---|---|
-| Display | What is open: the clips playing, a page, the clip editor... |
-| 8 encoders (top) | The 8 knobs shown on the display, under their names. Touching an encoder can do something too (shown in each section) |
-| Upper row (8 buttons above the display) | The choices of what is open: a clip's play button, menu items, tabs, a track's devices |
-| Lower row (8 buttons under the display) | The tracks (selects one), or the actions of pages that use it |
-| Pads (8 x 8) | The clips (8 tracks by 8 scenes), the notes of the selected track, or the clip editor's steps |
-| Scene buttons (right of the pads) | Play the scene of their row |
-| Shift | Finer steps, other directions (Shift + Undo: redo) |
-| Select | Held with a pad or button: its menu or page. Alone: closes the page on top |
-| Session | The session view. Held: the session view only while you hold it |
+| Display, encoders and upper row | The active view: Session, Mix, Track, Clip or Settings |
+| Lower row | Opens Track view for a track, or triggers the actions labelled on a panel |
+| Pads | Launch clips, play notes or edit a clip |
+| Scene buttons | Launch the scene on that row, or trigger note repeat with note pads |
+| Shift | Opens settings panels and changes controls where shown below |
+| Back | Upper row button 1 in a nested panel. On a Push 3, tilt the jog wheel left |
+
+A session opens in Track view on track 1. **Note** gives the pads to the selected track without changing the view.
+Press **Session** for clip launch pads or **Clip** for clip editing pads. Mix, Track and Settings use the last
+clip-launch or note layout. A plugin that uses the pads takes them while its page is open.
 
 ## Session view
 
@@ -50,7 +51,7 @@ Each track's column on the display shows the clip playing (or about to play) in 
 | A pad, held | Opens the clip editor |
 | A scene button | Plays the scene (the clips of that row) |
 | Up / Down | Scrolls the scenes (Shift: a page) |
-| A lower row button | Selects the track |
+| A lower row button | Opens Track view for that track |
 | An upper row button | Plays or stops the clip of that track in the selected scene |
 
 **Layout** (or, on a Push 3, the session display button) switches the display between the clips playing and the
@@ -60,24 +61,21 @@ selects it and its press plays it; Up / Down scroll the scenes and the scene but
 
 <img src="push/session-grid.png" width="720"/>
 
-**Session** goes back to the session view from anywhere: it closes the pages and the open panel (the clip editor,
-the mixer...) and shows the clips on the pads. Pressed in the session view, it shows the note pads (as Note).
-
-**Holding Session** shows the session view only while you hold it: launch clips or scenes, then let go and the Push
-goes back to what it showed before (the notes you were playing, the clip editor, a page). A quick tap stays in the
-session view as before. This works the same on a Push 2 and a Push 3.
+Tap **Session** to enter Session view or reclaim the clip launch pads. Tap again to switch between playing clips
+and the clip grid. Hold **Session** to launch clips or scenes temporarily, then release it to return to the
+previous view and pad layout.
 
 ### Buttons held with a pad, a scene or a track
 
 | Hold | Then press | Does |
 |---|---|---|
-| Select | A pad | The clip's menu |
-| Select | A scene button | The scene page |
-| Select | A track button (lower row) | The track's menu |
+| Shift | A pad | Opens Clip view, including empty clips |
+| Shift | A scene button | Opens scene settings |
+| Shift | A track button (lower row) | Opens track settings |
 | Duplicate | A pad, then another pad | Copies the first clip to the second |
 | Duplicate | A scene button | Duplicates the scene (a tap on Duplicate alone: the selected scene) |
-| Record, Delete, Double, Quantize | A pad | Records, clears, doubles or quantizes that clip (a quick tap on the button alone keeps it on for the next pad) |
-| Convert | A pad | Freezes the clip, or unfreezes it |
+| Record or Quantize | A pad | Records into or quantizes that clip |
+| Double or Delete | A pad | Doubles or clears that clip |
 | Undo | A pad | Undoes the clip's last change (Undo alone: undoes the last change; Shift + Undo: redo) |
 | Stop | A track or scene button | Stops those clips (Shift + Stop: all the clips) |
 | Mute or Solo | A track button | Mutes or solos the track |
@@ -85,9 +83,7 @@ session view as before. This works the same on a Push 2 and a Push 3.
 
 New adds a scene after the selected one.
 
-<img src="push/clip-menu.png" width="720"/>
-
-<img src="push/track-menu.png" width="720"/>
+<img src="push/track-settings.png" width="720"/>
 
 ## Playing notes
 
@@ -100,20 +96,8 @@ New adds a scene after the selected one.
 | Scale | The next scale (Shift: the previous one), in the melodic layout |
 | Accent | Fixed velocity: every note at 127, on or off (Accent blinks while it is on) |
 | A scene button, held | Note repeat (below) |
-| The encoders | The instrument's knobs (below) |
-| Page left / right | The instrument's next or previous 8 parameters |
 
-While the notes are on the pads, the display shows the selected track's instrument as round knobs: the test synth's
-envelope and filter, a plugin's parameters (8 at a time), or a MIDI device's controls (its sections in the upper
-row).
-
-<img src="push/instrument.png" width="720"/>
-
-A MIDI device with a definition file (its controls in sections and pages, edited in the window's
-definition editor) shows its sections in the upper row, the one shown lit: press one to show it. Page left / right
-show its other pages, and the bottom line says which (CH I (1/4): section CH I, page 1 of 4).
-
-<img src="push/midi-device.png" width="720"/>
+The view stays in control of the encoders. Use Track view to change the instrument while playing notes.
 
 ### Note repeat
 
@@ -140,17 +124,16 @@ The velocity curve and the pressure curve are each Linear, Soft (more for a ligh
 | On the Push | Does |
 |---|---|
 | Play | Starts or stops the transport |
-| Record (+ pad) | Records into a clip (see the table above) |
+| Record (+ pad) | Records into a clip. Outside Session view, Record toggles recording for the selected clip |
 | Shift + Record | Arms the session recording, or disarms it: it records the mix to a WAV file each time the transport plays |
-| Metronome | The metronome on or off (Select + Metronome: its volume, the 6th knob of Setup > General) |
+| Metronome | Toggles the metronome. Hold it to open the Metronome section in Settings |
 | Tap tempo | Taps the tempo |
 | Fixed length | New clips' length: 1 to 8 bars, then off |
 
-## Pages
+## Views and panels
 
-A page opens on the display over the clips, for example the clip's menu (Select + pad) or the mixer (Mix). Pages
-stack: a menu opened from the device page goes over it, and closing it goes back to the device page. **Select**
-closes the page on top; **Session** closes them all.
+Views can open nested panels, such as a device, the clip generator or an audio browser. Press **Back** in the
+first upper-row slot to return to the parent panel. The Push 3 jog wheel's left tilt also goes Back.
 
 On a page:
 
@@ -166,11 +149,11 @@ the screen.
 
 ### Menus and confirmations
 
-Menu items are the upper row, 8 at a time (Page left / right for more), with their full names under the buttons. A
+Menu items are the upper row, 7 at a time (Page left / right for more), with their full names under the buttons. A
 submenu replaces the items, with "< Back" first. Checked items are green, unavailable ones gray. Choosing an item
 closes the menu and does it.
 
-A confirmation is a menu with two items: Cancel and the action. Clearing or removing a scene, deleting a device or a
+A confirmation shows Back and the action. Clearing or removing a scene, deleting a device or a
 session, and starting or loading a session ask first.
 
 <img src="push/confirm.png" width="720"/>
@@ -188,7 +171,7 @@ the space (SP). One character is selected.
 | Encoder 8, Left / Right | Move the cursor |
 | Page left / right | The cursor to the start or the end |
 | Delete | Removes the character before the cursor |
-| Upper row | Suggestions (the current name, common names, a date...) |
+| Upper row | Back, then suggestions (the current name, common names, a date...) |
 | Lower row | Cancel, Add (the selected character), Space, Delete, Clear, Done |
 
 Names of tracks, scenes, devices and master knobs, the Freesound search and Save as are typed this way. A session's
@@ -196,7 +179,7 @@ name has only letters, digits and spaces, as it is the name of its folder.
 
 ## Scenes
 
-Select + a scene button opens the scene page. The display shows that scene's clips.
+Shift + a scene button opens scene settings in Session view. The display shows that scene's clips.
 
 <img src="push/scene.png" width="720"/>
 
@@ -205,38 +188,47 @@ Select + a scene button opens the scene page. The display shows that scene's cli
 | Encoder 1: SCENE | Another scene |
 | Encoder 2: LENGTH | The scene's length in bars (None: it plays until another scene starts). A scene with a length plays the next scene when it ends |
 | Encoder 3: POSITION | Moves the scene up or down |
-| Upper row | Play, Stop clips, Duplicate, Copy clips, Paste clips, Clear clips, Rename, Remove |
+| Upper row | Back, Copy clips, Paste clips, Rename, Remove |
 
 ## Instruments and effects
 
-**Device** opens the selected track's devices: the upper row is its chain, the instrument first (in the track's
-colour), then each effect, then "+ Add". The encoders are the selected device's parameters, drawn as round knobs,
-and built-in effects draw their curve (filter, EQ, delay, reverb, drive, compressor) next to them.
+Press a track button to open **Track** view. The encoders control its macro knobs. The upper row shows the
+instrument and effects, followed by **+ Add effect**. On the main Track page, Page left and right cycle through macro and parameter pages. Audio tracks start on the input and recording page.
+
+<img src="push/track.png" width="720"/>
+
+Press a device's upper-row button to open its controls. Built-in effects draw their curve next to the knobs.
+**+ Add effect** opens a list. Turn any encoder or the Push 3 jog wheel to highlight an effect, then press
+**Select** or the jog wheel to add it. Long lists wrap into columns. All columns in a list use the same width,
+one or two upper-row button slots depending on the labels.
 
 <img src="push/device.png" width="720"/>
 
 | On the Push | Does |
 |---|---|
-| Upper row | Selects a device (a plugin again: its device page; another instrument again: choose another instrument; + Add: add an effect) |
-| Encoders | The device's parameters, 8 at a time (a master knob assigned to one is shown in brackets) |
-| Page left / right | The next or previous 8 parameters |
-| Left / Right | The previous or next device |
+| Encoders | Edit the selected device's parameters |
+| Page left / right | Shows the next or previous 8 parameters |
 | Shift + Left / Right | Moves the selected effect |
-| Delete + an effect | Removes it |
-| Mute + an effect | Bypasses it, or turns it on |
-| Select + touch an encoder | Assigns that parameter to a master knob, or renames its master knob |
-| Browse | Choose the instrument: None, Test synth, a MIDI device, a plugin |
-| Add Device | Add an effect: the built-in ones and the effect plugins |
+| Delete + effect button | Removes the effect |
+| Mute + effect button | Toggles bypass |
+| Shift + touch an encoder | Assigns the parameter to a macro knob or renames its macro |
+| Add Device (Push 3 swap button) | Opens the source menu |
 
-The page follows the selected track: a track button shows that track's devices.
+**Shift + track button** opens track settings for naming, colour, monitoring and source. **Source** offers
+**None**, **Ext Device**, **Plugin** and **Audio**. Accept Ext Device or Plugin to open a second column.
+Choose a configured MIDI output under Ext Device, or an instrument plugin or Test synth under Plugin.
+Back from the source selector or the name editor returns to track settings.
+
+<img src="push/source.png" width="720"/>
 
 ### Device pages
 
-Pressing a plugin (the instrument or an effect) that is already selected opens its **device page**, and so does
-Show plugin UI in the track menu on the Push. Upper row button 1 is Back (to the chain; Device does the same). The
-other buttons and the lower row are the plugin's: the generic page shows the plugin's parameter groups (or pages of
-8 parameters) on them, and the encoders are the parameters of the one selected (Page left / right: more groups,
-Select + touch an encoder: assign a master knob). Plugins can have their own page instead, which can use the
+Pressing a plugin in the Track chain opens its **device page**. Upper row button 1 is Back (to the chain; Device does the same). The
+generic page reserves upper-row button 2 for **Presets**. Turn an encoder or the Push 3 jog wheel to browse,
+then press **Select** or the jog wheel to load the highlighted preset. The list shows the presets exposed by the plugin.
+The remaining upper buttons and the lower row select parameter groups or pages of 8 parameters. The encoders edit
+the selected group (Page left / right: more groups,
+Shift + touch an encoder: assign a macro knob). Plugins can have their own page instead, which can use the
 display, the encoders, the buttons and, if they ask, the pads and the jog wheel (see
 [Plugin pages on the Push](guides/push-plugin-pages.md)); until the plugin answers, its generic page is shown. The page
 closes if the plugin is removed or replaced.
@@ -248,16 +240,26 @@ then on to the next section's: the line under the knobs names the section and th
 
 ## Mixer
 
-**Mix** opens the mixer: the encoders are each track's volume (Mix again: pan), the upper row mutes a track (Solo +
-the button: solo), and the display draws each track's level and the master's. Shift + touch an encoder resets the
-volume to 0 dB or the pan to the centre. Shift + Mix shows the mixer in the window instead.
+Tap **Mix** to stay in Mix view, or hold it to see the mix temporarily. Turn the encoders to set track volume,
+or hold Shift while turning to set pan. The upper row mutes tracks (hold Solo to solo them), and the display
+shows stereo track and master levels. Shift + tap an encoder to centre pan, or Delete + tap to reset volume to 0 dB.
+Shift + Mix opens the mixer in the window.
 
 <img src="push/mixer.png" width="720"/>
 
-## Clip editor
+## Clip view
 
-Hold a clip's pad to open its editor. The upper row has the editor's buttons (play, record, quantize, double...), and
-Double, Quantize, Delete, Record, Automate and Layout do the same as those buttons.
+Press **Clip** to open the selected track and scene's clip. With clip launch pads in Session view, **Shift + pad**
+opens that clip. Encoder 1 chooses the clip. Use **Copy** and **Paste** on the upper row to copy between clips.
+An empty clip can be opened and pasted into.
+
+<img src="push/empty-clip.png" width="720"/>
+
+**Undo** reverts the last change (Shift + Undo: redo). **Double** doubles the clip. **Delete** deletes the selected notes, or clears the clip when no notes are selected.
+**Record** toggles recording into the clip. In a MIDI clip, **Freeze** renders it to audio or unfreezes it.
+**Generate** opens the generator panel. Press Back to return to the clip.
+
+<img src="push/generator.png" width="720"/>
 
 ### MIDI clips
 
@@ -265,15 +267,17 @@ Double, Quantize, Delete, Record, Automate and Layout do the same as those butto
 
 The pads show 8 notes by 8 steps of the clip: tap a pad to add or remove a note. The encoders edit the selected notes
 (or, with none, the clip). The display draws the whole clip under the knobs: its notes (brighter when louder, the
-selected ones white), its beats, the playhead, and a white frame around the part the pads show.
+selected ones white), its beats, the playhead, and a frame in the track colour around the part the pads show.
 
 | On the Push | Does |
 |---|---|
 | A pad with a note, held | Selects the note: the encoders then edit it (a tap unselects it) |
-| Select + pad | Adds the note to the selection, or takes it out |
+| Shift + pad | Adds the note to the selection, or takes it out |
 | Up / Down, Left / Right | Move the part the pads show: 7 notes (Shift: 1), a step |
 | Page left / right | Selects the previous or next note (by time, then pitch) and plays it; the pads follow it |
-| Shift + touch VIEW SCALE | Fit: the pads and the display show the clip's notes |
+| Grid | Sets the step size |
+| Scroll H / Scroll V | Moves the pad rectangle by beats or by pitch (step rows in the step sequencer) |
+| Back | Clears the note selection |
 | Layout | Piano roll or step sequencer |
 | Automate | The pads edit a curve (below); again: the notes |
 
@@ -291,13 +295,13 @@ and end and the playhead.
 
 | On the Push | Does |
 |---|---|
-| Encoders | Start, length, gain, speed, stretch, pitch, the file's BPM, follow tempo (a touch resets one) |
-| Upper row | Play, Record, Load audio file, Import from Freesound, Follow tempo, Undo, Clear |
+| Encoders | Clip, length, start, gain, speed, stretch, pitch and source BPM |
+| Upper row | Play, Record, Load audio, Freesound, Follow tempo, Copy, Paste |
 | Pads | 64 points of the clip, brighter where it is louder. A tap plays from there; a long press sets the start there |
 | Browse | The audio file browser |
 
 **Audio files.** The browser starts at the places: the session's audio, the recordings, Music, Downloads, Desktop,
-Documents (on iPad: Documents). The upper row lists the folders and audio files, 8 at a time (encoder 1 scrolls). A
+Documents (on iPad: Documents). The upper row lists the folders and audio files, 7 at a time (encoder 1 scrolls). A
 folder opens; a file is selected and previewed. Lower row: Up, Preview, Stop, Cancel, Load.
 
 <img src="push/browse.png" width="720"/>
@@ -308,26 +312,28 @@ the next page of results. Lower row: Search, Preview, Stop, Random, Cancel, Load
 
 <img src="push/freesound.png" width="720"/>
 
-## Setup
+## Settings
 
-**Setup** opens the setup's tabs in the upper row (Page left / right moves between them). The settings are on the
-encoders and the actions on the lower row. Shift + Setup shows the setup in the window instead.
+**Setup** opens Settings with tabs in the upper row (Page left / right moves between them). The settings are on the
+encoders and the actions on the lower row. Press **Setup** again to return to the previous view. Shift + Setup opens setup in the window.
 
 | Tab | Encoders | Lower row |
 |---|---|---|
-| General | Tempo, meter, fixed length, fixed velocity, metronome (and its volume) | |
+| General | Tempo, meter, fixed length and fixed velocity | |
+| Metronome | On or off and volume. Hold the Metronome button to open this tab | |
 | Sessions | The session (the open one is marked), when it was saved | New, Save, Save as, Load, Delete |
 | Recording | | Arm or disarm, Multitrack, Default folder |
 | Devices | The MIDI device, its type, port, channel, MIDI or MPE, short name, controls or CC mode | + Output, + Input, Rename, Delete |
 | Audio | Device type, output, input, sample rate, buffer size | |
-| Network | | Allow other devices to connect |
 | Push | Pad expression, velocity curve, pressure curve | |
-| About | | |
+| About | | Allow other devices to connect |
 
 Changes to devices and to the audio setup are applied a moment after the last turn, so turning through a list does
 not restart them at each step.
 
 <img src="push/setup-general.png" width="720"/>
+
+<img src="push/settings-metronome.png" width="720"/>
 
 <img src="push/setup-sessions.png" width="720"/>
 
@@ -343,9 +349,9 @@ Shepherd tells a Push 3 by its MIDI port's name. Its extra controls are shortcut
 |---|---|---|
 | Jog wheel, turned | Moves through a list: a menu's items (an orange frame), the scenes (on the scene page, or the selected scene in the session view), a track's devices, the setup's sessions and devices, the Freesound results, the audio files, the characters when typing, the notes of a MIDI clip | Encoder 1, Page left / right, Left / Right |
 | Jog wheel, pressed | Chooses: the menu item, plays the scene, loads the session (asks first), previews a sound (Shift: loads it), adds the character, selects a note or none | The upper or lower row buttons |
-| Jog wheel, tilted | Left / Right | Left / Right |
+| Jog wheel, tilted | Left / Right, or Back when tilted left in a panel | Left / Right or upper row button 1 |
 | Session display button | The session view (as Session); in the session view, the grid of clips or the clips playing | Session; Layout |
-| Files | Setup > Sessions (again: closes it) | Setup, then the Sessions tab |
+| Document | Opens Settings > Sessions. Press again there to return to the previous view | Setup, then the Sessions tab |
 | Save | Saves the session (a name first if it has none; Shift + Save: Save as) | Setup > Sessions > Save |
 | Tempo knob, pressed | Tap tempo | Tap tempo |
 | Add, Browse, New | As a Push 2's Add Device, Browse and New | |

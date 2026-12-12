@@ -240,9 +240,8 @@ void Push2Device::handleIncomingMidi (const juce::MidiMessage& message)
             return;
         cc = cc == 32 ? Push2::addDevice : cc == 33 ? Push2::browse : cc == 92 ? Push2::newButton : cc == 15 ? Push2::tapTempo : cc;
     }
-    // A Push 3's jog wheel tilted left or right: its Left and Right arrows
-    if (cc == 93) cc = Push2::left;
-    else if (cc == 95) cc = Push2::right;
+    // The jog wheel's left tilt can go Back independently of the Left arrow.
+    if (cc == 95) cc = Push2::right;
     int encoder = -1;
     if (cc >= 71 && cc <= 78) encoder = cc - 71;
     else if (cc == 79) encoder = Push2::masterEncoder;

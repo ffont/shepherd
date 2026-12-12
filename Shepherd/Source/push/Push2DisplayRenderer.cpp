@@ -159,7 +159,7 @@ void Push2DisplayRenderer::drawSessionGrid (juce::Graphics& g)
                 continue;
             }
             const bool cued = clip.cuedToPlay || clip.cuedToStop || clip.cuedToRecord || clip.cuedToStopRecording;
-            g.setColour (cued && blinkOn ? colour : colour.interpolatedWith (ShepherdColours::black, 0.55f));
+            g.setColour (cued && blinkOn ? colour : colour.interpolatedWith (ShepherdColours::black, clip.playing ? 0.48f : 0.78f));
             g.fillRect (cell);
             if (clip.playing)
             {
@@ -177,8 +177,14 @@ void Push2DisplayRenderer::drawSessionGrid (juce::Graphics& g)
         }
         if (scene == gridSelectedScene)
         {
-            g.setColour (ShepherdColours::white);
+            // The selected scene (the jog wheel moves it) in gray, its clip in the selected track in the track's colour
+            g.setColour (ShepherdColours::grayLight);
             g.drawRect (juce::Rectangle<float> (1.0f, y, (float) width - 2.0f, rowHeight), 1.5f);
+            if (juce::isPositiveAndBelow (gridSelectedTrack, juce::jmin (8, (int) tracks.size())))
+            {
+                g.setColour (ShepherdColours::trackColour (gridSelectedTrack));
+                g.drawRect (juce::Rectangle<float> (partWidth * (float) gridSelectedTrack + 1.0f, y, partWidth - 2.0f, rowHeight), 2.0f);
+            }
         }
     }
 }
@@ -210,10 +216,10 @@ void Push2DisplayRenderer::drawSessionPage (juce::Graphics& g)
         const float position = loop > 0.0 ? (float) juce::jlimit (0.0, 1.0, std::fmod (clip.playhead, loop) / loop) : 0.0f;
         const bool active = clip.playing || clip.cuedToPlay;
         PushDrawing::text (g, juce::String (t + 1) + "-" + juce::String (clipIndex + 1) + (clip.frozen ? "  frozen" : ""),
-                           { x + 6.0f, 2.0f, partWidth - 12.0f, 16.0f }, 13.0f, active ? trackColour : ShepherdColours::darker1 (trackColour),
+                           { x + 6.0f, 2.0f, partWidth - 12.0f, 16.0f }, 13.0f, active ? trackColour : trackColour.interpolatedWith (ShepherdColours::black, 0.68f),
                            juce::Justification::centredLeft, true);
         const juce::Rectangle<float> frame (x + 6.0f, 22.0f, partWidth - 12.0f, 92.0f);
-        const auto contentColour = active ? trackColour : ShepherdColours::darker1 (trackColour);
+        const auto contentColour = active ? trackColour : trackColour.interpolatedWith (ShepherdColours::black, 0.68f);
         if (! sessionWaveforms[(size_t) t].empty())
             PushDrawing::waveform (g, sessionWaveforms[(size_t) t], frame, contentColour);
         else if (loop > 0.0)

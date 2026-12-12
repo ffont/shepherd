@@ -277,7 +277,7 @@ public:
     int getMasterKnobOf (int trackIndex, const juce::String& controller);
     /** The default parameters of the knobs (the first 8 it finds): the instrument plugin's, the test synth's or, for
         tracks without them, the ones of the first effects. Empty for external devices (see TrackControllers::getDefaults). */
-    juce::StringArray getDefaultMasterControllers (int trackIndex);
+    juce::StringArray getDefaultMasterControllers (int trackIndex, int limit = 8);
 
     /** Input level (RMS dBFS of the last block) of a built-in effect, -100 if none. */
     float getEffectInputLevel (const juce::String& effectUuid) const;

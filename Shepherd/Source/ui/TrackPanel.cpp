@@ -442,17 +442,48 @@ void TrackPanel::rebuildCards()
         auto* noneButton = card->add (makeButton ("None", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "none" }); }));
         auto* deviceButton = card->add (makeButton ("Device", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "device" }); }));
         auto* pluginButton = card->add (makeButton ("Plugin", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "plugin" }); }));
-        auto* synthButton = card->add (makeButton ("Test synth", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" }); }));
         auto* audioButton = card->add (makeButton ("Audio", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "audio" }); }));
         noneButton->setLed (useNone ? colour.darker (0.2f) : ShepherdColours::control);
         deviceButton->setLed (! usePlugin && ! useTestSynth && ! useAudio && ! useNone ? colour.darker (0.2f) : ShepherdColours::control);
-        pluginButton->setLed (usePlugin ? colour.darker (0.2f) : ShepherdColours::control);
-        synthButton->setLed (useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);
+        pluginButton->setLed (usePlugin || useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);  // (the test synth is one of its choices)
         audioButton->setLed (useAudio ? colour.darker (0.2f) : ShepherdColours::control);
         std::vector<juce::Component*> rows;
+        // The instrument: the test synth (built in, first) or a plugin
+        auto addInstrumentChoice = [this, card, &rows, &audio, useTestSynth]
+        {
+            rows.push_back (card->add (makeLabel ("Instrument (the test synth, or an Audio Unit / AUv3)")));
+            auto* plugins = card->add (std::make_unique<juce::ComboBox>());
+            const auto& available = engine.getInstrumentPlugins();
+            plugins->setTextWhenNothingSelected ("Choose an instrument");
+            plugins->addItem ("Test synth", testSynthItem);
+            if (useTestSynth)
+                plugins->setSelectedId (testSynthItem, juce::dontSendNotification);
+            const auto description = audio.getProperty (TrackAudioIDs::pluginDescription).toString();
+            for (int i = 0; i < (int) available.size(); ++i)
+            {
+                plugins->addItem (pluginLabel (available[(size_t) i]), i + 1);
+                if (! useTestSynth && description.contains (available[(size_t) i].fileOrIdentifier))
+                    plugins->setSelectedId (i + 1, juce::dontSendNotification);
+            }
+            plugins->onChange = [this, plugins]
+            {
+                const int id = plugins->getSelectedId();
+                juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), id]
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (id == testSynthItem)
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" });
+                    else if (juce::isPositiveAndBelow (id - 1, (int) engine.getInstrumentPlugins().size()))
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { engine.getInstrumentPlugins()[(size_t) (id - 1)].createIdentifierString() });
+                });
+            };
+            rows.push_back (plugins);
+            return plugins;
+        };
         if (useNone)
         {
-            rows.push_back (card->add (makeLabel ("No source: the track plays nothing. Choose a device, a plugin, the test synth or audio clips", 12.0f)));
+            rows.push_back (card->add (makeLabel ("No source: the track plays nothing. Choose a device, an instrument (a plugin or the test synth) or audio clips", 12.0f)));
         }
         else if (useAudio)
         {
@@ -516,6 +547,7 @@ void TrackPanel::rebuildCards()
         else if (useTestSynth)
         {
             // Oscillator, filter and envelope: its parameters (MPE: a button, as for devices and plugins)
+            addInstrumentChoice();
             auto* description = card->add (makeLabel ("Oscillator, low-pass filter (pressure opens it), envelope", 12.0f));
             rows.push_back (description);
             {
@@ -732,28 +764,7 @@ void TrackPanel::rebuildCards()
         else
         {
             // Instrument plugin
-            rows.push_back (card->add (makeLabel ("Instrument (Audio Unit / AUv3)")));
-            auto* plugins = card->add (std::make_unique<juce::ComboBox>());
-            const auto& available = engine.getInstrumentPlugins();
-            plugins->setTextWhenNothingSelected ("Choose an instrument");
-            plugins->setTextWhenNoChoicesAvailable ("No instrument plugins found");
-            const auto description = audio.getProperty (TrackAudioIDs::pluginDescription).toString();
-            for (int i = 0; i < (int) available.size(); ++i)
-            {
-                plugins->addItem (pluginLabel (available[(size_t) i]), i + 1);
-                if (description.contains (available[(size_t) i].fileOrIdentifier))
-                    plugins->setSelectedId (i + 1, juce::dontSendNotification);
-            }
-            plugins->onChange = [this, plugins]
-            {
-                const int index = plugins->getSelectedId() - 1;
-                juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), index]
-                {
-                    if (safe != nullptr && juce::isPositiveAndBelow (index, (int) engine.getInstrumentPlugins().size()))
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { engine.getInstrumentPlugins()[(size_t) index].createIdentifierString() });
-                });
-            };
-            rows.push_back (plugins);
+            auto* plugins = addInstrumentChoice();
             {
                 // MPE or standard MIDI for the plugin
                 const bool mpe = engine.getInstrumentMpe (track);
@@ -767,8 +778,10 @@ void TrackPanel::rebuildCards()
             }
             const auto slot = engine.getInstrumentSlot (track);
             const auto status = slot == nullptr ? juce::String ("No instrument") : slot->instance != nullptr ? juce::String ("Loaded")
-                              : slot->loading ? juce::String ("Loading...") : "Error: " + slot->error;
+                              : slot->loading ? juce::String ("Loading...") : TrackControllers::unavailablePluginText (*slot);
             rows.push_back (card->add (makeLabel (status, 13.0f, slot != nullptr && slot->instance != nullptr ? ShepherdColours::green : ShepherdColours::dimText)));
+            if (slot != nullptr && slot->instance == nullptr && ! slot->loading)
+                card->width = juce::jmax (card->width, juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), status) + 32);
             if (slot != nullptr && slot->instance != nullptr)
             {
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
@@ -781,7 +794,7 @@ void TrackPanel::rebuildCards()
                 card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
             }
         }
-        card->layout = [noneButton, deviceButton, pluginButton, synthButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [noneButton, deviceButton, pluginButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (deviceControls)
             {
@@ -819,11 +832,10 @@ void TrackPanel::rebuildCards()
                 }
             }
             auto toggles = body.removeFromTop (38);
-            const int toggleWidth = toggles.getWidth() / 5;
+            const int toggleWidth = toggles.getWidth() / 4;
             noneButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             deviceButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             pluginButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
-            synthButton->setBounds (toggles.removeFromLeft (toggleWidth).reduced (2, 0));
             audioButton->setBounds (toggles.reduced (2, 0));
             body.removeFromTop (8);
             for (auto* row : rows)
@@ -933,9 +945,11 @@ void TrackPanel::rebuildCards()
         if (type == "plugin")
         {
             const auto status = slot == nullptr ? juce::String ("Not found") : slot->instance != nullptr ? juce::String ("Loaded")
-                              : slot->loading ? juce::String ("Loading...") : "Error: " + slot->error;
+                              : slot->loading ? juce::String ("Loading...") : TrackControllers::unavailablePluginText (*slot);
             rows.push_back (card->add (makeLabel (slot != nullptr ? pluginLabel (slot->description) : juce::String(), 13.0f, ShepherdColours::white)));
             rows.push_back (card->add (makeLabel (status, 13.0f, slot != nullptr && slot->instance != nullptr ? ShepherdColours::green : ShepherdColours::dimText)));
+            if (slot != nullptr && slot->instance == nullptr && ! slot->loading)
+                card->width = juce::jmax (card->width, juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), status) + 32);
             if (slot != nullptr && slot->instance != nullptr)
             {
                 rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));

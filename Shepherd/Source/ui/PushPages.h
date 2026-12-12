@@ -12,16 +12,14 @@
     - MenuPage: a menu on the Push. Its items are the upper row (a page of 8;
       Page left/right for the others; in a submenu the first one is Back),
       their full names on the display below them, the title and a message
-      (a confirmation: Cancel and the action). Select closes it.
+      (a confirmation: Cancel and the action). The first item is Back.
 
     On a Push 3 the jog wheel picks from the lists: its turn moves through
     them (a menu's items, the scenes, the devices, the setup's sessions and
     devices, the Freesound results, the audio files) and its press
     chooses (as the item's button; Shift + press in the browsers: Load).
-    - ScenePage (Select + scene button): the scene's length and position on
-      the encoders, its actions in the upper row (play, stop its clips,
-      duplicate, copy, paste, clear, rename, remove), its clips below.
-    - DevicePage (Device), DeviceUIPage (a device's page), MixerPage (Mix), TextPage (a name to type),
+    - ScenePage (Shift + scene button): the scene settings.
+    - DevicePage (Track view), DeviceUIPage (a device's page), MixerPage (Mix), TextPage (a name to type),
       SetupPage (Setup), FreesoundPage and BrowsePage (an audio clip's file):
       see their comments.
 
@@ -59,6 +57,7 @@ public:
         std::function<void()> action;
         std::vector<Item> submenu;
         bool hasSubmenu = false;
+        bool keepOpen = false;
     };
 
     void addSectionHeader (const juce::String& title) { items.push_back ({ Item::Kind::header, title }); }
@@ -126,6 +125,7 @@ public:
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
     void draw (juce::Graphics& g) override;
+    bool goBack() override;
 
 private:
     struct Level
@@ -140,11 +140,34 @@ private:
     /** The items of the page shown (in a submenu, the first is Back: nullptr). */
     std::vector<const MenuModel::Item*> shownItems() const;
     int numPages() const;
-    int perPage() const { return levels.size() > 1 ? 7 : 8; }
+    int perPage() const { return 7; }  // (Back first)
 };
 
 
-/** A scene (Select + scene button): its length and position, its actions, its clips. */
+/** A list whose highlighted choice is applied by Select. Categories open a second column. */
+class PushListPage : public PushPage
+{
+public:
+    explicit PushListPage (MenuModel menu);
+    std::array<PushButtonInfo, 8> getUpperRow() override;
+    void upperRowPressed (int index) override;
+    void knobIncrement (int knob, int increment) override;
+    bool jogIncrement (int increment) override;
+    bool buttonPressed (int cc, bool shift) override;
+    bool goBack() override;
+    void draw (juce::Graphics& g) override;
+
+private:
+    juce::String title;
+    std::vector<MenuModel::Item> entries;
+    int row = 0, choice = 0;
+    int primaryColumnSlots = 1, childColumnSlots = 1;
+    bool choosingChild = false;
+};
+
+/** The scene settings (Shift + scene button, a panel of Session view): the scene, its length and position on the
+    encoders; Back, Copy clips, Paste clips, Rename and Remove in the upper row; its clips below. The jog wheel's
+    press plays it. */
 class ScenePage : public PushPage
 {
 public:
@@ -165,12 +188,13 @@ private:
 };
 
 
-/** The selected track's devices (Device): its instrument (the source) and its effects in the upper row, the
-    parameters of the one selected on the encoders (Page left/right: more; a device's definition: its pages, then
-    the next section's), the effect's
-    visualization below. Add Device: add an effect; Browse: the instrument (source, plugin or device); Delete +
-    effect: remove it; Mute + effect: bypass it; Shift + Left/Right: move it; Select + touch a knob: assign that
-    parameter to a master knob. */
+/** Track view (a track button): the selected track's macro knobs on the encoders (an audio track: what it records
+    and how), its chain in the upper row (the instrument, the effects, then "+ Add effect"). A device's button
+    opens its controls (a plugin: its DeviceUIPage), with Back first: its parameters on the encoders (Page
+    left/right: more; a device's definition: its pages, then the next section's) and the effect's visualization
+    below. Add Device (a Push 3's swap button, Browse): the source (None, Device, Audio); Delete + effect: remove it;
+    Mute + effect: bypass it; Shift + Left/Right: move it; Shift + touch a knob: assign that parameter to a macro
+    knob. */
 class DevicePage : public PushPage
 {
 public:
@@ -179,7 +203,6 @@ public:
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
     void knobTouched (int knob, bool touched) override;
-    bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
     bool buttonPressed (int cc, bool shift) override;
@@ -187,9 +210,10 @@ public:
     void draw (juce::Graphics& g) override;
     bool isAnimating() const override { return true; }  // Levels in the visualizations
     void update() override;
+    bool goBack() override;
 
     void showAddMenu();
-    void showSourceMenu();
+    static void showSourceMenu (ShepherdUI& ui, int track);
     juce::String recordSourceName (const juce::String& input) const;
     /** Selects the instrument (empty) or an effect. */
     void selectSlot (const juce::String& effectUuid);
@@ -210,10 +234,17 @@ private:
     juce::StringArray getControllers();  // Of the selected slot, its page shown
     int numPages();
     juce::String sourceName() const;
+    std::array<PushDisplay::KnobInfo, 8> getMacroKnobs();
+    juce::StringArray getMacroControllers() const;
+    int numMacroPages() const;
+    juce::StringArray getAudioInputs() const;  // What an audio track can record
+    juce::String getAudioInput() const;
 
     ShepherdUI& ui;
     int track;
-    int selected = 0;
+    int macroPage = 0;
+    int selected = -1;  // The device whose controls are shown (-1: the macro knobs)
+    std::array<bool, 8> touchedWithShift {};  // Touched with Shift held, not turned yet (released: assign it)
     std::map<juce::String, int> builtInPages;  // The page shown of the built-in effects with more than 8 parameters
 };
 
@@ -221,7 +252,7 @@ private:
 /** A device's page (pressing the selected device again in DevicePage, or the track menu's Show plugin UI on the Push):
     the page of a plugin, the instrument or an effect. Upper row button 1 is Back (to the chain); the others and the
     lower row are the plugin's. Plugins without a page of their own get the generic page: their parameter groups (or
-    pages of 8 parameters) on the upper row's buttons 2..8 and the lower row (Page left/right: more), the parameters
+    pages of 8 parameters) after Presets on the upper row and on the lower row (Page left/right: more), the parameters
     of the selected one on the encoders. It closes if the plugin is removed or replaced, or the track changes. */
 class DeviceUIPage : public PushPage
 {
@@ -283,7 +314,9 @@ private:
     void drawList (juce::Graphics& g, int id);
     std::map<int, ListState> lists;
 
-    static constexpr int sectionsShown = 15;  // Upper row 2..8, lower row 1..8
+    void showPresets();
+    static constexpr int upperSections = 6;  // Back and Presets take the first two buttons.
+    static constexpr int sectionsShown = upperSections + 8;
     ShepherdUI& ui;
     int track;
     juce::String effectUuid;  // Empty: the instrument
@@ -291,6 +324,7 @@ private:
     juce::AudioPluginInstance* instance = nullptr;  // (to know if the slot's plugin changed)
     std::vector<Section> sections;
     int selected = 0, firstShown = 0;
+    std::array<bool, 8> touchedWithShift {};  // Touched with Shift held, not turned yet (released: assign it)
 
     std::shared_ptr<PushUIConnection> connection;
     PushUIDisplayList displayList;
@@ -299,8 +333,7 @@ private:
 };
 
 
-/** The mixer (Mix): the volume (Mix again: the pan) of each track on the encoders, their mute in the upper row,
-    their levels on the display. Mute or Solo + a track's lower row button: mute or solo it. */
+/** Volume on the encoders, pan while Shift is held, and mute or solo in the upper row. */
 class MixerPage : public PushPage
 {
 public:
@@ -319,9 +352,11 @@ public:
 
 private:
     int numTracks() const;
+    bool panMode() const;  // While Shift is held: the knobs are the pans
     ShepherdUI& ui;
-    bool panMode = false;
-    std::array<float, 9> levels {};  // Peak levels (decaying), the master's last
+    enum class Reset { none, gain, pan };
+    std::array<Reset, 8> pendingReset {};
+    std::array<std::pair<float, float>, 9> levels {};  // Stereo peaks, the master last
 };
 
 
@@ -348,6 +383,8 @@ public:
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
     void draw (juce::Graphics& g) override;
+    bool goBack() override;  // Cancelled
+    bool backWithLeft() const override { return false; }  // (Left moves the cursor)
 
     /** The characters, in the rows shown (the space is the last one): all of them, or only letters, digits and the space. */
     static const juce::StringArray& allCharacterRows();
@@ -373,19 +410,20 @@ private:
 };
 
 
-/** The setup on the Push (Setup): its tabs in the upper row (General, Sessions, Recording, Devices, Audio, Network,
-    Push, About), their settings on the encoders and their actions in the lower row. */
+/** Settings view (Setup): its tabs in the upper row (General, Metronome, Sessions, Recording, Devices, Audio, Push,
+    About: with the network address), their settings on the encoders and their actions in the lower row. */
 class SetupPage : public PushPage
 {
 public:
     SetupPage (ShepherdUI& uiToUse, int tabToShow = 0);
 
-    enum Tab { general, sessions, recording, devices, audio, network, pushTab, about, numTabs };
-    static juce::StringArray tabNames() { return { "General", "Sessions", "Recording", "Devices", "Audio", "Network", "Push", "About" }; }
+    enum Tab { general, metronome, sessions, recording, devices, audio, pushTab, about, numTabs };
+    static juce::StringArray tabNames() { return { "General", "Metronome", "Sessions", "Recording", "Devices", "Audio", "Push", "About" }; }
     int getTab() const { return tab; }
 
     std::array<PushDisplay::KnobInfo, 8> getKnobs() override;
     void knobIncrement (int knob, int increment) override;
+    void knobTouched (int knob, bool touched) override;
     bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
@@ -406,6 +444,7 @@ private:
 
     ShepherdUI& ui;
     int tab = general;
+    bool sessionKnobTapped = false;
     std::vector<juce::File> sessionFiles;
     int sessionIndex = 0;
     juce::Array<juce::var> deviceList;
@@ -439,6 +478,7 @@ public:
     bool getButtonColour (int cc, juce::Colour& colour) override;
     void draw (juce::Graphics& g) override;
     bool isAnimating() const override { return searching; }
+    bool goBack() override;
 
 private:
     void runSearch();
@@ -473,6 +513,7 @@ public:
     void lowerRowPressed (int index) override;
     bool buttonPressed (int cc, bool shift) override;
     void draw (juce::Graphics& g) override;
+    bool goBack() override;
 
 private:
     void open (const juce::File& folder);  // An invalid file: the places

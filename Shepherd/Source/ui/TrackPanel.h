@@ -78,6 +78,8 @@ private:
 };
 
 
+static constexpr int testSynthItem = 10000;  // The test synth in the instrument choice (plugins: 1 to n)
+
 class TrackPanel : public BottomSheet,
                    private juce::Slider::Listener
 {

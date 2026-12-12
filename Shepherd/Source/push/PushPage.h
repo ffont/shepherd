@@ -75,6 +75,12 @@ public:
     virtual void buttonReleased (int /*cc*/) {}
     /** The colour of a button the page uses (false: as without the page). */
     virtual bool getButtonColour (int /*cc*/, juce::Colour& /*colour*/) { return false; }
+    /** Back (Left, or a Push 3's jog wheel moved left): true if the page went back inside itself (a submenu, a device
+        of the chain); otherwise ShepherdUI closes it if it is a nested panel. Upper row button 1 of nested panels is
+        Back too (each page handles that one). */
+    virtual bool goBack() { return false; }
+    /** False for pages that use Left themselves (the text page's cursor). */
+    virtual bool backWithLeft() const { return true; }
 
     // Display ---------------------------------------------------------------------------------------------------------
     /** The parts of the display that the page draws itself (or of DisplayRegion), instead of Shepherd: the upper row's
@@ -112,7 +118,7 @@ namespace PushDrawing
             return;
         area = area.reduced (2.0f, 0.0f).withHeight (juce::jmin (15.0f, area.getHeight()));
         const bool coloured = button.colour.getSaturation() > 0.1f && button.colour.getBrightness() > 0.3f;
-        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : juce::Colour (0xff262626));
+        g.setColour (button.highlighted ? (coloured ? button.colour : ShepherdColours::white) : juce::Colour (0xff171717));
         g.fillRect (area);
         g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
@@ -174,7 +180,7 @@ namespace PushDrawing
             juce::Path track, lit;
             track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, start, end, true);
             g.setColour (ShepherdColours::control);
-            g.strokePath (track, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             const auto angleOf = [&] (float position) { return start + (end - start) * juce::jlimit (0.0f, 1.0f, position); };
             if (knob.position >= 0.0f)
             {
@@ -182,8 +188,8 @@ namespace PushDrawing
                 const float angle = angleOf (knob.position), from = knob.bipolar ? 0.0f : start;
                 lit.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, juce::jmin (from, angle), juce::jmax (from, angle), true);
                 g.setColour (knob.colour);
-                g.strokePath (lit, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 2.5f);
+                g.strokePath (lit, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.drawLine (juce::Line<float> (centre, centre.getPointOnCircumference (radius - 8.0f, angle)), 1.75f);
                 // Modulation: a thin arc from the value to a single modulated value, and a dot at each
                 if (knob.modulation.size() == 1)
                 {
@@ -213,7 +219,7 @@ namespace PushDrawing
         g.drawText (knob.value, juce::Rectangle<float> (3.0f, 26.0f, partWidth - 6.0f, 24.0f), juce::Justification::centredLeft, true);
         if (knob.position >= 0.0f)
         {
-            const juce::Rectangle<float> bar (4.0f, 60.0f, partWidth - 8.0f, 6.0f);
+            const juce::Rectangle<float> bar (4.0f, 60.0f, partWidth - 8.0f, 4.0f);
             g.setColour (ShepherdColours::control);
             g.fillRect (bar);
             g.setColour (knob.colour);

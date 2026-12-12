@@ -47,10 +47,10 @@ namespace Push2
         user = 59, mute = 60, solo = 61, pageLeft = 62, pageRight = 63, play = 85, record = 86, newButton = 87,
         duplicate = 88, automate = 89, fixedLength = 90, upperRow1 = 102, device = 110, browse = 111, mix = 112, clip = 113,
         quantize = 116, doubleLoop = 117, deleteButton = 118, undo = 119,
-        // Push 3 only: pressing its jog wheel (tilting it left or right is reported as Left and Right), the session
+        // Push 3 only: pressing its jog wheel (tilting it right is reported as Right), the session
         // display button, Capture, Files, Help, Save, Lock. (Its Add, Browse and New, CCs 32, 33 and 92, are reported
         // as addDevice, browse and newButton, and its tempo knob's press as tapTempo, see Push2Device::setPush3)
-        jogPress = 94, sessionDisplay = 34, capture = 65, files = 80, help = 81, save = 82, lock = 83
+        jogLeft = 93, jogPress = 94, sessionDisplay = 34, capture = 65, files = 80, help = 81, save = 82, lock = 83
     };
 
     /** CC of a scene button (scene 0 is the top one, 1/32t). */

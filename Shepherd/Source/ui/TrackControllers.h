@@ -26,6 +26,13 @@
 
 namespace TrackControllers
 {
+    inline juce::String unavailablePluginText (const PluginSlot& slot)
+    {
+        if (slot.description.name.isEmpty())
+            return "Plugin is unavailable in this device";
+        return "Plugin \"" + slot.description.name + "\" is unavailable in this device";
+    }
+
     inline juce::String sourceOf (TrackAudioEngine& engine, int track)
     {
         const auto source = engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::source).toString();
@@ -78,10 +85,10 @@ namespace TrackControllers
 
     /** The first 8 parameters of the track: its external device's (its definition's first controls), or see
         TrackAudioEngine::getDefaultMasterControllers. */
-    inline juce::StringArray getDefaults (TrackAudioEngine& engine, DeviceDefinitions* definitions, int track)
+    inline juce::StringArray getDefaults (TrackAudioEngine& engine, DeviceDefinitions* definitions, int track, int limit = 8)
     {
         if (sourceOf (engine, track) != "device")
-            return engine.getDefaultMasterControllers (track);
+            return engine.getDefaultMasterControllers (track, limit);
         juce::StringArray controllers;
         if (definitions == nullptr)
             return controllers;
@@ -89,7 +96,7 @@ namespace TrackControllers
         if (device.isEmpty())
             return controllers;
         for (const auto& control : definitions->forDevice (device).controls)
-            if (controllers.size() < 8 && ! controllers.contains ("cc:" + juce::String (control.cc)))
+            if (controllers.size() < limit && ! controllers.contains ("cc:" + juce::String (control.cc)))
                 controllers.add ("cc:" + juce::String (control.cc));
         return controllers;
     }

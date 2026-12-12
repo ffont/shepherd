@@ -43,6 +43,8 @@ public:
     /** Push 2 upper row: the mute buttons of the tracks. */
     std::array<LedButton*, 8> getUpperRowButtons() override;
 
+    std::pair<float, float> getPeakLevels (int track) const;
+
     static constexpr float minimumDb = -60.0f, maximumDb = 12.0f;
 
     /** Fader position (0..1) of a volume in dB, and back (the same scale as the faders). */
@@ -94,6 +96,7 @@ public:
     ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool showName = true);  // trackIndex -1: the master
 
     std::function<void (int track)> onNameTapped;
+    std::pair<float, float> getPeakLevels() const { return levels; }
     LedButton* getMuteButton() { return track >= 0 ? &muteButton : nullptr; }
 
     void update();  // From the settings and the meters (call it periodically)
@@ -111,6 +114,7 @@ private:
     juce::Slider pan, fader;
     juce::Label dbLabel, panLabel;
     LevelMeter meter;
+    std::pair<float, float> levels {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
 };

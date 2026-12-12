@@ -13,6 +13,8 @@
 #include "MixerPanel.h"
 #include "SetupPanel.h"
 
+#include <limits>
+
 using namespace PushDrawing;
 
 namespace
@@ -68,8 +70,7 @@ std::vector<const MenuModel::Item*> MenuPage::shownItems() const
 {
     std::vector<const MenuModel::Item*> shown;
     const auto& level = levels.back();
-    if (levels.size() > 1)
-        shown.push_back (nullptr);  // Back
+    shown.push_back (nullptr);  // Back (closes the menu, or goes back to the menu above a submenu)
     for (int i = level.page * perPage(); i < juce::jmin ((int) level.items.size(), (level.page + 1) * perPage()); ++i)
         shown.push_back (&level.items[(size_t) i]);
     return shown;
@@ -101,7 +102,7 @@ void MenuPage::upperRowPressed (int index)
         return;
     if (shown[(size_t) index] == nullptr)
     {
-        levels.pop_back();
+        goBack();
         return;
     }
     const auto item = *shown[(size_t) index];
@@ -116,11 +117,19 @@ void MenuPage::upperRowPressed (int index)
         levels.push_back (std::move (level));
         return;
     }
-    // Closed first: the action can open another page (a confirmation, a name to type)
-    if (close)
+    if (! item.keepOpen && close)
         close();
     if (item.action)
         item.action();
+}
+
+bool MenuPage::goBack()
+{
+    if (levels.size() > 1)
+        levels.pop_back();
+    else if (close)
+        close();
+    return true;
 }
 
 bool MenuPage::jogIncrement (int increment)
@@ -137,9 +146,9 @@ bool MenuPage::jogIncrement (int increment)
     if (level.jogCursor >= shown && level.page < numPages() - 1)
     {
         level.page++;
-        level.jogCursor = levels.size() > 1 ? 1 : 0;  // (after Back)
+        level.jogCursor = 1;  // (after Back)
     }
-    else if (level.jogCursor < (levels.size() > 1 ? 1 : 0) && level.page > 0)
+    else if (level.jogCursor < 1 && level.page > 0)
     {
         level.page--;
         level.jogCursor = (int) shownItems().size() - 1;
@@ -156,12 +165,6 @@ bool MenuPage::buttonPressed (int cc, bool)
             upperRowPressed (levels.back().jogCursor);
         return true;
     }
-    if (cc == Push2::select)
-    {
-        if (close)
-            close();
-        return true;
-    }
     if (cc == Push2::pageLeft || cc == Push2::pageRight)
     {
         auto& level = levels.back();
@@ -174,9 +177,7 @@ bool MenuPage::buttonPressed (int cc, bool)
 
 bool MenuPage::getButtonColour (int cc, juce::Colour& colour)
 {
-    if (cc == Push2::select)
-        colour = ShepherdColours::white;
-    else if (cc == Push2::pageLeft)
+    if (cc == Push2::pageLeft)
         colour = levels.back().page > 0 ? ShepherdColours::white : ShepherdColours::black;
     else if (cc == Push2::pageRight)
         colour = levels.back().page < numPages() - 1 ? ShepherdColours::white : ShepherdColours::black;
@@ -200,7 +201,7 @@ void MenuPage::draw (juce::Graphics& g)
         }
         if (shown[i] == nullptr)
         {
-            text (g, "Back to " + levels[levels.size() - 2].title, area, 13.0f, ShepherdColours::grayLight, juce::Justification::topLeft);
+            text (g, levels.size() > 1 ? "Back to " + levels[levels.size() - 2].title : juce::String ("Back"), area, 13.0f, ShepherdColours::grayLight, juce::Justification::topLeft);
             continue;
         }
         const auto& item = *shown[i];
@@ -217,9 +218,151 @@ void MenuPage::draw (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
         g.drawFittedText (message, juce::Rectangle<int> (6, 102, 948, 36), juce::Justification::topLeft, 2, 0.9f);
     }
-    const auto hint = (numPages() > 1 ? "Page " + juce::String (levels.back().page + 1) + " of " + juce::String (numPages()) + "  |  " : juce::String())
-                      + "Select: close";
+    const auto hint = numPages() > 1 ? "Page " + juce::String (levels.back().page + 1) + " of " + juce::String (numPages()) : juce::String();
     text (g, hint, { 600.0f, 76.0f, 354.0f, 26.0f }, 13.0f, ShepherdColours::grayLight, juce::Justification::centredRight);
+}
+
+namespace
+{
+    constexpr int selectorRowsPerColumn = 5;
+    constexpr float selectorFontSize = 14.0f;
+    constexpr float selectorCellInset = 2.0f, selectorTextInset = 5.0f;
+
+    juce::String selectorLabel (const MenuModel::Item& item)
+    {
+        return item.label + (item.hasSubmenu ? "  >" : "");
+    }
+
+    int selectorColumnSlots (const std::vector<MenuModel::Item>& items)
+    {
+        const juce::Font font { juce::FontOptions (selectorFontSize) };
+        const float singleColumnTextWidth = partWidth - 2.0f * (selectorCellInset + selectorTextInset);
+        const bool needsWideColumns = std::any_of (items.begin(), items.end(), [&] (const auto& item)
+        {
+            return juce::GlyphArrangement::getStringWidth (font, selectorLabel (item)) > singleColumnTextWidth;
+        });
+        return needsWideColumns ? 2 : 1;
+    }
+}
+
+PushListPage::PushListPage (MenuModel menu) : title (menu.getTitle())
+{
+    for (auto& item : menu.items)
+        if (item.kind == MenuModel::Item::Kind::item)
+            entries.push_back (std::move (item));
+    primaryColumnSlots = selectorColumnSlots (entries);
+    const auto selected = std::find_if (entries.begin(), entries.end(), [] (const auto& item) { return item.checked; });
+    if (selected != entries.end())
+        row = (int) std::distance (entries.begin(), selected);
+}
+
+std::array<PushButtonInfo, 8> PushListPage::getUpperRow()
+{
+    const bool enabled = ! entries.empty() && (choosingChild ? entries[(size_t) row].submenu[(size_t) choice].enabled
+                                                            : entries[(size_t) row].enabled);
+    return {{ { "< Back", ShepherdColours::grayLight }, { "Select", enabled ? ShepherdColours::green : ShepherdColours::grayDark } }};
+}
+
+void PushListPage::upperRowPressed (int index)
+{
+    if (index == 0)
+    {
+        goBack();
+        return;
+    }
+    if (index != 1 || entries.empty())
+        return;
+
+    const auto& parent = entries[(size_t) row];
+    const auto& item = choosingChild ? parent.submenu[(size_t) choice] : parent;
+    if (! item.enabled)
+        return;
+    if (item.hasSubmenu)
+    {
+        if (item.submenu.empty())
+            return;
+        const auto current = std::find_if (item.submenu.begin(), item.submenu.end(), [] (const auto& entry) { return entry.checked; });
+        choice = current == item.submenu.end() ? 0 : (int) std::distance (item.submenu.begin(), current);
+        childColumnSlots = selectorColumnSlots (item.submenu);
+        choosingChild = true;
+        return;
+    }
+
+    auto action = item.action;
+    if (close)
+        close();
+    if (action)
+        action();
+}
+
+bool PushListPage::goBack()
+{
+    if (choosingChild)
+        choosingChild = false;
+    else if (close)
+        close();
+    return true;
+}
+
+void PushListPage::knobIncrement (int, int increment)
+{
+    jogIncrement (increment);
+}
+
+bool PushListPage::jogIncrement (int increment)
+{
+    if (entries.empty())
+        return true;
+    if (choosingChild)
+        choice = juce::jlimit (0, (int) entries[(size_t) row].submenu.size() - 1, choice + increment);
+    else
+        row = juce::jlimit (0, (int) entries.size() - 1, row + increment);
+    return true;
+}
+
+bool PushListPage::buttonPressed (int cc, bool)
+{
+    if (cc != Push2::jogPress)
+        return false;
+    upperRowPressed (1);
+    return true;
+}
+
+void PushListPage::draw (juce::Graphics& g)
+{
+    constexpr int displaySlots = (int) (displayWidth / partWidth);
+    const auto drawList = [&g] (const std::vector<MenuModel::Item>& items, int cursor, int firstSlot, int slots, int columnSlots, bool active)
+    {
+        const int visibleColumns = slots / columnSlots;
+        const int firstColumn = (cursor / selectorRowsPerColumn / visibleColumns) * visibleColumns;
+        const int firstItem = firstColumn * selectorRowsPerColumn;
+        const int endItem = juce::jmin (firstItem + visibleColumns * selectorRowsPerColumn, (int) items.size());
+        for (int i = firstItem; i < endItem; ++i)
+        {
+            const auto& item = items[(size_t) i];
+            const int column = (i - firstItem) / selectorRowsPerColumn;
+            const int row = (i - firstItem) % selectorRowsPerColumn;
+            const auto area = juce::Rectangle<float> (partWidth * (float) (firstSlot + column * columnSlots),
+                                                      43.0f + 18.0f * (float) row, partWidth * (float) columnSlots, 17.0f)
+                                  .reduced (selectorCellInset, 0.0f);
+            if (i == cursor)
+            {
+                g.setColour (active ? juce::Colour (0xff333333) : juce::Colour (0xff181818));
+                g.fillRect (area);
+            }
+            text (g, selectorLabel (item), area.reduced (selectorTextInset, 0.0f), selectorFontSize,
+                  ! item.enabled ? ShepherdColours::grayDark : item.checked ? ShepherdColours::green : ShepherdColours::white,
+                  juce::Justification::centredLeft);
+        }
+    };
+    text (g, title, { 8.0f, 22.0f, 944.0f, 18.0f }, 15.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+
+    const int primaryColumns = ((int) entries.size() + selectorRowsPerColumn - 1) / selectorRowsPerColumn;
+    const int primarySlots = choosingChild ? juce::jmin (primaryColumns, (displaySlots - childColumnSlots) / primaryColumnSlots) * primaryColumnSlots
+                                          : displaySlots;
+    drawList (entries, row, 0, primarySlots, primaryColumnSlots, ! choosingChild);
+    if (choosingChild)
+        drawList (entries[(size_t) row].submenu, choice, primarySlots, displaySlots - primarySlots, childColumnSlots, true);
 }
 
 //==============================================================================
@@ -281,9 +424,10 @@ bool ScenePage::jogIncrement (int increment)
 
 std::array<PushButtonInfo, 8> ScenePage::getUpperRow()
 {
+    // (Playing, stopping, duplicating and clearing are the scene button, Stop, Duplicate and Delete + the scene button)
     const auto white = ShepherdColours::white;
-    return {{ { "Play", ShepherdColours::green }, { "Stop clips", white }, { "Duplicate", white }, { "Copy clips", white },
-              { "Paste clips", ui.sequencer.hasCopiedSceneClips() ? white : ShepherdColours::grayDark }, { "Clear clips", white },
+    return {{ { "< Back", ShepherdColours::grayLight }, { "Copy clips", white },
+              { "Paste clips", ui.sequencer.hasCopiedSceneClips() ? white : ShepherdColours::grayDark },
               { "Rename", white }, { "Remove", ui.numScenes() > 1 ? ShepherdColours::red : ShepherdColours::grayDark } }};
 }
 
@@ -292,14 +436,11 @@ void ScenePage::upperRowPressed (int index)
     const auto label = ui.sequencer.getSceneName (scene).isNotEmpty() ? ui.sequencer.getSceneName (scene) : "scene " + juce::String (scene + 1);
     switch (index)
     {
-        case 0: ui.sceneTapped (scene); break;
-        case 1: ui.stopSceneClips (scene); break;
-        case 2: ui.duplicateScene (scene); scene = ui.selectedScene; break;
-        case 3: if (ui.action (ACTION_ADDRESS_SCENE_COPY, { juce::String (scene) }).isOk()) ui.notify ("Copied the clips of " + label); break;
-        case 4: if (ui.action (ACTION_ADDRESS_SCENE_PASTE, { juce::String (scene) }).isOk()) ui.notify ("Pasted clips in " + label); break;
-        case 5: ui.clearSceneClips (scene); break;
-        case 6: ui.renameScene (scene); break;
-        case 7: if (ui.numScenes() > 1) ui.removeScene (scene); break;
+        case 0: if (close) close(); break;
+        case 1: if (ui.action (ACTION_ADDRESS_SCENE_COPY, { juce::String (scene) }).isOk()) ui.notify ("Copied the clips of " + label); break;
+        case 2: if (ui.action (ACTION_ADDRESS_SCENE_PASTE, { juce::String (scene) }).isOk()) ui.notify ("Pasted clips in " + label); break;
+        case 3: ui.renameScene (scene); break;
+        case 4: if (ui.numScenes() > 1) ui.removeScene (scene); break;
         default: break;
     }
 }
@@ -308,24 +449,7 @@ bool ScenePage::buttonPressed (int cc, bool)
 {
     if (cc == Push2::jogPress)
     {
-        upperRowPressed (0);  // Play
-        return true;
-    }
-    if (cc == Push2::select)
-    {
-        if (close)
-            close();
-        return true;
-    }
-    if (cc >= Push2::scene1_4 && cc <= Push2::scene1_32t)
-    {
-        // Another scene: shown here
-        const int newScene = ui.firstScene + (Push2::scene1_32t - cc);
-        if (newScene < ui.numScenes())
-        {
-            scene = newScene;
-            ui.selectedScene = scene;
-        }
+        ui.sceneTapped (scene);  // Plays it
         return true;
     }
     return false;
@@ -366,7 +490,6 @@ juce::String DevicePage::sourceName() const
         return slot == nullptr ? juce::String ("Plugin") : slot->loading ? juce::String ("Loading...") : slot->instance != nullptr ? slot->instance->getName() : juce::String ("Plugin");
     }
     if (source == "synth") return "Test synth";
-    if (source == "audio") return "Audio clips";
     if (source == "none") return "No instrument";
     const auto device = ui.deviceDefinitions != nullptr ? ui.deviceDefinitions->getTrackDeviceName (track) : juce::String();
     return device.isNotEmpty() ? device : juce::String ("No device");
@@ -374,7 +497,9 @@ juce::String DevicePage::sourceName() const
 
 std::vector<DevicePage::Slot> DevicePage::getSlots() const
 {
-    std::vector<Slot> slots { { sourceName() } };
+    std::vector<Slot> slots;
+    if (! ui.audioEngine->isAudioTrack (track))
+        slots.push_back ({ sourceName() });
     for (const auto& effect : ui.audioEngine->getTrackAudioState (track, false))
     {
         if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
@@ -403,13 +528,16 @@ void DevicePage::update()
             close();
         return;
     }
-    // Follows the selected track
+    // Follows the selected track (its macro knobs first)
     if (ui.selectedTrack != track)
     {
         track = ui.selectedTrack;
-        selected = 0;
+        macroPage = 0;
+        selected = -1;
+        touchedWithShift.fill (false);
     }
-    selected = juce::jlimit (0, (int) getSlots().size() - 1, selected);
+    selected = juce::jlimit (-1, (int) getSlots().size() - 1, selected);
+    macroPage = juce::jlimit (0, numMacroPages() - 1, macroPage);
 }
 
 void DevicePage::selectSlot (const juce::String& effectUuid)
@@ -422,6 +550,8 @@ void DevicePage::selectSlot (const juce::String& effectUuid)
 
 int DevicePage::numPages()
 {
+    if (selected < 0)
+        return numMacroPages();
     auto& engine = *ui.audioEngine;
     const auto slots = getSlots();
     const auto& slot = slots[(size_t) selected];
@@ -446,6 +576,8 @@ juce::StringArray DevicePage::getControllers()
 {
     auto& engine = *ui.audioEngine;
     juce::StringArray controllers;
+    if (selected < 0)
+        return controllers;  // (the macro knobs: see getMacroKnobs)
     const auto slots = getSlots();
     const auto& slot = slots[(size_t) selected];
     if (slot.effectUuid.isEmpty())
@@ -477,8 +609,91 @@ juce::StringArray DevicePage::getControllers()
     return controllers;
 }
 
+juce::StringArray DevicePage::getAudioInputs() const
+{
+    // What an audio track can record: input pairs, single inputs, then the other tracks (after their effects)
+    juce::StringArray values;
+    const auto channelNames = ui.audioEngine->getInputChannelNames();
+    for (int i = 0; i + 1 < channelNames.size(); i += 2)
+        values.add (juce::String (i + 1) + "-" + juce::String (i + 2));
+    for (int i = 0; i < channelNames.size(); ++i)
+        values.add (juce::String (i + 1));
+    const auto tracks = ShepherdModel::getTracks (ui.state());
+    for (int t = 0; t < (int) tracks.size(); ++t)
+        if (t != track)
+            values.add ("track:" + tracks[(size_t) t].getProperty (ShepherdIDs::uuid).toString());
+    return values;
+}
+
+juce::String DevicePage::getAudioInput() const
+{
+    const auto own = ui.audioEngine->getTrackAudioState (track, false).getProperty (TrackAudioIDs::audioInput).toString();
+    return own.isNotEmpty() ? own : juce::String ("1-2");
+}
+
+juce::StringArray DevicePage::getMacroControllers() const
+{
+    auto& engine = *ui.audioEngine;
+    juce::StringArray controllers;
+    for (int i = 0; i < 8; ++i)
+        controllers.add (engine.getMasterKnob (track, i));
+    const auto assigned = controllers;
+    for (const auto& controller : TrackControllers::getDefaults (engine, ui.deviceDefinitions, track, std::numeric_limits<int>::max()))
+        if (! assigned.contains (controller))
+            controllers.add (controller);
+    return controllers;
+}
+
+int DevicePage::numMacroPages() const
+{
+    const auto controllers = getMacroControllers();
+    const int pages = (controllers.size() + 7) / 8;
+    if (! ui.audioEngine->isAudioTrack (track))
+        return pages;
+    const bool hasMacros = std::any_of (controllers.begin(), controllers.end(), [] (const auto& id) { return id.isNotEmpty(); });
+    return hasMacros ? pages + 1 : 1;
+}
+
+std::array<PushDisplay::KnobInfo, 8> DevicePage::getMacroKnobs()
+{
+    // The track's macro knobs (its master knobs); an audio track: what it records and how
+    std::array<PushDisplay::KnobInfo, 8> knobs {};
+    auto& engine = *ui.audioEngine;
+    const auto colour = ShepherdColours::trackColour (track);
+    if (engine.isAudioTrack (track) && macroPage == 0)
+    {
+        const auto inputs = getAudioInputs();
+        const auto input = getAudioInput();
+        const int index = inputs.indexOf (input);
+        knobs[0] = { "RECORD INPUT", recordSourceName (input), colour, inputs.size() > 1 && index >= 0 ? (float) index / (float) (inputs.size() - 1) : -1.0f };
+        const bool overdub = engine.getAudioRecordMode (track) == "overdub";
+        knobs[1] = { "RECORDING", overdub ? "Overdub" : "Replace", colour, overdub ? 1.0f : 0.0f };
+        return knobs;
+    }
+    const auto controllers = getMacroControllers();
+    const int first = 8 * (macroPage - (engine.isAudioTrack (track) ? 1 : 0));
+    for (int m = first; m < juce::jmin (first + 8, controllers.size()); ++m)
+    {
+        const size_t knob = (size_t) (m - first);
+        const auto& controller = controllers[m];
+        const auto info = TrackControllers::getInfo (engine, ui.deviceDefinitions, track, controller);
+        if (controller.isEmpty() || ! info.valid)
+        {
+            knobs[knob] = { "KNOB " + juce::String (m + 1), "-", ShepherdColours::grayDark };
+            continue;
+        }
+        const auto name = m < 8 ? engine.getMasterKnobName (track, m) : juce::String();
+        knobs[knob] = { (name.isNotEmpty() ? name : info.name).toUpperCase().substring (0, 16), info.valueText, colour, info.value, true };
+    }
+    return knobs;
+}
+
 std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
 {
+    if (selected >= 0)
+        selected = juce::jmin (selected, (int) getSlots().size() - 1);
+    if (selected < 0)
+        return getMacroKnobs();
     std::array<PushDisplay::KnobInfo, 8> knobs {};
     const auto controllers = getControllers();
     const auto colour = ShepherdColours::trackColour (track);
@@ -496,6 +711,31 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
 
 void DevicePage::knobIncrement (int knob, int increment)
 {
+    if (juce::isPositiveAndBelow (knob, 8))
+        touchedWithShift[(size_t) knob] = false;  // Turned: not an assignment
+    if (selected < 0)
+    {
+        auto& engine = *ui.audioEngine;
+        if (engine.isAudioTrack (track) && macroPage == 0)
+        {
+            if (knob == 0)
+            {
+                const auto inputs = getAudioInputs();
+                const int index = juce::jlimit (0, inputs.size() - 1, inputs.indexOf (getAudioInput()) + (increment > 0 ? 1 : -1));
+                if (inputs[index] != getAudioInput())
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, track, { inputs[index] });
+            }
+            else if (knob == 1)
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE, track, { increment > 0 ? "overdub" : "replace" });
+            return;
+        }
+        const auto controllers = getMacroControllers();
+        const int index = 8 * (macroPage - (engine.isAudioTrack (track) ? 1 : 0)) + knob;
+        const auto controller = controllers[index];
+        if (controller.isNotEmpty())
+            incrementController (ui, track, controller, increment);
+        return;
+    }
     const auto controllers = getControllers();
     if (juce::isPositiveAndBelow (knob, controllers.size()))
         incrementController (ui, track, controllers[knob], increment);
@@ -511,28 +751,38 @@ void DevicePage::incrementController (ShepherdUI& ui, int track, const juce::Str
     TrackControllers::setValue (*ui.audioEngine, ui.deviceDefinitions, track, controller, juce::jlimit (0.0f, 1.0f, info.value + step * (float) increment));
 }
 
-bool DevicePage::jogIncrement (int increment)
-{
-    // The instrument and the effects (as Left/Right)
-    selected = juce::jlimit (0, juce::jmax (0, (int) getSlots().size() - 1), selected + (increment > 0 ? 1 : -1));
-    return true;
-}
 
 void DevicePage::knobTouched (int knob, bool touched)
 {
-    // Select + touch: assign the parameter to a master knob
-    if (! touched || ! ui.push.isButtonPressed (Push2::select))
+    // Shift + touch (released without turning it: Shift + turn is a fine step): assign the parameter to a macro knob
+    if (! juce::isPositiveAndBelow (knob, 8))
+        return;
+    if (touched)
+    {
+        touchedWithShift[(size_t) knob] = ui.push.isButtonPressed (Push2::shift);
+        return;
+    }
+    if (! std::exchange (touchedWithShift[(size_t) knob], false) || selected < 0)
         return;
     const auto controllers = getControllers();
     if (juce::isPositiveAndBelow (knob, controllers.size()))
         showAssignMenu (ui, track, controllers[knob]);
 }
 
+bool DevicePage::goBack()
+{
+    // A device's controls: back to the chain and the macro knobs
+    if (selected < 0)
+        return false;
+    selected = -1;
+    return true;
+}
+
 void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& controller)
 {
     const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
     MenuModel menu;
-    menu.addSectionHeader ("Assign " + info.name + " to a master knob");
+    menu.addSectionHeader ("Assign " + info.name + " to a macro knob");
     for (int m = 0; m < 8; ++m)
     {
         const auto current = ui.audioEngine->getMasterKnob (track, m);
@@ -540,17 +790,17 @@ void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& 
         menu.addItem ("Knob " + juce::String (m + 1) + ": " + currentName, true, current == controller, [&ui, track, m, controller, name = info.name]
         {
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (m), controller });
-            ui.notify ("Master knob " + juce::String (m + 1) + ": " + name);
+            ui.notify ("Macro knob " + juce::String (m + 1) + ": " + name);
         });
     }
     const int assigned = ui.audioEngine->getMasterKnobOf (track, controller);
     if (assigned >= 0)
     {
         menu.addSeparator();
-        menu.addItem ("Rename master knob " + juce::String (assigned + 1), [&ui, track, assigned, name = info.name]
+        menu.addItem ("Rename macro knob " + juce::String (assigned + 1), [&ui, track, assigned, name = info.name]
         {
             const auto current = ui.audioEngine->getMasterKnobName (track, assigned);
-            ui.askText ("Name of master knob " + juce::String (assigned + 1), current.isNotEmpty() ? current : name, { name },
+            ui.askText ("Name of macro knob " + juce::String (assigned + 1), current.isNotEmpty() ? current : name, { name },
                         [&ui, track, assigned] (const juce::String& newName)
             {
                 ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, track, { juce::String (assigned), newName });
@@ -562,21 +812,32 @@ void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& 
 
 std::array<PushButtonInfo, 8> DevicePage::getUpperRow()
 {
+    // The chain (the instrument first, in the track's colour), then "+ Add effect"; a device's controls: Back first
     std::array<PushButtonInfo, 8> row;
     const auto slots = getSlots();
     const auto colour = ShepherdColours::trackColour (track);
-    for (size_t i = 0; i < juce::jmin ((size_t) 7, slots.size()); ++i)
-        row[i] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : i == 0 ? colour : ShepherdColours::white,
-                   false, (int) i == selected };
-    if (slots.size() < 8)
-        row[slots.size()] = { "+ Add", ShepherdColours::grayLight };
+    const size_t offset = selected >= 0 ? 1 : 0;
+    if (offset > 0)
+        row[0] = { "< Back", ShepherdColours::grayLight };
+    for (size_t i = 0; i < slots.size() && i + offset < 8; ++i)
+        row[i + offset] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : slots[i].effectUuid.isEmpty() ? colour : ShepherdColours::white,
+                            false, (int) i == selected };
+    if (offset == 0 && slots.size() < 8)
+        row[slots.size()] = { "+ Add effect", ShepherdColours::grayLight };
     return row;
 }
 
 void DevicePage::upperRowPressed (int index)
 {
     const auto slots = getSlots();
-    if (index == (int) slots.size())
+    const int offset = selected >= 0 ? 1 : 0;
+    if (offset > 0 && index == 0)
+    {
+        goBack();
+        return;
+    }
+    index -= offset;
+    if (offset == 0 && index == (int) slots.size())
     {
         showAddMenu();
         return;
@@ -596,18 +857,14 @@ void DevicePage::upperRowPressed (int index)
         ui.notify (slot.name + (slot.bypassed ? ": on" : ": off"));
         return;
     }
-    if (index == selected && DeviceUIPage::hasPage (ui, track, slot.effectUuid))
+    if (DeviceUIPage::hasPage (ui, track, slot.effectUuid))
     {
-        // A plugin again: its page
+        // A plugin: its page (a panel, Back to the chain)
+        selected = -1;
         ui.openPushPage (std::make_unique<DeviceUIPage> (ui, track, slot.effectUuid));
         return;
     }
-    if (index == 0 && selected == 0)
-    {
-        showSourceMenu();  // The instrument again (not a plugin): choose another
-        return;
-    }
-    selected = index;
+    selected = index;  // Its controls (Back: the chain)
 }
 
 bool DevicePage::buttonPressed (int cc, bool shift)
@@ -616,15 +873,11 @@ bool DevicePage::buttonPressed (int cc, bool shift)
     switch (cc)
     {
         case Push2::device:
-        case Push2::select:
-            if (close)
-                close();
+            selected = -1;  // The chain and the macro knobs
             return true;
         case Push2::addDevice:
-            showAddMenu();
-            return true;
         case Push2::browse:
-            showSourceMenu();
+            showSourceMenu (ui, track);  // Add Device (a Push 3's swap button): what the track plays
             return true;
         case Push2::mute:
         case Push2::deleteButton:
@@ -633,24 +886,32 @@ bool DevicePage::buttonPressed (int cc, bool shift)
         case Push2::right:
         {
             const int delta = cc == Push2::right ? 1 : -1;
-            if (shift && selected > 0)
+            if (shift && selected >= 0 && slots[(size_t) selected].effectUuid.isNotEmpty())
             {
                 // Moves the effect
                 const int target = selected + delta;
-                if (target >= 1 && target < (int) slots.size())
+                if (juce::isPositiveAndBelow (target, (int) slots.size()) && slots[(size_t) target].effectUuid.isNotEmpty())
                 {
                     ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { slots[(size_t) selected].effectUuid, juce::String (delta) });
                     selected = target;
                 }
                 return true;
             }
-            selected = juce::jlimit (0, (int) slots.size() - 1, selected + delta);
+            if (delta < 0)
+                return false;  // Left: Back (goBack)
+            selected = juce::jlimit (-1, (int) slots.size() - 1, selected + delta);
             return true;
         }
         case Push2::pageLeft:
         case Push2::pageRight:
         {
             const int delta = cc == Push2::pageRight ? 1 : -1;
+            if (selected < 0)
+            {
+                const int pages = numMacroPages();
+                macroPage = (macroPage + delta + pages) % pages;
+                return true;
+            }
             const auto& slot = slots[(size_t) selected];
             auto& engine = *ui.audioEngine;
             if (slot.effectUuid.isEmpty())
@@ -692,7 +953,7 @@ bool DevicePage::getButtonColour (int cc, juce::Colour& colour)
     {
         case Push2::device: colour = ShepherdColours::white; return true;
         case Push2::addDevice: case Push2::browse: colour = ShepherdColours::grayLight; return true;
-        case Push2::left: colour = selected > 0 ? ShepherdColours::white : ShepherdColours::black; return true;
+        case Push2::left: colour = selected >= 0 ? ShepherdColours::white : ShepherdColours::black; return true;
         case Push2::right: colour = selected < (int) getSlots().size() - 1 ? ShepherdColours::white : ShepherdColours::black; return true;
         case Push2::pageLeft: case Push2::pageRight: colour = numPages() > 1 ? ShepherdColours::white : ShepherdColours::black; return true;
         default: break;
@@ -710,16 +971,13 @@ void DevicePage::showAddMenu()
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
             selected = (int) getSlots().size() - 1;
         });
-    MenuModel plugins;
-    plugins.addSectionHeader ("Effect plugins");
     for (const auto& plugin : ui.audioEngine->getEffectPlugins())
-        plugins.addItem (plugin.name, [this, identifier = plugin.createIdentifierString()]
+        menu.addItem (plugin.name, [this, identifier = plugin.createIdentifierString()]
         {
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { "plugin", identifier });
             selected = (int) getSlots().size() - 1;
         });
-    menu.addSubMenu ("Plugin", plugins, ! ui.audioEngine->getEffectPlugins().empty());
-    ui.openPushPage (std::make_unique<MenuPage> (menu));
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
 
 juce::String DevicePage::recordSourceName (const juce::String& input) const
@@ -734,53 +992,20 @@ juce::String DevicePage::recordSourceName (const juce::String& input) const
     return "a removed track";
 }
 
-void DevicePage::showSourceMenu()
+void DevicePage::showSourceMenu (ShepherdUI& ui, int track)
 {
     auto& engine = *ui.audioEngine;
     const auto source = TrackControllers::sourceOf (engine, track);
     const auto trackUuid = ShepherdModel::getTracks (ui.state())[(size_t) track].getProperty (ShepherdIDs::uuid).toString();
-    MenuModel menu;
-    menu.addSectionHeader ("Instrument of track " + juce::String (track + 1));
-    if (engine.isAudioTrack (track))
+    auto setSource = [&ui, track] (const juce::String& value)
     {
-        // What its clips record: audio inputs, or another track (after its effects; the input is never heard, so it
-        // can't feed back)
-        auto own = engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::audioInput).toString();
-        if (own.isEmpty())
-            own = "1-2";
-        auto setInput = [this] (const juce::String& value)
-        {
-            return [this, value] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, track, { value }); };
-        };
-        MenuModel inputs;
-        inputs.addSectionHeader ("Audio inputs");
-        const auto channelNames = engine.getInputChannelNames();
-        for (int i = 0; i + 1 < channelNames.size(); i += 2)
-        {
-            const auto value = juce::String (i + 1) + "-" + juce::String (i + 2);
-            inputs.addItem ("Inputs " + value, true, own == value, setInput (value));
-        }
-        for (int i = 0; i < channelNames.size(); ++i)
-            inputs.addItem ("Input " + juce::String (i + 1), true, own == juce::String (i + 1), setInput (juce::String (i + 1)));
-        MenuModel tracks;
-        tracks.addSectionHeader ("Tracks (after their effects)");
-        const auto trackStates = ShepherdModel::getTracks (ui.state());
-        for (int t = 0; t < (int) trackStates.size(); ++t)
-        {
-            if (t == track)
-                continue;
-            const auto value = "track:" + trackStates[(size_t) t].getProperty (ShepherdIDs::uuid).toString();
-            tracks.addItem (juce::String (t + 1) + " " + trackStates[(size_t) t].getProperty (ShepherdIDs::name).toString(), true, own == value, setInput (value));
-        }
-        menu.addSubMenu ("Record input", inputs, ! channelNames.isEmpty());
-        menu.addSubMenu ("Record track", tracks, trackStates.size() > 1);
-        ui.openPushPage (std::make_unique<MenuPage> (menu, "An audio track plays its audio clips. They record: " + recordSourceName (own)));
-        return;
-    }
-    menu.addItem ("None", true, source == "none", [this] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "none" }); });
-    menu.addItem ("Test synth", true, source == "synth", [this] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" }); });
-    MenuModel devices;
-    devices.addSectionHeader ("MIDI output devices");
+        return [&ui, track, value] { ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { value }); };
+    };
+    MenuModel menu;
+    menu.addSectionHeader ("Source of track " + juce::String (track + 1));
+    menu.addItem ("None", true, source == "none", setSource ("none"));
+    MenuModel midi;
+    midi.addSectionHeader ("MIDI output devices");
     const auto current = ShepherdModel::getTracks (ui.state())[(size_t) track].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
     for (const auto& device : ui.state().getChildWithName (ShepherdIDs::HARDWARE_DEVICES))
     {
@@ -788,29 +1013,54 @@ void DevicePage::showSourceMenu()
             continue;
         const auto name = device.getProperty (ShepherdIDs::name).toString();
         const bool isCurrent = source == "device" && (name == current || device.getProperty (ShepherdIDs::shortName).toString() == current);
-        devices.addItem (name, true, isCurrent, [this, name, trackUuid]
+        midi.addItem (name, true, isCurrent, [&ui, track, name, trackUuid]
         {
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "device" });
             ui.sequencer.performAction (ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE, { trackUuid, name });
         });
     }
-    menu.addSubMenu ("MIDI device", devices);
+    if (midi.items.empty())
+        midi.addItem ("No output devices configured", false, false, {});
+    menu.addSubMenu ("Ext Device", midi);
+    menu.items.back().checked = source == "device";
+
     MenuModel plugins;
-    plugins.addSectionHeader ("Instrument plugins");
+    plugins.addItem ("Test synth", true, source == "synth", setSource ("synth"));
+    const auto description = engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::pluginDescription).toString();
     for (const auto& plugin : engine.getInstrumentPlugins())
-        plugins.addItem (plugin.name, [this, identifier = plugin.createIdentifierString()]
+        plugins.addItem (plugin.name, true, source == "plugin" && description.contains (plugin.fileOrIdentifier), [&ui, track, identifier = plugin.createIdentifierString()]
         {
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { identifier });
         });
-    menu.addSubMenu ("Plugin", plugins, ! engine.getInstrumentPlugins().empty());
-    ui.openPushPage (std::make_unique<MenuPage> (menu));
+    menu.addSubMenu ("Plugin", plugins);
+    menu.items.back().checked = source == "plugin" || source == "synth";
+    menu.addItem ("Audio", true, source == "audio", setSource ("audio"));
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
 
 void DevicePage::draw (juce::Graphics& g)
 {
-    // (The chain is the upper row.) The page of parameters shown, then the selected effect's visualization
+    // (The chain is the upper row.) The macro knobs, or the page of parameters shown, then the selected effect's
+    // visualization
     const auto slots = getSlots();
     const auto colour = ShepherdColours::trackColour (track);
+    if (! juce::isPositiveAndBelow (selected, (int) slots.size()))
+    {
+        const int pages = numMacroPages();
+        if (pages > 1)
+            text (g, juce::String (macroPage + 1) + " / " + juce::String (pages), { 6.0f, 118.0f, 948.0f, 16.0f },
+                  12.0f, ShepherdColours::grayLight, juce::Justification::centredRight);
+        return;
+    }
+    const auto& selectedDevice = slots[(size_t) selected];
+    const auto plugin = selectedDevice.effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track)
+                                                    : selectedDevice.type == "plugin" ? ui.audioEngine->getEffectPluginSlot (track, selectedDevice.effectUuid) : nullptr;
+    if (plugin != nullptr && plugin->instance == nullptr && ! plugin->loading)
+    {
+        text (g, TrackControllers::unavailablePluginText (*plugin), { 8.0f, 22.0f, 944.0f, 114.0f }, 16.0f,
+              ShepherdColours::grayLight, juce::Justification::centred);
+        return;
+    }
     if (slots[(size_t) selected].effectUuid.isEmpty() && TrackControllers::sourceOf (*ui.audioEngine, track) == "device" && ui.deviceDefinitions != nullptr)
     {
         // A device's definition: the section and its page (Page left/right go on to the next section)
@@ -1100,7 +1350,7 @@ void DeviceUIPage::handleAnswer (const pu::Message& answer)
         {
             if (safe == nullptr)
                 return;
-            for (const auto& p : safe->pushPages)
+            for (const auto& p : safe->pushPages())
                 if (p.get() == page)
                     return page->handleRequests (requests);
         });
@@ -1124,13 +1374,13 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                                     juce::String (r.getString (pu::fText)), juce::String (r.getString (pu::fLabel)),
                                     [this, requestId, uiPointer = &ui]
                                     {
-                                        for (const auto& p : uiPointer->pushPages)
+                                        for (const auto& p : uiPointer->pushPages())
                                             if (p.get() == this)
                                                 return sendResult (requestId, false, 0, {});
                                     },
                                     [this, requestId, uiPointer = &ui]
                                     {
-                                        for (const auto& p : uiPointer->pushPages)
+                                        for (const auto& p : uiPointer->pushPages())
                                             if (p.get() == this)
                                                 return sendResult (requestId, true, 0, {});
                                     });
@@ -1143,14 +1393,14 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                 ui.askText (juce::String (r.getString (pu::fTitle)), juce::String (r.getString (pu::fText)), suggestions,
                             [this, requestId, uiPointer = &ui] (const juce::String& text)
                             {
-                                for (const auto& p : uiPointer->pushPages)
+                                for (const auto& p : uiPointer->pushPages())
                                     if (p.get() == this)
                                         return sendResult (requestId, false, 0, text);
                             },
                             false,
                             [this, requestId, uiPointer = &ui]
                             {
-                                for (const auto& p : uiPointer->pushPages)
+                                for (const auto& p : uiPointer->pushPages())
                                     if (p.get() == this)
                                         return sendResult (requestId, true, 0, {});
                             });
@@ -1173,7 +1423,7 @@ void DeviceUIPage::handleRequests (const pu::List& requests)
                         else
                             menu.addItem (label, true, o.getBool (pu::fChecked), [this, requestId, id = (int) o.getInt (pu::fId), uiPointer = &ui]
                             {
-                                for (const auto& p : uiPointer->pushPages)
+                                for (const auto& p : uiPointer->pushPages())
                                     if (p.get() == this)
                                         return sendResult (requestId, false, id, {});
                             });
@@ -1203,7 +1453,8 @@ void DeviceUIPage::sendResult (int requestId, bool cancelled, int index, const j
 
 uint32_t DeviceUIPage::modifiers() const
 {
-    return (ui.push.isButtonPressed (Push2::shift) ? pu::modShift : 0u) | (ui.push.isButtonPressed (Push2::select) ? pu::modSelect : 0u)
+    // (Select is not used: modSelect is never set)
+    return (ui.push.isButtonPressed (Push2::shift) ? pu::modShift : 0u)
            | (ui.push.isButtonPressed (Push2::deleteButton) ? pu::modDelete : 0u);
 }
 
@@ -1274,6 +1525,8 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
 
 void DeviceUIPage::knobIncrement (int knob, int increment)
 {
+    if (juce::isPositiveAndBelow (knob, 8))
+        touchedWithShift[(size_t) knob] = false;
     const auto controllers = getControllers();
     if (ui.audioEngine == nullptr || ! juce::isPositiveAndBelow (knob, controllers.size()))
         return;
@@ -1289,8 +1542,15 @@ void DeviceUIPage::knobTouched (int knob, bool touched)
 {
     if (isCustom())
         send (pu::MessageType::knobTouch, pu::Object().set (pu::fIndex, knob).set (pu::fTouched, touched));
-    // Select + touch: assign the parameter to a master knob
-    if (! touched || ! ui.push.isButtonPressed (Push2::select) || ui.audioEngine == nullptr)
+    // Shift + touch (released without turning it: Shift + turn is a fine step): assign the parameter to a macro knob
+    if (! juce::isPositiveAndBelow (knob, 8))
+        return;
+    if (touched)
+    {
+        touchedWithShift[(size_t) knob] = ui.push.isButtonPressed (Push2::shift);
+        return;
+    }
+    if (! std::exchange (touchedWithShift[(size_t) knob], false) || ui.audioEngine == nullptr)
         return;
     const auto controllers = getControllers();
     if (juce::isPositiveAndBelow (knob, controllers.size()) && controllers[knob].isNotEmpty())
@@ -1329,11 +1589,12 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
             row[(size_t) i + 1] = buttonInfo (displayList.getLayout().upperRow[i], colour);
         return row;
     }
-    for (int i = 0; i < 7; ++i)
+    row[1] = { "Presets", ShepherdColours::white };
+    for (int i = 0; i < upperSections; ++i)
     {
         const int section = firstShown + i;
         if (juce::isPositiveAndBelow (section, (int) sections.size()))
-            row[(size_t) i + 1] = { shortLabel (sections[(size_t) section].name), colour, false, section == selected };
+            row[(size_t) i + 2] = { shortLabel (sections[(size_t) section].name), colour, false, section == selected };
     }
     return row;
 }
@@ -1351,8 +1612,43 @@ void DeviceUIPage::upperRowPressed (int index)
         send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowUpper).set (pu::fIndex, index - 1).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
         return;
     }
-    if (juce::isPositiveAndBelow (firstShown + index - 1, (int) sections.size()))
-        selected = firstShown + index - 1;
+    if (index == 1)
+        showPresets();
+    else if (juce::isPositiveAndBelow (firstShown + index - 2, (int) sections.size()))
+        selected = firstShown + index - 2;
+}
+
+void DeviceUIPage::showPresets()
+{
+    const auto plugin = slot.lock();
+    if (plugin == nullptr || plugin->instance == nullptr)
+        return;
+
+    MenuModel menu;
+    menu.addSectionHeader (plugin->description.name + " presets");
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        const int count = plugin->instance->getNumPrograms();
+        const int current = count > 0 ? plugin->instance->getCurrentProgram() : -1;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto name = plugin->instance->getProgramName (i).trim();
+            menu.addItem (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1), true, i == current,
+                          [owner = &ui, trackIndex = track, effect = effectUuid, expected = slot, i]
+            {
+                const auto opened = expected.lock();
+                auto& engine = *owner->audioEngine;
+                const auto target = effect.isEmpty() ? engine.getInstrumentSlot (trackIndex) : engine.getEffectPluginSlot (trackIndex, effect);
+                if (opened != nullptr && opened == target)
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, trackIndex, { effect, juce::String (i) });
+                else
+                    owner->notify ("The plugin is unavailable");
+            });
+        }
+        if (count < 1)
+            menu.addItem ("No presets available", false, false, {});
+    }
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
 
 std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
@@ -1367,7 +1663,7 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
     }
     for (int i = 0; i < 8; ++i)
     {
-        const int section = firstShown + 7 + i;
+        const int section = firstShown + upperSections + i;
         if (juce::isPositiveAndBelow (section, (int) sections.size()))
             row[(size_t) i] = { shortLabel (sections[(size_t) section].name), colour, false, section == selected };
     }
@@ -1381,8 +1677,8 @@ void DeviceUIPage::lowerRowPressed (int index)
         send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowLower).set (pu::fIndex, index).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
         return;
     }
-    if (juce::isPositiveAndBelow (firstShown + 7 + index, (int) sections.size()))
-        selected = firstShown + 7 + index;
+    if (juce::isPositiveAndBelow (firstShown + upperSections + index, (int) sections.size()))
+        selected = firstShown + upperSections + index;
 }
 
 std::array<std::array<BottomSheet::PadLed, 8>, 8> DeviceUIPage::getPads()
@@ -1449,7 +1745,7 @@ bool DeviceUIPage::buttonPressed (int cc, bool /*shift*/)
                                                    .set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
                 return true;
             }
-            // More sections (the rows show 15)
+            // More parameter sections
             selectSection (cc == Push2::pageRight ? juce::jmin ((int) sections.size() - 1, firstShown + sectionsShown) : juce::jmax (0, firstShown - sectionsShown));
             return true;
         case Push2::jogPress:
@@ -1640,11 +1936,16 @@ void MixerPage::update()
 {
     if (ui.audioEngine == nullptr)
         return;
-    // Peaks, falling slowly (the timer reads them; the screen's mixer reads them too when it is open)
+    // Use the peaks already read by the window's mixer while it is open.
+    const auto* mixer = dynamic_cast<const MixerPanel*> (ui.sheet.get());
     for (int t = 0; t < 9; ++t)
     {
-        const auto peaks = t < 8 ? (t < numTracks() ? ui.audioEngine->getAndResetPeakLevels (t) : std::pair<float, float> {}) : ui.audioEngine->getAndResetMasterPeakLevels();
-        levels[(size_t) t] = juce::jmax (juce::jmax (peaks.first, peaks.second), levels[(size_t) t] * 0.85f);
+        const int trackIndex = t < 8 ? t : -1;
+        const auto peaks = mixer != nullptr ? mixer->getPeakLevels (trackIndex)
+                         : trackIndex < 0 ? ui.audioEngine->getAndResetMasterPeakLevels()
+                         : trackIndex < numTracks() ? ui.audioEngine->getAndResetPeakLevels (trackIndex) : std::pair<float, float> {};
+        auto& level = levels[(size_t) t];
+        level = { juce::jmax (peaks.first, level.first * 0.85f), juce::jmax (peaks.second, level.second * 0.85f) };
     }
 }
 
@@ -1654,7 +1955,7 @@ std::array<PushDisplay::KnobInfo, 8> MixerPage::getKnobs()
     for (int t = 0; t < numTracks(); ++t)
     {
         const auto audio = ui.audioEngine->getTrackAudioState (t, false);
-        if (panMode)
+        if (panMode())
         {
             const float pan = audio.getProperty (TrackAudioIDs::pan, 0.0f);
             const int percent = juce::roundToInt (std::abs (pan) * 100.0f);
@@ -1674,8 +1975,9 @@ void MixerPage::knobIncrement (int knob, int increment)
 {
     if (! juce::isPositiveAndBelow (knob, numTracks()))
         return;
+    pendingReset[(size_t) knob] = Reset::none;
     const auto audio = ui.audioEngine->getTrackAudioState (knob, false);
-    if (panMode)
+    if (panMode())
     {
         const float pan = juce::jlimit (-1.0f, 1.0f, (float) audio.getProperty (TrackAudioIDs::pan, 0.0f) + 0.01f * (float) increment);
         ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PAN, knob, { juce::String (std::round (pan * 100.0f) / 100.0f) });
@@ -1688,9 +1990,17 @@ void MixerPage::knobIncrement (int knob, int increment)
 
 void MixerPage::knobTouched (int knob, bool touched)
 {
-    // Shift + touch: back to 0 dB (or centre)
-    if (touched && juce::isPositiveAndBelow (knob, numTracks()) && ui.push.isButtonPressed (Push2::shift))
-        ui.audioEngine->performTrackAction (panMode ? ACTION_ADDRESS_TRACK_SET_PAN : ACTION_ADDRESS_TRACK_SET_GAIN, knob, { "0" });
+    if (! juce::isPositiveAndBelow (knob, numTracks()))
+        return;
+    auto& reset = pendingReset[(size_t) knob];
+    if (touched)
+    {
+        reset = panMode() ? Reset::pan : ui.push.isButtonPressed (Push2::deleteButton) ? Reset::gain : Reset::none;
+        return;
+    }
+    const auto target = std::exchange (reset, Reset::none);
+    if (target != Reset::none)
+        ui.audioEngine->performTrackAction (target == Reset::pan ? ACTION_ADDRESS_TRACK_SET_PAN : ACTION_ADDRESS_TRACK_SET_GAIN, knob, { "0" });
 }
 
 std::array<PushButtonInfo, 8> MixerPage::getUpperRow()
@@ -1718,28 +2028,21 @@ void MixerPage::upperRowPressed (int index)
         ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MUTE, index, { (bool) audio.getProperty (TrackAudioIDs::mute, false) ? "0" : "1" });
 }
 
+bool MixerPage::panMode() const
+{
+    return ui.push.isButtonPressed (Push2::shift);
+}
+
 bool MixerPage::buttonPressed (int cc, bool)
 {
-    if (cc == Push2::mix)
-    {
-        panMode = ! panMode;
-        ui.notify (panMode ? "Mixer: pan" : "Mixer: volume");
-        return true;
-    }
-    if (cc == Push2::select)
-    {
-        if (close)
-            close();
-        return true;
-    }
-    return cc == Push2::solo;
+    return cc == Push2::solo || cc == Push2::deleteButton;  // Held with a mute button, or touching a knob
 }
 
 bool MixerPage::getButtonColour (int cc, juce::Colour& colour)
 {
     if (cc == Push2::mix)
     {
-        colour = panMode ? ShepherdColours::orange : ShepherdColours::white;
+        colour = ShepherdColours::white;
         return true;
     }
     return false;
@@ -1747,28 +2050,23 @@ bool MixerPage::getButtonColour (int cc, juce::Colour& colour)
 
 void MixerPage::draw (juce::Graphics& g)
 {
-    // A level meter per track (and the master's, on the right of the last), from -60 dB
-    auto meterHeight = [] (float level)
+    const auto drawStereo = [&g] (float x, float y, float width, std::pair<float, float> peak, juce::Colour colour)
     {
-        const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-        return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+        const auto drawChannel = [&] (float level, float top)
+        {
+            const juce::Rectangle<float> area (x, top, width, 5.0f);
+            const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+            g.setColour (ShepherdColours::control);
+            g.fillRect (area);
+            g.setColour (level >= 1.0f ? ShepherdColours::red : colour);
+            g.fillRect (area.withWidth (width * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f)));
+        };
+        drawChannel (peak.first, y);
+        drawChannel (peak.second, y + 7.0f);
     };
     for (int t = 0; t < numTracks(); ++t)
-    {
-        const auto area = juce::Rectangle<float> (partWidth * (float) t + 8.0f, 96.0f, partWidth - 16.0f, 6.0f);
-        g.setColour (ShepherdColours::control);
-        g.fillRect (area);
-        const float h = meterHeight (levels[(size_t) t]);
-        g.setColour (levels[(size_t) t] >= 1.0f ? ShepherdColours::red : ShepherdColours::trackColour (t));
-        g.fillRect (area.withWidth (area.getWidth() * h));
-    }
-    const auto master = juce::Rectangle<float> (8.0f, 110.0f, displayWidth - 16.0f, 6.0f);
-    g.setColour (ShepherdColours::control);
-    g.fillRect (master);
-    g.setColour (levels[8] >= 1.0f ? ShepherdColours::red : ShepherdColours::white);
-    g.fillRect (master.withWidth (master.getWidth() * meterHeight (levels[8])));
-    text (g, "Master " + MixerPanel::dbText (ui.audioEngine->getMasterGain()) + " dB  (master encoder)" + (panMode ? "   |   Mix: volume" : "   |   Mix: pan"),
-          { 8.0f, 118.0f, 600.0f, 18.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+        drawStereo (partWidth * (float) t + 8.0f, 92.0f, partWidth - 16.0f, levels[(size_t) t], ShepherdColours::trackColour (t));
+    drawStereo (8.0f, 117.0f, displayWidth - 16.0f, levels.back(), ShepherdColours::green);
 }
 
 //==============================================================================
@@ -1871,17 +2169,24 @@ bool TextPage::jogIncrement (int increment)
 
 std::array<PushButtonInfo, 8> TextPage::getUpperRow()
 {
+    // Back (as Cancel), then the suggestions
     std::array<PushButtonInfo, 8> upper;
-    for (int i = 0; i < juce::jmin (8, suggestions.size()); ++i)
-        upper[(size_t) i] = { shortLabel (suggestions[i]), ShepherdColours::grayLight };
+    upper[0] = { "< Back", ShepherdColours::grayLight };
+    for (int i = 0; i < juce::jmin (7, suggestions.size()); ++i)
+        upper[(size_t) i + 1] = { shortLabel (suggestions[i]), ShepherdColours::grayLight };
     return upper;
 }
 
 void TextPage::upperRowPressed (int index)
 {
-    if (! juce::isPositiveAndBelow (index, juce::jmin (8, suggestions.size())))
+    if (index == 0)
+    {
+        goBack();
         return;
-    text = suggestions[index].substring (0, maximumLength);
+    }
+    if (! juce::isPositiveAndBelow (index - 1, juce::jmin (7, suggestions.size())))
+        return;
+    text = suggestions[index - 1].substring (0, maximumLength);
     cursor = text.length();
 }
 
@@ -1897,15 +2202,7 @@ void TextPage::lowerRowPressed (int index)
 {
     switch (index)
     {
-        case 0:
-        {
-            auto callback = onCancel;
-            if (close)
-                close();
-            if (callback)
-                callback();
-            break;
-        }
+        case 0: goBack(); break;
         case 1: add (selectedCharacter()); break;
         case 2: add (" "); break;
         case 3: deleteBackwards(); break;
@@ -1928,6 +2225,17 @@ void TextPage::lowerRowPressed (int index)
     }
 }
 
+bool TextPage::goBack()
+{
+    // Cancelled
+    auto callback = onCancel;
+    if (close)
+        close();
+    if (callback)
+        callback();
+    return true;
+}
+
 bool TextPage::buttonPressed (int cc, bool shift)
 {
     juce::ignoreUnused (shift);
@@ -1945,7 +2253,6 @@ bool TextPage::buttonPressed (int cc, bool shift)
             return true;
         case Push2::jogPress:     add (selectedCharacter()); return true;
         case Push2::deleteButton: deleteBackwards(); return true;
-        case Push2::select:       return true;  // Not closed by Select (Cancel or Done)
         default: return false;
     }
 }
@@ -2139,8 +2446,13 @@ std::array<PushDisplay::KnobInfo, 8> SetupPage::getKnobs()
         case general:
         {
             auto knobs = ui.getSetupKnobs();
-            knobs[6] = knobs[7] = {};  // Sessions: their tab
+            knobs[4] = knobs[5] = knobs[6] = knobs[7] = {};  // The metronome and the sessions: their tabs
             return knobs;
+        }
+        case metronome:
+        {
+            const auto knobs = ui.getSetupKnobs();
+            return {{ knobs[4], knobs[5] }};  // On or off, its volume
         }
         case sessions:
         {
@@ -2206,11 +2518,17 @@ bool SetupPage::jogIncrement (int increment)
 
 void SetupPage::knobIncrement (int knob, int increment)
 {
+    if (knob == 0)
+        sessionKnobTapped = false;
     switch (tab)
     {
         case general:
-            if (knob < 5)
+            if (knob < 4)
                 ui.setupKnobIncrement (knob, increment);
+            break;
+        case metronome:
+            if (knob < 2)
+                ui.setupKnobIncrement (knob + 4, increment);
             break;
         case sessions:
             if (knob == 0)
@@ -2334,7 +2652,7 @@ std::array<PushButtonInfo, 8> SetupPage::getLowerRow()
         case devices:
             return {{ { "+ Output", white }, { "+ Input", white }, { "Rename", deviceList.isEmpty() ? ShepherdColours::grayDark : white },
                       { "Delete", deviceList.isEmpty() ? ShepherdColours::grayDark : ShepherdColours::red } }};
-        case network:
+        case about:
         {
             const bool allowed = ui.sequencer.getWebSocketsAllowOtherDevices();
             return {{ { allowed ? "External devices: on" : "External devices: off", white, false, allowed } }};
@@ -2427,10 +2745,20 @@ void SetupPage::lowerRowPressed (int index)
             });
         }
     }
-    else if (tab == network && index == 0)
+    else if (tab == about && index == 0)
     {
         ui.sequencer.setWebSocketsAllowOtherDevices (! ui.sequencer.getWebSocketsAllowOtherDevices());
     }
+}
+
+void SetupPage::knobTouched (int knob, bool touched)
+{
+    if (knob != 0)
+        return;
+    if (touched)
+        sessionKnobTapped = tab == sessions && ui.push.isButtonPressed (Push2::shift);
+    else if (std::exchange (sessionKnobTapped, false) && tab == sessions)
+        lowerRowPressed (3);
 }
 
 bool SetupPage::buttonPressed (int cc, bool)
@@ -2439,12 +2767,6 @@ bool SetupPage::buttonPressed (int cc, bool)
     {
         if (tab == sessions)
             lowerRowPressed (3);  // Load the selected session (asks first)
-        return true;
-    }
-    if (cc == Push2::setup || cc == Push2::select)
-    {
-        if (close)
-            close();
         return true;
     }
     if (cc == Push2::pageLeft || cc == Push2::pageRight)
@@ -2521,15 +2843,9 @@ void SetupPage::draw (juce::Graphics& g)
                 line (2, audioChanges.isEmpty() ? juce::String ("The audio device: turn a knob to change it.") : juce::String ("Applying in a moment..."), grey);
             break;
         }
-        case network:
-        {
-            const bool allowed = ui.sequencer.getWebSocketsAllowOtherDevices();
-            const auto host = allowed ? juce::IPAddress::getLocalAddress().toString() : juce::String ("127.0.0.1");
-            line (-3, "Remote control (pyshepherd and other WebSocket clients)");
-            line (-2, "ws://" + host + ":" + juce::String (ui.sequencer.getWebSocketsPort()) + "/shepherd_coms/", ShepherdColours::orange);
-            line (-1, allowed ? "Other devices on the network can connect." : "Only this computer can connect.", grey);
+        case metronome:
+            line (2, "The metronome clicks while the transport plays (Metronome toggles it; a long press opens this).", grey);
             break;
-        }
         case pushTab:
         {
             const auto status = ui.getPushStatus();
@@ -2539,10 +2855,15 @@ void SetupPage::draw (juce::Graphics& g)
             break;
         }
         case about:
-            line (-3, juce::String ("Shepherd ") + ProjectInfo::versionString, ShepherdColours::white);
-            line (-2, "A clip sequencer for MIDI and audio, played from the Push or the screen. MIT license.", grey);
-            line (-1, "The licenses of the code it uses: About, on the screen.", grey);
+        {
+            // The version, and the remote control (pyshepherd and other WebSocket clients)
+            const bool allowed = ui.sequencer.getWebSocketsAllowOtherDevices();
+            const auto host = allowed ? juce::IPAddress::getLocalAddress().toString() : juce::String ("127.0.0.1");
+            line (-3, juce::String ("Shepherd ") + ProjectInfo::versionString + "  |  MIT license (the licenses of the code it uses: About, on the screen)", ShepherdColours::white);
+            line (-2, "Remote control: ws://" + host + ":" + juce::String (ui.sequencer.getWebSocketsPort()) + "/shepherd_coms/", ShepherdColours::orange);
+            line (-1, allowed ? "Other devices on the network can connect." : "Only this computer can connect.", grey);
             break;
+        }
         default: break;
     }
 }
@@ -2677,17 +2998,24 @@ bool FreesoundPage::jogIncrement (int increment)
 
 std::array<PushButtonInfo, 8> FreesoundPage::getUpperRow()
 {
+    // Back, then 7 results at a time
     std::array<PushButtonInfo, 8> row;
-    const int first = (selected / 8) * 8;
-    for (int i = 0; i < 8 && first + i < (int) results.size(); ++i)
-        row[(size_t) i] = { shortLabel (results[(size_t) (first + i)].name), first + i == selected ? ShepherdColours::orange : ShepherdColours::grayLight,
-                            false, first + i == selected };
+    row[0] = { "< Back", ShepherdColours::grayLight };
+    const int first = (selected / 7) * 7;
+    for (int i = 0; i < 7 && first + i < (int) results.size(); ++i)
+        row[(size_t) i + 1] = { shortLabel (results[(size_t) (first + i)].name), first + i == selected ? ShepherdColours::orange : ShepherdColours::grayLight,
+                                false, first + i == selected };
     return row;
 }
 
 void FreesoundPage::upperRowPressed (int index)
 {
-    const int sound = (selected / 8) * 8 + index;
+    if (index == 0)
+    {
+        goBack();
+        return;
+    }
+    const int sound = (selected / 7) * 7 + index - 1;
     if (! juce::isPositiveAndBelow (sound, (int) results.size()))
         return;
     selected = sound;
@@ -2770,7 +3098,16 @@ bool FreesoundPage::buttonPressed (int cc, bool shift)
         }
         return true;
     }
-    return cc == Push2::select;
+    return false;
+}
+
+bool FreesoundPage::goBack()
+{
+    if (ui.audioEngine != nullptr)
+        ui.audioEngine->stopPreview();
+    if (close)
+        close();
+    return true;
 }
 
 bool FreesoundPage::getButtonColour (int cc, juce::Colour& colour)
@@ -2900,12 +3237,14 @@ bool BrowsePage::jogIncrement (int increment)
 
 std::array<PushButtonInfo, 8> BrowsePage::getUpperRow()
 {
+    // Back, then 7 entries at a time
     std::array<PushButtonInfo, 8> row;
-    const int first = (selected / 8) * 8;
-    for (int i = 0; i < 8 && first + i < (int) entries.size(); ++i)
+    row[0] = { "< Back", ShepherdColours::grayLight };
+    const int first = (selected / 7) * 7;
+    for (int i = 0; i < 7 && first + i < (int) entries.size(); ++i)
     {
         const auto& entry = entries[(size_t) (first + i)];
-        row[(size_t) i] = { shortLabel (nameOf (entry)), first + i == selected ? ShepherdColours::orange : entry.isDirectory() ? ShepherdColours::white : ShepherdColours::grayLight,
+        row[(size_t) i + 1] = { shortLabel (nameOf (entry)), first + i == selected ? ShepherdColours::orange : entry.isDirectory() ? ShepherdColours::white : ShepherdColours::grayLight,
                             false, first + i == selected };
     }
     return row;
@@ -2913,7 +3252,12 @@ std::array<PushButtonInfo, 8> BrowsePage::getUpperRow()
 
 void BrowsePage::upperRowPressed (int index)
 {
-    const int entry = (selected / 8) * 8 + index;
+    if (index == 0)
+    {
+        goBack();
+        return;
+    }
+    const int entry = (selected / 7) * 7 + index - 1;
     if (! juce::isPositiveAndBelow (entry, (int) entries.size()))
         return;
     const auto file = entries[(size_t) entry];
@@ -2978,15 +3322,21 @@ bool BrowsePage::buttonPressed (int cc, bool shift)
         if (shift)
             lowerRowPressed (7);
         else
-            upperRowPressed (selected % 8);
+            upperRowPressed (selected % 7 + 1);
         return true;
     }
-    if (cc == Push2::select || cc == Push2::browse)
-    {
-        if (close) close();
-        return true;
-    }
+    if (cc == Push2::browse)
+        return goBack();
     return false;
+}
+
+bool BrowsePage::goBack()
+{
+    if (ui.audioEngine != nullptr)
+        ui.audioEngine->stopPreview();
+    if (close)
+        close();
+    return true;
 }
 
 void BrowsePage::draw (juce::Graphics& g)

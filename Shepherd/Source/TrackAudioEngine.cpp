@@ -2678,7 +2678,7 @@ juce::String TrackAudioEngine::getMasterKnobsSignature (int trackIndex)
     return getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::masterKnobsSource).toString();
 }
 
-juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
+juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex, int limit)
 {
     juce::StringArray controllers;
     const auto audio = getTrackAudioState (trackIndex, false);
@@ -2686,14 +2686,14 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
     if (source == "plugin")
     {
         if (auto slot = getInstrumentSlot (trackIndex); slot != nullptr && slot->instance != nullptr)
-            for (int i = 0; i < juce::jmin (8, slot->instance->getParameters().size()); ++i)
+            for (int i = 0; i < juce::jmin (limit, slot->instance->getParameters().size()); ++i)
                 controllers.add ("param:" + juce::String (i));
         return controllers;
     }
     if (source == "synth")
     {
         for (const auto& spec : TestSynthSpec::getParameters())
-            if (controllers.size() < 8)
+            if (controllers.size() < limit)
                 controllers.add ("synth:" + spec.id);
         return controllers;
     }
@@ -2709,12 +2709,12 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex)
         if (type == "plugin")
         {
             if (auto slot = getEffectPluginSlot (trackIndex, uuid); slot != nullptr && slot->instance != nullptr)
-                for (int i = 0; i < slot->instance->getParameters().size() && controllers.size() < 8; ++i)
+                for (int i = 0; i < slot->instance->getParameters().size() && controllers.size() < limit; ++i)
                     controllers.add ("fx:" + uuid + ":" + juce::String (i));
         }
         else
             for (const auto& spec : BuiltInEffects::getParameters (type))
-                if (controllers.size() < 8)
+                if (controllers.size() < limit)
                     controllers.add ("fx:" + uuid + ":" + spec.id);
     }
     return controllers;

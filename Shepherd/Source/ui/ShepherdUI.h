@@ -236,7 +236,8 @@ private:
 
     // Push 2 pads: the clips, or notes (the modes of the Python controller: Note cycles melodic, rhythmic and slices,
     // Session goes back to the clips). The notes go to the sequencer as the on-screen keyboard's.
-    enum class PushPadMode { clips, melodic, rhythmic, slices };
+    enum class PushPads { clips, notes, clip };
+    enum class PushPadMode { melodic, rhythmic, slices };
     int pushPadNote (int track, int scene) const;  // In the current note mode
     juce::Colour pushNotePadColour (int track, int scene) const;
     juce::String pushPadModeText() const;
@@ -336,7 +337,7 @@ private:
     juce::ValueTree session() const { return ShepherdModel::getSession (state()); }
 
     // Modifier buttons: hold them while tapping clips (on the Push 2, a tap also latches them until a clip is tapped)
-    enum class Modifier { none, record, clear, doubleClip, quantize };
+    enum class Modifier { none, record, clear, quantize };
     Modifier activeModifier() const;
     void modifierUsed();
 
@@ -360,8 +361,8 @@ private:
     LedButton addSceneButton { "+ Add scene" };  // Next to the track buttons (above the scenes)
     using Icon = LedButton::Icon;
     LedButton playButton { "Play", Icon::play }, recordButton { "Rec", Icon::record }, metronomeButton { "Metro", Icon::metronome };
-    LedButton fixedLengthButton { "Fix len" }, setupButton { "Setup", Icon::setup }, clearButton { "Delete", Icon::deleteClip };
-    LedButton doubleButton { "Double", Icon::doubleClip }, quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
+    LedButton fixedLengthButton { "Fix len" }, setupButton { "Setup", Icon::setup };
+    LedButton quantizeButton { "Quantize", Icon::quantize }, undoButton { "Undo", Icon::undo };
     LedButton redoButton { "Redo", Icon::redo };
     LedButton duplicateButton { "Duplicate", Icon::duplicate }, keysButton { "Keys", Icon::keys }, mixerButton { "Mixer", Icon::mixer };
     LoadMeter loadMeter;            // CPU and memory, above the session
@@ -422,7 +423,8 @@ private:
     /** A tap of the tempo (Push 2 Tap Tempo, the tempo popup): the tempo of the last taps. */
     void tapTempo();
     void showTempoPopup();
-    PushPadMode pushPadMode = PushPadMode::clips, lastPushNoteMode = PushPadMode::melodic;
+    PushPads pushPads = PushPads::clips, lastPushPads = PushPads::clips;
+    PushPadMode pushPadMode = PushPadMode::melodic;
     int melodicRootNote = 64;  // As the Python controller
     int sliceStartNote = 0;
     int scaleIndex = 0;
@@ -442,31 +444,53 @@ private:
     // Push pages (PushPage.h): a stack, the top one is shown. They work without the window (menus, confirmations,
     // text entry, Setup...). While the Push's input is handled, actingFromPush is true: what asks the user something
     // (a confirmation, a name) asks it on the Push instead of the screen
-    std::vector<std::unique_ptr<PushPage>> pushPages;
+    enum class PushView { session, mix, track, clip, settings, count };
+    using PushPageStack = std::vector<std::unique_ptr<PushPage>>;
+    std::array<PushPageStack, (size_t) PushView::count> pushPageStacks;
+    PushPageStack& pushPages() { return pushPageStacks[(size_t) pushView]; }
+    const PushPageStack& pushPages() const { return pushPageStacks[(size_t) pushView]; }
     /** The page shown on the Push (none while Session is held: the session shows). */
-    PushPage* currentPushPage() const { return pushPages.empty() || sessionPeek ? nullptr : pushPages.back().get(); }
+    PushPage* currentPushPage() const { return sessionPeek ? nullptr : mixPeekPage != nullptr ? mixPeekPage.get() : pushPages().empty() ? nullptr : pushPages().back().get(); }
     /** The sheet the Push shows (none in the setup page or while Session is held). */
     BottomSheet* pushSheet() const;
     BottomSheet* pushSheetWithUpperRow() const;
     /** The pads play notes (no page on them): the scene buttons are the note repeat. */
+    PushPads effectivePushPads() const;
     bool pushPlaysNotes() const;
     bool pushSessionGrid = false;  // The session on the Push's display: the grid of clips (or the clips playing)
     int noteRepeatRow = -1;  // The scene button held for note repeat (-1: none)
     static constexpr std::array<double, 8> noteRepeatSteps { 1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0 };
-    bool pushShowsSetup() const { return page == Page::setup && ! sessionPeek; }
+    void releasePushPanelPads();
     // Session held: the session is shown on the Push for a moment (the pad mode before it comes back when released)
     bool sessionPeek = false, sessionPeekUsed = false;
     double sessionPeekStart = 0.0;
-    PushPadMode sessionPeekPadMode = PushPadMode::clips;
     void endSessionPeek (bool stayInSession);
+    // Push views: what the display, the encoders and the upper row show. Session: the clips (Session; again: the
+    // clips playing or the grid). Mix: MixerPage (Mix). Track: DevicePage (a track button; the view when a session
+    // opens). Clip: the clip editor (Clip, Shift + pad in Session). Settings: SetupPage (Setup). The pages of Mix,
+    // Track and Settings are at the bottom of the stack, their panels (menus, a device's page, the text...) go on
+    // them: Back (upper row button 1, Left) closes a panel. The pads are a layer of their own (pushPadMode: the
+    // view's, or notes with Note): Mix, Track and Settings keep the pads as they were.
+    PushView pushView = PushView::session;
+    PushView pushViewBeforeSettings = PushView::session;
+    PushPads pushPadsBeforeSettings = PushPads::clips;
+    juce::String pushViewSessionUuid;  // The session the view was chosen for (another opened: Track view, track 1)
+    void showPushView (PushView view, int settingsTab = -1, bool returningFromSettings = false);
+    /** A page on the view's own page (or any page in Session and Clip view): a panel, which Back closes. */
+    bool isNestedPushPage (const PushPage* pushPage) const;
+    // Mix held: the mixer while it is held (released: back to the view before); a tap switches to Mix view
+    std::unique_ptr<PushPage> mixPeekPage;
+    bool mixPeekUsed = false;
+    double mixPeekStart = 0.0;
+    void endMixPeek (bool stayInMix);
     void openPushPage (std::unique_ptr<PushPage> newPage);
     void closePushPage (PushPage* pageToClose);
     /** The device page of a plugin of a track (its instrument: effectUuid empty), on the device chain. */
     void openDeviceUIPage (int track, const juce::String& effectUuid);
     void closeAllPushPages();
     bool actingFromPush = false;
-    /** A pad or button pressed with another held (Select, Duplicate, Convert, Undo, Delete, Stop, Shift...): true if
-        that did something. */
+    /** A pad or button pressed with another held (Shift, Duplicate, Undo, Delete, Stop, Mute, Solo...): true if that
+        did something. */
     bool pushPadCombo (int track, int scene);
     bool pushButtonCombo (int cc, bool shift);
     bool pushDuplicateUsed = false, pushUndoUsed = false, pushStopUsed = false;

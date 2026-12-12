@@ -53,7 +53,10 @@ public:
     void setSessionWaveforms (std::array<std::vector<float>, 8> newWaveforms) { sessionWaveforms = std::move (newWaveforms); }
     /** The session page as the grid of clips (8 scenes from firstScene: a rectangle per clip, its progress if it
         plays), with the selected scene framed; otherwise the clip playing in each track. */
-    void setSessionGrid (bool grid, int firstScene, int selectedScene) { sessionGrid = grid; gridFirstScene = firstScene; gridSelectedScene = selectedScene; }
+    void setSessionGrid (bool grid, int firstScene, int selectedScene, int selectedTrack = -1)
+    {
+        sessionGrid = grid; gridFirstScene = firstScene; gridSelectedScene = selectedScene; gridSelectedTrack = selectedTrack;
+    }
     /** Drawn after the knobs (the open page's or sheet's drawing), and whether it moves by itself. */
     std::function<void (juce::Graphics&)> drawExtra;
     std::function<bool()> isExtraAnimating;
@@ -85,7 +88,7 @@ private:
     int pageRegions = 0;  // The regions the open page draws itself (PushPage::DisplayRegion)
     std::array<std::vector<float>, 8> sessionWaveforms;
     bool sessionGrid = false;
-    int gridFirstScene = 0, gridSelectedScene = 0;
+    int gridFirstScene = 0, gridSelectedScene = 0, gridSelectedTrack = -1;
     juce::String padModeText;
     juce::String notificationText;
     double notificationTime = 0.0;

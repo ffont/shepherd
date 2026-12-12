@@ -785,6 +785,11 @@ class Track(BaseShepherdClass):
         """The page of 8 instrument plugin parameters shown (from 0)."""
         return self._track_action('/track/setParameterPage', ['', page], wait=wait)
 
+    def set_plugin_program(self, program, wait=True):
+        """Load a plugin preset by its zero-based index."""
+        return self._track_action('/track/setPluginProgram', ['', program], wait=wait)
+
+
     def add_effect(self, effect_type, plugin=None, wait=True, plugin_identifier=None) -> Optional[AudioEffect]:
         """Adds an effect at the end and returns it (None with wait=False): a built-in type ('filter', 'eq', 'delay',
         'reverb', 'drive', 'compressor') or 'plugin' with an effect plugin (identifier, plugin dict or name). Waits
@@ -1394,6 +1399,11 @@ class AudioEffect(BaseShepherdClass):
     def set_parameter_page(self, page, wait=True):
         """The page of 8 plugin parameters shown (from 0)."""
         return self._send_msg_to_app('/track/setParameterPage', [self.track.uuid, self.uuid, page], wait=wait)
+
+    def set_plugin_program(self, program, wait=True):
+        """Load a plugin preset by its zero-based index."""
+        return self._send_msg_to_app('/track/setPluginProgram', [self.track.uuid, self.uuid, program], wait=wait)
+
 
 
 class HardwareDevice(BaseShepherdClass):
