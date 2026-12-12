@@ -172,7 +172,7 @@ public:
             return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, nullptr, &copyButton, &pasteButton };
         if (mode == Mode::note)
             return { &noteBackButton, &playButton, &recordButton, &quantizeButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
-        return { &playButton, &recordButton, &quantizeButton, nullptr, &copyButton, &pasteButton, &freezeButton, &generateButton };
+        return { &playButton, &recordButton, &viewButton, &quantizeButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
     }
     /** Leaves the generator or clears the note selection. */
     bool goBack();

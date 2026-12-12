@@ -376,14 +376,14 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
     grid.onPadTapped = [this] (int track, int row) { padTapped (track, firstScene + row); };
     grid.onPadLongPressed = [this] (int track, int row, bool onScreen)
     {
-        // Long press: the clip's menu (on the screen) or edit the clip (a Push 2 pad, as the Push2 controller)
         if (activeModifier() != Modifier::none)
             return;
         const int scene = firstScene + row;
         if (onScreen)
             showClipMenu (track, scene);
-        else if (pushView == PushView::session || sessionPeek)
+        else if (effectivePushPads() == PushPads::clips && ShepherdModel::getClip (state(), track, scene).isValid())
         {
+            const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
             selectTrack (track);
             selectedScene = scene;
             openClipEditor (track, scene);

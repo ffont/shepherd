@@ -48,7 +48,7 @@ Each track's column on the display shows the clip playing (or about to play) in 
 | On the Push | Does |
 |---|---|
 | A pad | Plays the clip, or stops it |
-| A pad, held | Opens the clip editor |
+| A pad, held | Opens Clip view wherever the pads show clips |
 | A scene button | Plays the scene (the clips of that row) |
 | Up / Down | Scrolls the scenes (Shift: a page) |
 | A lower row button | Opens Track view for that track |
@@ -278,7 +278,7 @@ selected ones white), its beats, the playhead, and a frame in the track colour a
 | Grid | Sets the step size |
 | Scroll H / Scroll V | Moves the pad rectangle by beats or by pitch (step rows in the step sequencer) |
 | Back | Clears the note selection |
-| Layout | Piano roll or step sequencer |
+| Notes / Steps (upper row), or Layout | Switches between the piano roll and step sequencer. Use Back first if a note is selected |
 | Automate | The pads edit a curve (below); again: the notes |
 
 **Automate** turns the pads into a curve editor. With a note selected, it edits the note's expression: pressure,
