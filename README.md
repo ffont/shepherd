@@ -113,15 +113,16 @@ and wildcard provisioning profiles don't allow: with those, build with `CMAKE_AR
 | Option | Default | Adds |
 | --- | --- | --- |
 | `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in Add Effect |
-| `SHEPHERD_CA72` | `OFF` | Circuit Mono in Source → Plugin |
+| `SHEPHERD_CA72` | `ON` | Circuit Mono in Source → Plugin (requires Rust/Cargo) |
 | `SHEPHERD_PLAITS` | `ON` | Macro Oscillator and FM Six in Source → Plugin |
 | `SHEPHERD_DAISY_DRUMS` | `ON` | Daisy Drums in Source → Plugin |
 | `SHEPHERD_SOUNDFONT` | `ON` | SoundFont Player in Source → Plugin |
 | `SHEPHERD_SPECTRAL_STRETCH` | `ON` | Offline Spectral Stretch in the audio clip editor |
 
-Enable Circuit Mono with `-DSHEPHERD_CA72=ON`. It requires Cargo and Rust 1.97 or newer. Build one Apple
-architecture at a time with it enabled. For cross-builds, install the matching Rust target and pass
-`-DSHEPHERD_CA72_RUST_TARGET=<target-triple>`, such as `aarch64-apple-ios` for an iPad device build.
+Circuit Mono is enabled by default and requires Cargo and Rust 1.97 or newer. To omit it, configure with
+`-DSHEPHERD_CA72=OFF`. Build one Apple architecture at a time with it enabled. For cross-builds, install the matching
+Rust target and pass `-DSHEPHERD_CA72_RUST_TARGET=<target-triple>`, such as `aarch64-apple-ios` for an iPad device
+build.
 
 **Freesound**: to search and download sounds from Freesound, copy `Shepherd/Source/freesound/FreesoundApiKey.example.h`
 to `FreesoundApiKey.h` and put the credentials of your [Freesound API application](https://freesound.org/apiv2/apply/)

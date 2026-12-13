@@ -110,7 +110,7 @@ set(shepherd_resources Resources/push2_simulator.html Resources/freesound_logo.s
 if(SHEPHERD_AIRWINDOWS)
     list(APPEND shepherd_resources 3rdParty/airwindows/AirwindowsLicense.txt)
 endif()
-option(SHEPHERD_CA72 "Include the Circuit Mono instrument based on CA-72" OFF)
+option(SHEPHERD_CA72 "Include the Circuit Mono instrument based on CA-72" ON)
 if(SHEPHERD_CA72)
     find_program(SHEPHERD_CARGO cargo REQUIRED)
     set(SHEPHERD_CA72_RUST_TARGET "" CACHE STRING "Rust target triple for the CA-72 library (empty uses Cargo's host)")
