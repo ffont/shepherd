@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "docs",
+      "runtimeExecutable": "/Users/ffont/.local/bin/uv",
+      "runtimeArgs": ["run", "--no-project", "--with-requirements", "docs/requirements.txt", "mkdocs", "serve", "-a", "127.0.0.1:8765"],
+      "port": 8765
+    }
+  ]
+}

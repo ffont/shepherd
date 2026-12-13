@@ -86,6 +86,7 @@ All take the track and the clip first.
 | `/clip/unfreeze` | | `Clip.unfreeze` |
 | `/clip/cancelFreeze` | | `Clip.cancel_freeze` |
 | `/clip/loadAudioFile` | path on the machine that runs Shepherd, attribution JSON (optional: `attribution`, `freesoundId`, `bpm`); *long* | `Clip.load_audio_file` |
+| `/clip/spectralStretch` | factor (2–128), window seconds (0.02–1); renders to an empty slot on the same track; result `{"clip": uuid}`; *long* | `Clip.spectral_stretch` |
 | `/clip/copy` | | `Clip.copy` |
 | `/clip/paste` | | `Clip.paste` |
 | `/clip/copyTo` | target track, target clip | `Clip.copy_to` |
@@ -165,7 +166,7 @@ All take the track first.
 | `/track/setParameter` | controller, value 0..1 (see [parameters](../guides/tracks.md#parameters)) | `Track.set_parameter`, `AudioEffect.set_parameter` |
 | `/track/setParameterPage` | effect uuid (`""` for the instrument), page | `Track.set_parameter_page`, `AudioEffect.set_parameter_page` |
 | `/track/setPluginProgram` | effect uuid (`""` for the instrument), zero-based preset index | `Track.set_plugin_program`, `AudioEffect.set_plugin_program` |
-| `/track/addEffect` | type (`filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `plugin`), plugin identifier (with `plugin`); result `{"effect": uuid}`; *long* for plugins | `Track.add_effect` |
+| `/track/addEffect` | type (`filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity`, `plugin`), plugin identifier (with `plugin`); result `{"effect": uuid}`; *long* for plugins | `Track.add_effect` |
 | `/track/removeEffect` | effect uuid | `AudioEffect.remove` |
 | `/track/moveEffect` | effect uuid, places (-1: one earlier) | `AudioEffect.move` |
 | `/track/setEffectBypassed` | effect uuid, bool | `AudioEffect.set_bypassed` |

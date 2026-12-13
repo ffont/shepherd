@@ -104,8 +104,83 @@ target_sources(Shepherd PRIVATE
     Source/push/pushui/PushUIDisplayList.cpp
     Source/push/pushui/PushUIConnection.cpp)
 
-# The Push 2 simulator page (macOS, View menu)
-juce_add_binary_data(ShepherdBinaryData SOURCES Resources/push2_simulator.html Resources/freesound_logo.svg Resources/rita_aurora_hens.png)
+# Bundled DSP and resources
+option(SHEPHERD_AIRWINDOWS "Include the Airwindows built-in effects" ON)
+set(shepherd_resources Resources/push2_simulator.html Resources/freesound_logo.svg Resources/rita_aurora_hens.png)
+if(SHEPHERD_AIRWINDOWS)
+    list(APPEND shepherd_resources 3rdParty/airwindows/AirwindowsLicense.txt)
+endif()
+option(SHEPHERD_CA72 "Include the Circuit Mono instrument based on CA-72" OFF)
+if(SHEPHERD_CA72)
+    find_program(SHEPHERD_CARGO cargo REQUIRED)
+    set(SHEPHERD_CA72_RUST_TARGET "" CACHE STRING "Rust target triple for the CA-72 library (empty uses Cargo's host)")
+    if(NOT SHEPHERD_CA72_RUST_TARGET AND CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "Set SHEPHERD_CA72_RUST_TARGET to the Rust target triple for this build.")
+    endif()
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES ";")
+        message(FATAL_ERROR "Build Circuit Mono for one Apple architecture at a time.")
+    endif()
+
+    set(ca72_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/ca72")
+    set(ca72_target_dir "${CMAKE_CURRENT_BINARY_DIR}/ca72")
+    set(ca72_product_dir "${ca72_target_dir}")
+    set(ca72_target_args)
+    if(SHEPHERD_CA72_RUST_TARGET)
+        list(APPEND ca72_target_args --target "${SHEPHERD_CA72_RUST_TARGET}")
+        string(APPEND ca72_product_dir "/${SHEPHERD_CA72_RUST_TARGET}")
+    endif()
+    set(ca72_library "${ca72_product_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}shepherd_ca72${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    file(GLOB_RECURSE ca72_rust_sources CONFIGURE_DEPENDS "${ca72_source_dir}/src/*.rs")
+    add_custom_command(OUTPUT "${ca72_library}"
+        COMMAND "${SHEPHERD_CARGO}" build --locked --release --manifest-path "${ca72_source_dir}/Cargo.toml"
+            --target-dir "${ca72_target_dir}" ${ca72_target_args}
+        DEPENDS ${ca72_rust_sources} "${ca72_source_dir}/bridge.rs" "${ca72_source_dir}/Cargo.toml" "${ca72_source_dir}/Cargo.lock"
+        VERBATIM)
+    add_custom_target(ShepherdCa72 DEPENDS "${ca72_library}")
+    add_dependencies(Shepherd ShepherdCa72)
+    target_link_libraries(Shepherd PRIVATE "${ca72_library}")
+    if(WIN32)
+        target_link_libraries(Shepherd PRIVATE ws2_32 userenv bcrypt ntdll)
+    endif()
+    list(APPEND shepherd_resources 3rdParty/ca72/CA72License.txt 3rdParty/ca72/CA72LibmLicense.txt)
+endif()
+option(SHEPHERD_PLAITS "Include Macro Oscillator and FM Six from Plaits DSP" ON)
+option(SHEPHERD_DAISY_DRUMS "Include Daisy Drums" ON)
+option(SHEPHERD_SOUNDFONT "Include the TinySoundFont-based SoundFont Player" ON)
+option(SHEPHERD_SPECTRAL_STRETCH "Include PaulStretch-style offline audio rendering" ON)
+target_sources(Shepherd PRIVATE Source/BundledInstruments.cpp)
+if(SHEPHERD_PLAITS)
+    set(plaits_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/plaits")
+    file(GLOB_RECURSE plaits_core CONFIGURE_DEPENDS "${plaits_dir}/plaits/*.cc")
+    target_sources(Shepherd PRIVATE ${plaits_core} "${plaits_dir}/stmlib/dsp/units.cc"
+        "${plaits_dir}/stmlib/utils/random.cc" "${plaits_dir}/voice.cpp" "${plaits_dir}/envelope.cpp" "${plaits_dir}/resampler.cpp")
+    target_include_directories(Shepherd SYSTEM PRIVATE "${plaits_dir}")
+    target_compile_definitions(Shepherd PRIVATE STMLIB_X86=1)
+    list(APPEND shepherd_resources 3rdParty/plaits/PlaitsLicense.txt)
+endif()
+if(SHEPHERD_DAISY_DRUMS)
+    set(daisy_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/daisysp")
+    target_sources(Shepherd PRIVATE "${daisy_dir}/Drums/synthbassdrum.cpp" "${daisy_dir}/Drums/synthsnaredrum.cpp"
+        "${daisy_dir}/Drums/hihat.cpp" "${daisy_dir}/Filters/svf.cpp" "${daisy_dir}/Synthesis/oscillator.cpp")
+    target_include_directories(Shepherd SYSTEM PRIVATE "${daisy_dir}" "${daisy_dir}/Utility")
+    list(APPEND shepherd_resources 3rdParty/daisysp/DaisySPLicense.txt)
+endif()
+if(SHEPHERD_SOUNDFONT)
+    list(APPEND shepherd_resources 3rdParty/tinysoundfont/TinySoundFontLicense.txt)
+endif()
+if(SHEPHERD_SPECTRAL_STRETCH)
+    target_sources(Shepherd PRIVATE Source/SpectralStretch.cpp)
+    list(APPEND shepherd_resources 3rdParty/pstretch/SpectralStretchLicense.txt)
+endif()
+juce_add_binary_data(ShepherdBinaryData SOURCES ${shepherd_resources})
+target_compile_definitions(Shepherd PRIVATE
+    SHEPHERD_AIRWINDOWS=$<BOOL:${SHEPHERD_AIRWINDOWS}>
+    SHEPHERD_CA72=$<BOOL:${SHEPHERD_CA72}>
+    SHEPHERD_PLAITS=$<BOOL:${SHEPHERD_PLAITS}>
+    SHEPHERD_DAISY_DRUMS=$<BOOL:${SHEPHERD_DAISY_DRUMS}>
+    SHEPHERD_SOUNDFONT=$<BOOL:${SHEPHERD_SOUNDFONT}>
+    SHEPHERD_SPECTRAL_STRETCH=$<BOOL:${SHEPHERD_SPECTRAL_STRETCH}>
+    $<$<CXX_COMPILER_ID:MSVC>:_USE_MATH_DEFINES>)
 
 target_include_directories(Shepherd PRIVATE Source Source/common Source/ui Source/push Source/ios Source/freesound 3rdParty/signalsmith-stretch)
 

@@ -34,6 +34,7 @@
 
 #pragma once
 
+#include "BundledInstruments.h"
 #include <JuceHeader.h>
 #include "push/PushPage.h"
 #include "push/pushui/PushUIConnection.h"
@@ -267,7 +268,7 @@ public:
     bool jogIncrement (int increment) override;
     std::array<PushButtonInfo, 8> getUpperRow() override;
     void upperRowPressed (int index) override;
-    bool usesLowerRow() const override { return ! isCustom() || displayList.getLayout().usesLowerRow; }
+    bool usesLowerRow() const override { return ! hasBuiltInPage() && (! isCustom() || displayList.getLayout().usesLowerRow); }
     std::array<PushButtonInfo, 8> getLowerRow() override;
     void lowerRowPressed (int index) override;
     bool usesPads() const override { return isCustom() && displayList.getLayout().usesPads; }
@@ -278,7 +279,7 @@ public:
     void buttonReleased (int cc) override;
     bool buttonPressed (int cc, bool shift) override;
     bool getButtonColour (int cc, juce::Colour& colour) override;
-    int getRegionsDrawnByPage() override { return isCustom() ? (int) displayList.getLayout().regions : 0; }
+    int getRegionsDrawnByPage() override { return hasBuiltInPage() ? bodyRegion : isCustom() ? (int) displayList.getLayout().regions : 0; }
     void draw (juce::Graphics& g) override;
     bool isAnimating() const override;
     void update() override;
@@ -316,6 +317,10 @@ private:
     std::map<int, ListState> lists;
 
     void showPresets();
+    void showCircuitWaveforms();
+    void drawCircuitMono (juce::Graphics& g);
+    void drawBundledInstrument (juce::Graphics& g);
+    bool hasBuiltInPage() const { return circuitMono || bundled != BundledInstruments::Kind::none; }
     static constexpr int upperSections = 6;  // Back and Presets take the first two buttons.
     static constexpr int sectionsShown = upperSections + 8;
     ShepherdUI& ui;
@@ -329,6 +334,8 @@ private:
 
     std::shared_ptr<PushUIConnection> connection;
     PushUIDisplayList displayList;
+    BundledInstruments::Kind bundled = BundledInstruments::Kind::none;
+    bool circuitMono = false;
     bool opened = false, openSent = false;
     double lastFrameRequest = 0.0, lastFrameChange = 0.0;
 };

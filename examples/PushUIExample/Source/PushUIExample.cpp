@@ -225,7 +225,7 @@ void ExamplePage::getLayout (pu::Layout& layout)
 {
     for (int k = 0; k < 8; ++k)
         layout.knobs[k].parameter = knobParameters[k];  // Shepherd turns them (the page draws them)
-    layout.upperRow[0] = { "Rename", 0xffffffffu, false, false };
+    layout.upperRow[1] = { "Rename", 0xffffffffu, false, false };
     const char* filterLabels[] = { "LP", "BP", "HP" };
     for (int i = 0; i < 3; ++i)
         layout.upperRow[4 + i] = { filterLabels[i], i == processor.filterType->getIndex() ? 0xffffffffu : 0xff5a5a5au,
@@ -352,7 +352,7 @@ void ExamplePage::buttonPressed (int row, int index, bool pressed, uint32_t)
 {
     if (! pressed)
         return;
-    if (row == pu::rowUpper && index == 0)
+    if (row == pu::rowUpper && index == 1)
         askText (1, "Name", processor.title);
     else if (row == pu::rowUpper && index >= 4)
         *processor.filterType = index - 4;

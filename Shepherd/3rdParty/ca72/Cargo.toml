@@ -1,0 +1,21 @@
+[package]
+name = "shepherd_ca72"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[lib]
+path = "bridge.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+libm = "=0.2.16"
+
+[features]
+profile = []
+twins = []
+count = []
+
+[profile.release]
+panic = "abort"

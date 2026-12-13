@@ -126,7 +126,7 @@ struct TestSynthSpec
 /** The built-in effects and their parameters. */
 struct BuiltInEffects
 {
-    static juce::StringArray getTypes() { return { "filter", "eq", "delay", "reverb", "drive", "compressor" }; }
+    static juce::StringArray getTypes();
     static juce::String getName (const juce::String& type);
     static std::vector<EffectParameterSpec> getParameters (const juce::String& type);
 

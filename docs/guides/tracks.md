@@ -30,6 +30,27 @@ track.set_instrument_mpe(True)           # It gets the notes as MPE (with their 
 Plugins are Audio Units on macOS and iPad, VST3 on Windows, and VST3 and LV2 on Linux. `state.get_plugins()` lists
 the installed ones. A plugin's state is saved with the session.
 
+With `SHEPHERD_CA72` enabled, **Circuit Mono** appears in **Source → Plugin** in the app and on Push.
+It uses one monophonic CA-72 circuit voice and exposes cutoff, resonance, filter contour, amp attack, decay
+and sustain, oscillator 2 mix, and oscillator 1 waveform. Python can select it with
+`track.set_instrument('Circuit Mono')`.
+
+With the corresponding build flags enabled, **Source → Plugin** also offers:
+
+- **Macro Oscillator**, an eight-voice Plaits instrument with sixteen oscillator models and a triggered envelope.
+- **FM Six**, a 12-voice instrument based on the Plaits six-operator FM core. It offers 32 algorithms and
+  six original presets. Adjust brightness, contour, feedback and level from its device page.
+- **Daisy Drums**, with kick on MIDI notes 35 and 36, snare on 38 and 40, and hi-hat on 42, 44 and 46.
+- **SoundFont Player**. Open its plugin editor to import an SF2 file, then choose a patch with **Presets** on Push.
+  Shepherd saves the imported bank's local path and the selected patch with the session. A session moved to another device
+  needs the bank imported there too.
+
+In the desktop track panel, select **Show plugin UI** to open the instrument editor. Circuit Mono, FM Six,
+Macro Oscillator, and Daisy Drums have dedicated Shepherd panels. SoundFont Player opens its bank chooser.
+
+[Circuit Mono editor](../app/circuit-mono-editor.png) · [FM Six editor](../app/fm-six-editor.png) ·
+[Macro Oscillator editor](../app/macro-oscillator-editor.png) · [Daisy Drums editor](../app/daisy-drums-editor.png)
+
 ## Mixer
 
 ```python
@@ -97,6 +118,24 @@ delay.remove()
 | `reverb` | `size`, `damping`, `width`, `mix` |
 | `drive` | `drive`, `tone`, `mix` |
 | `compressor` | `threshold`, `ratio`, `attack`, `release`, `makeup` |
+| `tape` | `slam`, `bump` (0–100%) |
+| `stonefirecomp` | `fireThreshold`, `fireAttack`, `fireRelease`, `fireGain`, `stoneThreshold`, `stoneAttack`, `stoneRelease`, `stoneGain`, `range`, `ratio` (0–100%) |
+| `baxandall` | `treble`, `bass`, `output` (−15 to +15 dB) |
+| `capacitor2` | `lowpass`, `highpass`, `nonlinear`, `mix` |
+| `channel9` | `console` (five models), `drive`, `output` |
+| `debess` | `intensity`, `sharpness`, `depth`, `filter`, `sense` (monitor mode) |
+| `galactic` | `replace`, `brightness`, `detune`, `bigness`, `mix` |
+| `pressure5` | `pressure`, `speed`, `mewiness`, `pawClaw`, `output`, `mix` |
+| `srsly2` | `center`, `space`, `level`, `q`, `mix` |
+| `verbity` | `bigness`, `longness`, `darkness`, `wetness` |
+
+All ten Airwindows effects are available when Shepherd is built with `SHEPHERD_AIRWINDOWS`.
+The eight additions come from the [Airwindows Starter Kit 2022](https://www.airwindows.com/airwindows-starter-kit-2022/).
+They cover independent track effects for EQ, filtering, console color, dynamics, stereo and reverb.
+
+**Tape** adds Airwindows tape saturation. Slam controls how hard the signal hits the tape, and Bump controls the low-end head bump.
+
+**StoneFire Comp** uses Airwindows' adaptive split to compress Fire and Stone separately. Lower either threshold to hear the compression in that band. Range adjusts the split, and Ratio controls the amount of compression applied to both bands.
 
 A built-in effect's values are properties of the `AudioEffect`, named by their ids, in the parameter's units
 (after `delay.set_parameter('mix', 0.4)`, `delay.mix` is `40.0`, in %). The same goes for the test synth's

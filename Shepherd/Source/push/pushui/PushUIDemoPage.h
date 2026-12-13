@@ -47,7 +47,7 @@ public:
         }
         const char* modes[] = { "Mode A", "Mode B", "Mode C" };
         for (int i = 0; i < 3; ++i)
-            layout.upperRow[i] = { modes[i], i == mode ? 0xffff8c00u : 0xff5a5a5au, i == mode, false };
+            layout.upperRow[i + 1] = { modes[i], i == mode ? 0xffff8c00u : 0xff5a5a5au, i == mode, false };
         layout.lowerRow[0] = { "Menu", 0xffffffffu, false, false };
         layout.lowerRow[1] = { "Text", 0xffffffffu, false, false };
         layout.lowerRow[2] = { "Confirm", 0xffffffffu, false, false };
@@ -95,7 +95,7 @@ public:
         g.setColour (juce::Colours::white.withAlpha (0.15f));
         g.fillEllipse (480.0f + 300.0f * (values[0] - 0.5f), 40.0f, 80.0f, 80.0f);
         // Shepherd's widgets: labels, knobs, sliders, a list, a meter, text
-        for (int i = 0; i < 7; ++i)
+        for (int i = 1; i < 7; ++i)
             c.upperLabel (c.upperLabelArea (i + 1), layout.upperRow[i]);
         for (int i = 0; i < 8; ++i)
             c.lowerLabel (c.lowerLabelArea (i), layout.lowerRow[i]);
@@ -134,8 +134,8 @@ public:
     {
         using namespace shepherd::pushui;
         lastEvent = (row == rowUpper ? "upper " : "lower ") + juce::String (index + 1);
-        if (row == rowUpper && index < 3)
-            mode = index;
+        if (row == rowUpper && index >= 1 && index <= 3)
+            mode = index - 1;
         if (row == rowLower && index == 0)
             showMenu (1, "Demo menu", { { "First", 1 }, { "Second", 2, mode == 1 }, { "More", 0, false, false, { { "Third", 3 }, { "Fourth", 4 } } } });
         if (row == rowLower && index == 1)

@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include "BundledInstrumentEditor.h"
 #include "TrackPanel.h"
 #include "FxVisualizations.h"
 #include "TrackControllers.h"
@@ -411,6 +412,7 @@ void TrackPanel::rebuildCards()
 {
     structureSignature = getStructureSignature();
     const auto scroll = viewport.getViewPosition();
+    const int effectsScroll = addEffectsViewport != nullptr ? addEffectsViewport->getViewPositionY() : 0;
     retiredCards.clear();
     for (auto* card : cards)
         card->setVisible (false);
@@ -784,7 +786,8 @@ void TrackPanel::rebuildCards()
                 card->width = juce::jmax (card->width, juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), status) + 32);
             if (slot != nullptr && slot->instance != nullptr)
             {
-                rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
+                if (slot->instance->hasEditor() || BundledInstrumentEditor::supports (slot->description))
+                    rows.push_back (card->add (makeButton ("Show plugin UI", [this, slot] { if (showPluginEditor) showPluginEditor (slot, "Track " + juce::String (track + 1) + ": " + slot->description.name); })));
 
                 // Its parameters, a page of 8 at a time
                 for (const auto& knob : addPluginParameterKnobs (*card, slot, {}, colour))
@@ -1145,9 +1148,25 @@ void TrackPanel::rebuildCards()
     // Add effects ----------------------------------------------------------------------------------------------------
     {
         auto* card = cards.add (new Card ("ADD EFFECT", ShepherdColours::grayDark, 170));
+        addEffectsViewport = card->add (std::make_unique<juce::Viewport>());
+        addEffectsViewport->setScrollBarsShown (true, false, true, false);
+        addEffectsViewport->setScrollBarThickness (7);
+        addEffectsViewport->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+        struct EffectList : juce::Component
+        {
+            LedButton* add (std::unique_ptr<LedButton> button)
+            {
+                auto* raw = children.add (button.release());
+                addAndMakeVisible (raw);
+                return raw;
+            }
+            juce::OwnedArray<LedButton> children;
+        };
+        auto* list = new EffectList;
+        addEffectsViewport->setViewedComponent (list, true);
         std::vector<LedButton*> buttons;
         for (const auto& type : BuiltInEffects::getTypes())
-            buttons.push_back (card->add (makeButton (BuiltInEffects::getName (type), [this, type]
+            buttons.push_back (list->add (makeButton (BuiltInEffects::getName (type), [this, type]
             {
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]
                 {
@@ -1155,7 +1174,7 @@ void TrackPanel::rebuildCards()
                         engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
                 });
             })));
-        auto* pluginButton = card->add (makeButton ("Plugin...", {}));
+        auto* pluginButton = list->add (makeButton ("Plugin...", {}));
         pluginButton->onTap = [this, pluginButton]
         {
             juce::PopupMenu menu;
@@ -1174,14 +1193,16 @@ void TrackPanel::rebuildCards()
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pluginButton).withParentComponent (getTopLevelComponent()));
         };
         buttons.push_back (pluginButton);
-        card->layout = [buttons] (juce::Rectangle<int> body, juce::Rectangle<int>)
+        card->layout = [view = addEffectsViewport, list, buttons] (juce::Rectangle<int> body, juce::Rectangle<int>)
         {
-            const int height = juce::jmin (36, (body.getHeight() - 4 * ((int) buttons.size() - 1)) / (int) buttons.size());
-            for (auto* button : buttons)
-            {
-                button->setBounds (body.removeFromTop (height));
-                body.removeFromTop (4);
-            }
+            constexpr int height = 36, gap = 4;
+            const int contentHeight = (height + gap) * (int) buttons.size() - gap;
+            view->setBounds (body);
+            const int width = juce::jmax (0, body.getWidth() - (contentHeight > body.getHeight() ? view->getScrollBarThickness() + 3 : 0));
+            list->setSize (width, contentHeight);
+            view->setSingleStepSizes (0, height + gap);
+            for (size_t i = 0; i < buttons.size(); ++i)
+                buttons[i]->setBounds (0, (int) i * (height + gap), width, height);
         };
     }
 
@@ -1189,6 +1210,7 @@ void TrackPanel::rebuildCards()
         cardsHolder.addAndMakeVisible (card);
     layoutCards();
     viewport.setViewPosition (scroll);
+    addEffectsViewport->setViewPosition (0, effectsScroll);
 }
 
 std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour)

@@ -158,3 +158,12 @@ Recording into a clip of an audio track records its audio input (`track.set_audi
 (`track.set_audio_input(session.tracks[0])`): what it plays after its effects, before its volume, pan and mute (so it
 can be muted while it is recorded). The input of an audio track is never heard, so a track can't feed back into what it
 records.
+
+With Spectral Stretch enabled, choose **Spectral Stretch** in the audio clip editor. Use the factor to set the
+output duration and the window size to shape the texture. Shepherd renders one cycle into an empty slot on the
+same track. The original clip stays available.
+
+```python
+result = clip.spectral_stretch(8, window_seconds=0.25)
+new_clip_uuid = result['clip']
+```

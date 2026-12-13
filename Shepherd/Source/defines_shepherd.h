@@ -54,6 +54,7 @@
 #define ACTION_ADDRESS_CLIP_UNFREEZE "/clip/unfreeze"
 #define ACTION_ADDRESS_CLIP_CANCEL_FREEZE "/clip/cancelFreeze"
 #define ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE "/clip/loadAudioFile"   // A path on this machine, attribution JSON (optional)
+#define ACTION_ADDRESS_CLIP_SPECTRAL_STRETCH "/clip/spectralStretch"   // Factor and window size in seconds
 #define ACTION_ADDRESS_CLIP_SET_PROPERTY "/clip/setProperty"        // Name (see Sequencer's clipPropertiesAllowed), value
 #define ACTION_ADDRESS_CLIP_SET_STEP_ROW_LENGTH "/clip/setStepRowLength"  // MIDI note, steps (0: the row has no length of its own)
 #define ACTION_ADDRESS_CLIP_COPY "/clip/copy"

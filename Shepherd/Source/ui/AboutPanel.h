@@ -87,7 +87,7 @@ public:
 
     static juce::String licensesText()
     {
-        return juce::String (
+        auto text = juce::String (
             "Shepherd is open source software, released under the MIT license. Copyright (c) 2021-2026 Frederic Font.\n\n"
             "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND. See the LICENSE file in the source code for "
             "the full terms.\n\n"
@@ -105,6 +105,33 @@ public:
             "license of each sound is shown in the search panel (attribution required for CC BY and CC BY-NC sounds, "
             "and no commercial use of CC BY-NC sounds).\n\n"
             "The full texts of these licenses are in the source code (3rdParty folder, and JUCE's JUCE.spdx.json).");
+       #if SHEPHERD_AIRWINDOWS
+        text += "\n\nAirwindows built-in effects\n\n";
+        text += juce::String::fromUTF8 (BinaryData::AirwindowsLicense_txt, BinaryData::AirwindowsLicense_txtSize);
+       #endif
+       #if SHEPHERD_CA72
+        text += "\n\nCircuit Mono uses the CA-72 circuit DSP. Copyright © 2026 Idle Foundry Ltd.\n\n";
+        text += juce::String::fromUTF8 (BinaryData::CA72License_txt, BinaryData::CA72License_txtSize);
+        text += "\n\nCA-72 DSP dependency: libm\n\n";
+        text += juce::String::fromUTF8 (BinaryData::CA72LibmLicense_txt, BinaryData::CA72LibmLicense_txtSize);
+       #endif
+       #if SHEPHERD_PLAITS
+        text += "\n\nMacro Oscillator and FM Six use Mutable Instruments Plaits and stmlib. Macro Oscillator also uses the PlaitsVST desktop wrapper\n\n";
+        text += juce::String::fromUTF8 (BinaryData::PlaitsLicense_txt, BinaryData::PlaitsLicense_txtSize);
+       #endif
+       #if SHEPHERD_DAISY_DRUMS
+        text += "\n\nDaisy Drums uses DaisySP drum voices\n\n";
+        text += juce::String::fromUTF8 (BinaryData::DaisySPLicense_txt, BinaryData::DaisySPLicense_txtSize);
+       #endif
+       #if SHEPHERD_SOUNDFONT
+        text += "\n\nSoundFont Player uses TinySoundFont\n\n";
+        text += juce::String::fromUTF8 (BinaryData::TinySoundFontLicense_txt, BinaryData::TinySoundFontLicense_txtSize);
+       #endif
+       #if SHEPHERD_SPECTRAL_STRETCH
+        text += "\n\nSpectral Stretch uses the Synthux Academy pstretch FFT and the PaulStretch algorithm\n\n";
+        text += juce::String::fromUTF8 (BinaryData::SpectralStretchLicense_txt, BinaryData::SpectralStretchLicense_txtSize);
+       #endif
+        return text;
     }
 
     void paint (juce::Graphics& g) override

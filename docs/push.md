@@ -224,14 +224,44 @@ Back from the source selector or the name editor returns to track settings.
 ### Device pages
 
 Pressing a plugin in the Track chain opens its **device page**. Upper row button 1 is Back (to the chain; Device does the same). The
-generic page reserves upper-row button 2 for **Presets**. Turn an encoder or the Push 3 jog wheel to browse,
+second upper-row button is **Presets** for external plugins, including those with a custom page. Turn an encoder or the Push 3 jog wheel to browse,
 then press **Select** or the jog wheel to load the highlighted preset. The list shows the presets exposed by the plugin.
-The remaining upper buttons and the lower row select parameter groups or pages of 8 parameters. The encoders edit
+On the generic page, the remaining upper buttons and the lower row select parameter groups or pages of 8 parameters. The encoders edit
 the selected group (Page left / right: more groups,
 Shift + touch an encoder: assign a macro knob). Plugins can have their own page instead, which can use the
 display, the encoders, the buttons and, if they ask, the pads and the jog wheel (see
 [Plugin pages on the Push](guides/push-plugin-pages.md)); until the plugin answers, its generic page is shown. The page
 closes if the plugin is removed or replaced.
+
+**Circuit Mono** opens a dedicated page with oscillator, ladder filter and amp contour controls. The graphs
+show the selected waveform and sketch the filter and contour as you turn the encoders. Press **Waveform**
+to browse oscillator 1 shapes, then **Select** to apply one.
+
+<img src="push/circuit-mono.png" width="720"/>
+
+With the Airwindows effects enabled, select **Tape** in the chain for Slam, Bump, and an input meter.
+**StoneFire Comp** groups Fire and Stone controls by color. Press **Page Right** for Range and Ratio.
+The curves illustrate the control settings.
+
+<img src="push/airwindows-tape.png" width="720"/>
+<img src="push/airwindows-stonefire.png" width="720"/>
+<img src="push/airwindows-stonefire-split.png" width="720"/>
+
+The collection also includes Baxandall, Capacitor2, Channel9, DeBess, Galactic, Pressure5, Srsly2, and Verbity.
+Each has a control diagram and an input meter. [See the eight displays](push/airwindows-collection.png).
+
+**Macro Oscillator** groups the model and timbre controls separately from the amp contour.
+**Daisy Drums** groups kick, snare, and hi-hat controls and shows their MIDI note numbers.
+**SoundFont Player** shows the current patch. **Open SF2** opens the bank panel on the host. **Presets** selects a patch.
+
+<img src="push/macro-oscillator.png" width="720"/>
+<img src="push/daisy-drums.png" width="720"/>
+<img src="push/soundfont-player.png" width="720"/>
+
+**FM Six** shows its six operators and their routing for the selected algorithm. Press **Presets** to select a
+factory patch, or turn the encoders to adjust algorithm, brightness, contour, feedback and level.
+
+<img src="push/fm-six.png" width="720"/>
 
 For a MIDI device with a definition file, the encoders are its controls and Page left / right go through its pages,
 then on to the next section's: the line under the knobs names the section and the page.
@@ -249,56 +279,100 @@ Shift + Mix opens the mixer in the window.
 
 ## Clip view
 
-Press **Clip** to open the selected track and scene's clip. With clip launch pads in Session view, **Shift + pad**
-opens that clip. Encoder 1 chooses the clip. Use **Copy** and **Paste** on the upper row to copy between clips.
-An empty clip can be opened and pasted into.
+Press **Clip** to open the selected track and scene's clip. Hold a pad wherever the pads show clips, or use
+**Shift + pad** in Session view, to edit that clip. Encoder 1 chooses the clip. **Copy** and **Paste** are on the
+upper row. You can open an empty clip and paste into it.
 
 <img src="push/empty-clip.png" width="720"/>
 
-**Undo** reverts the last change (Shift + Undo: redo). **Double** doubles the clip. **Delete** deletes the selected notes, or clears the clip when no notes are selected.
-**Record** toggles recording into the clip. In a MIDI clip, **Freeze** renders it to audio or unfreezes it.
-**Generate** opens the generator panel. Press Back to return to the clip.
+**Undo** reverts the last change (Shift + Undo: redo). **Double** doubles the clip when supported by the clip.
+**Delete** deletes the selected notes, or clears the clip when no notes are selected. **Record** toggles recording.
+For MIDI clips, **Freeze** renders the clip to audio or unfreezes it.
 
-<img src="push/generator.png" width="720"/>
-
-### MIDI clips
+### MIDI Notes
 
 <img src="push/midi-clip.png" width="720"/>
 
-The pads show 8 notes by 8 steps of the clip: tap a pad to add or remove a note. The encoders edit the selected notes
-(or, with none, the clip). The display draws the whole clip under the knobs: its notes (brighter when louder, the
-selected ones white), its beats, the playhead, and a frame in the track colour around the part the pads show.
+The pads show eight pitches by eight grid steps. Tap a pad to add or remove a note. Hold a pad with a note to
+edit it, or use **Shift + pad** to add it to or remove it from the selection. Selected notes are white.
+The display shows the clip and a frame around the part covered by the pads.
 
 | On the Push | Does |
 |---|---|
-| A pad with a note, held | Selects the note: the encoders then edit it (a tap unselects it) |
-| Shift + pad | Adds the note to the selection, or takes it out |
-| Up / Down, Left / Right | Move the part the pads show: 7 notes (Shift: 1), a step |
-| Page left / right | Selects the previous or next note (by time, then pitch) and plays it; the pads follow it |
-| Grid | Sets the step size |
-| Scroll H / Scroll V | Moves the pad rectangle by beats or by pitch (step rows in the step sequencer) |
-| Back | Clears the note selection |
-| Notes / Steps (upper row), or Layout | Switches between the piano roll and step sequencer. Use Back first if a note is selected |
-| Automate | The pads edit a curve (below); again: the notes |
+| Notes / Steps (upper row), or Layout | Switches between the piano roll and the step sequencer. Use Back first if a note is selected |
+| Quantize (hardware button) or the Quantization encoder | Cycles the clip's quantization settings |
+| Grid, Scroll H, Scroll V | Sets the piano-roll grid and moves the pad rectangle by time or pitch |
+| Up / Down, Left / Right | Scrolls the pad window by pitch or time |
+| Page left / right | Selects and previews the previous or next note. The pads follow it |
+| Edit > Select all notes | Selects the clip's notes for group editing |
+| Edit > Trim note start | Moves the starts of the selected notes while keeping their ends fixed |
+| Shift + the upper-row Play button | Lets you pick a playback position by pressing a pad. Use the encoder to scroll through the clip |
+| Back | Leaves the current panel or clears the note selection |
 
-**Automate** turns the pads into a curve editor. With a note selected, it edits the note's expression: pressure,
-slide or glide (the EXPRESSION encoder picks which), 8 points along the note. With no note selected, it edits an
-automation lane at the pads' 8 steps (a menu to add one if the clip has none). The rows are the values from the bottom:
-a tap sets the column's point, a long press removes it. The display draws the curve.
+With notes selected, the encoders change pitch, start, duration, microtiming, chance, and velocity. Moving notes
+past the end of the clip extends it to a whole bar.
+
+<img src="push/midi-edit.png" width="720"/>
+
+**Automate** switches the pads between notes and curves. With a note selected, the **Expression** encoder chooses
+pressure, slide, or glide. **Shift + Automate** opens the expression menu, including actions to clear the current
+curve or all expression on the primary note. With no note selected, **Shift + Automate** opens the automation-lane
+menu to show, add, hide, or delete a lane. A pad tap sets the column's point and a long press removes it.
+
+### MIDI Steps
+
+<img src="push/midi-steps.png" width="720"/>
+
+**Step size** sets the clip's stored step size. Each column and new note use that size. **Scroll H** moves by steps
+and **Scroll V** moves through the configured rows. Hold Shift to reveal **Step settings** in place of Notes / Steps.
+
+<img src="push/step-settings.png" width="720"/>
+
+Set the number of rows, base MIDI note, drum names, and polymeter in Step settings. When polymeter is on,
+**Max length** caps the cycle in beats. The display shows the full cycle and the effective loop length.
+Repeated steps are dim and edit the original step when pressed. The display also shows row boundaries and playheads.
+
+<img src="push/step-row.png" width="720"/>
+
+**Row** opens the row editor. Pick a row with encoder 1 or a pad, including an empty row. With polymeter on, encoder 2
+sets its step count and **Clip length** makes it use the clip's length again. **Clear row** removes its notes.
+
+### Generate
+
+**Generate** opens the generator and keeps the clip notes visible below the encoders. Choose an algorithm and
+length. For Rnd or Rnd+, set **Density**, and for Rnd+ also set the maximum note duration. In Steps mode the
+**Pattern** algorithm offers named drum patterns. Turn the Pattern encoder or open the **Patterns** list. Press
+**Generate** to replace the sequence and see the result immediately. **Back** returns to the clip.
+
+<img src="push/generator.png" width="720"/>
 
 ### Audio clips
 
-<img src="push/audio-clip.png" width="720"/>
+With Spectral Stretch enabled, open an audio clip's **Waveform** panel and press **Spectral Stretch**. Choose a factor
+and a window size with the first two encoders, then press **Render Copy**. Shepherd renders into an empty slot on the same track.
 
-The display draws the file's waveform, stretched to the clip's tempo, with the clip's part lit, the bars, the start
-and end and the playhead.
+<img src="push/spectral-stretch.png" width="720"/>
+
+<img src="push/audio-clip.png" width="720"/>
 
 | On the Push | Does |
 |---|---|
-| Encoders | Clip, length, start, gain, speed, stretch, pitch and source BPM |
-| Upper row | Play, Record, Load audio, Freesound, Follow tempo, Copy, Paste |
-| Pads | 64 points of the clip, brighter where it is louder. A tap plays from there; a long press sets the start there |
-| Browse | The audio file browser |
+| Encoders | Selects the clip and edits length, start, gain, speed, stretch, pitch, and source BPM |
+| Upper row | Play, Record, Load audio, Freesound, Follow tempo, Waveform, Copy, Paste |
+| Pads | Show 64 positions across the clip. Tap to play from there or hold to set the clip start |
+| Browse | Opens the audio file browser |
+
+**Waveform** opens a closer view of the source. **Zoom** changes the visible span and **Scroll** pans it.
+**Start** moves the clip through the source and **End** changes the clip length. Pads map to the visible range.
+Tap an in-clip position to play from it or hold a position to set the start. **Fit** restores the whole waveform.
+The panel shows the file name or attribution, source duration, and clip duration.
+
+<img src="push/audio-waveform.png" width="720"/>
+
+Push shows the input meter while recording is armed or active, with live take or overdub peaks while it records.
+Audio loading, stretching, and Freesound downloads also show their status.
+
+<img src="push/audio-recording.png" width="720"/>
 
 **Audio files.** The browser starts at the places: the session's audio, the recordings, Music, Downloads, Desktop,
 Documents (on iPad: Documents). The upper row lists the folders and audio files, 7 at a time (encoder 1 scrolls). A

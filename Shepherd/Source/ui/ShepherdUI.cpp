@@ -8,6 +8,7 @@
 
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
+#include "BundledInstrumentEditor.h"
 #include "push/Push2SimulatorWindow.h"
 #include "PadLayouts.h"
 #include "MpeConverter.h"
@@ -819,11 +820,14 @@ void ShepherdUI::openClipEditor (int track, int scene)
     editor->isAudioTrack = [this] (int t) { return audioEngine != nullptr && audioEngine->isAudioTrack (t); };
     editor->isAudioLoading = [this] (int t, int s) { return audioEngine != nullptr && audioEngine->isClipAudioLoading (sequencer.getClipAt (t, s)); };
     editor->onLoadAudioFile = [this] (int t, int s, const juce::URL& url) { loadAudioFileIntoClip (t, s, url); };
-    editor->showMenuOnPush = [this] (MenuModel& menu)
+    editor->showMenuOnPush = [this] (MenuModel& menu, bool useList)
     {
         if (! actingFromPush)
             return false;
-        openPushPage (std::make_unique<MenuPage> (menu));
+        if (useList)
+            openPushPage (std::make_unique<PushListPage> (menu));
+        else
+            openPushPage (std::make_unique<MenuPage> (menu));
         return true;
     };
     editor->onBrowseAudioFile = [this] (int t, int s)
@@ -1555,6 +1559,18 @@ void ShepherdUI::pushButtonPressed (int cc)
             return;
         }
     }
+    if (cc == Push2::shift)
+    {
+        update();
+        return;
+    }
+    if (cc == Push2::automate && shift && pushSheet() != nullptr)
+    {
+        if (auto* editor = getClipEditor())
+            editor->showPushAutomationMenu();
+        update();
+        return;
+    }
     if ((cc == Push2::left || cc == Push2::jogLeft) && pushView == PushView::clip && currentPushPage() == nullptr && getClipEditor() != nullptr && getClipEditor()->goBack())
     {
         update();  // The generator: back to the clip
@@ -1964,6 +1980,12 @@ void ShepherdUI::pushButtonReleased (int cc)
     const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
     if (cc == Push2::select)
         return;
+    if (cc >= Push2::upperRow1 && cc < Push2::upperRow1 + 8 && pushUpperButtonsHeld[(size_t) (cc - Push2::upperRow1)] != nullptr)
+    {
+        pushUpperRowPressed (cc - Push2::upperRow1, false);
+        update();
+        return;
+    }
     if (auto* pushPage = currentPushPage())
         pushPage->buttonReleased (cc);
     if (noteRepeatRow >= 0 && cc == Push2::sceneButton (noteRepeatRow))
@@ -2403,15 +2425,22 @@ juce::String ShepherdUI::pushPadModeText() const
 
 void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
 {
-    // The clip editor's buttons, or the clips of the selected scene.
-    if (auto* shown = pushSheetWithUpperRow())
+    auto& held = pushUpperButtonsHeld[(size_t) index];
+    if (! pressed)
     {
-        if (auto* button = shown->getUpperRowButtons()[(size_t) index])
-            pressed ? button->press() : button->release();
+        auto button = held;
+        held = nullptr;
+        if (button != nullptr)
+            button->release();
         return;
     }
-    if (! pressed)
+    if (pushSheetWithUpperRow() != nullptr)
+    {
+        held = getPushSheetUpperRowButtons()[(size_t) index];
+        if (held != nullptr)
+            held->press();
         return;
+    }
     if (instrumentControlsActive())
     {
         // The device's sections (as MIDICCMode)
@@ -2431,12 +2460,23 @@ void ShepherdUI::pushUpperRowPressed (int index, bool pressed)
         clipAction (ACTION_ADDRESS_CLIP_PLAY_STOP, index, selectedScene);
 }
 
+std::array<LedButton*, 8> ShepherdUI::getPushSheetUpperRowButtons() const
+{
+    if (auto* shown = pushSheetWithUpperRow())
+    {
+        if (auto* editor = dynamic_cast<ClipEditor*> (shown))
+            return editor->getPushUpperRowButtons (push.isButtonPressed (Push2::shift));
+        return shown->getUpperRowButtons();
+    }
+    return {};
+}
+
 std::array<juce::String, 8> ShepherdUI::getPushUpperRowLabels()
 {
     std::array<juce::String, 8> labels;
-    if (auto* shown = pushSheetWithUpperRow())
+    if (pushSheetWithUpperRow() != nullptr)
     {
-        const auto buttons = shown->getUpperRowButtons();
+        const auto buttons = getPushSheetUpperRowButtons();
         for (size_t i = 0; i < buttons.size(); ++i)
             if (buttons[i] != nullptr)
                 labels[i] = buttons[i]->getLabel().replace ("\n", " ");
@@ -2521,7 +2561,7 @@ void ShepherdUI::updatePush (const std::array<PushDisplay::KnobInfo, 8>& knobInf
                                                             : scene == selectedScene ? ShepherdColours::green : ShepherdColours::white);
     }
     const int numTracks = (int) ShepherdModel::getTracks (state()).size();
-    const auto upperRowButtons = pushSheetWithUpperRow() != nullptr ? pushSheetWithUpperRow()->getUpperRowButtons() : std::array<LedButton*, 8> {};
+    const auto upperRowButtons = getPushSheetUpperRowButtons();
     const auto upperRowLabels = getPushUpperRowLabels();
     for (int t = 0; t < 8; ++t)
     {
@@ -4484,7 +4524,38 @@ void ShepherdUI::showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce:
             return;
         }
     }
-    std::unique_ptr<juce::Component> editor (slot->instance->hasEditor() ? slot->instance->createEditorIfNeeded() : nullptr);
+    std::unique_ptr<juce::Component> editor;
+    if (BundledInstrumentEditor::supports (slot->description) && audioEngine != nullptr)
+    {
+        const auto tracks = ShepherdModel::getTracks (state());
+        for (size_t t = 0; t < tracks.size(); ++t)
+        {
+            if (audioEngine->getInstrumentSlot ((int) t) != slot)
+                continue;
+            const auto uuid = tracks[t].getProperty (ShepherdIDs::uuid).toString();
+            auto send = [this, uuid, expected = std::weak_ptr<PluginSlot> (slot)]
+                        (const juce::String& address, juce::StringArray arguments)
+            {
+                const int trackIndex = sequencer.getTrackIndexWithUUID (uuid);
+                const auto opened = expected.lock();
+                if (audioEngine != nullptr && trackIndex >= 0 && opened != nullptr
+                    && audioEngine->getInstrumentSlot (trackIndex) == opened)
+                    audioEngine->performTrackAction (address, trackIndex, std::move (arguments));
+            };
+            editor = std::make_unique<BundledInstrumentEditor> (*slot->instance, slot->description,
+                [send] (int parameter, float value)
+                {
+                    send (ACTION_ADDRESS_TRACK_SET_PARAMETER, { "param:" + juce::String (parameter), juce::String (value, 4) });
+                },
+                [send] (int program)
+                {
+                    send (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, { "", juce::String (program) });
+                });
+            break;
+        }
+    }
+    else if (slot->instance->hasEditor())
+        editor.reset (slot->instance->createEditorIfNeeded());
     if (editor == nullptr)
         editor = std::make_unique<juce::GenericAudioProcessorEditor> (*slot->instance);
     if (editor->getWidth() <= 0 || editor->getHeight() <= 0)

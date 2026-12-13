@@ -232,6 +232,8 @@ private:
     void pushEncoderRotated (int encoder, int increment);
     LedButton* ledButtonForPushButton (int cc);
     void pushUpperRowPressed (int index, bool pressed);
+    std::array<LedButton*, 8> getPushSheetUpperRowButtons() const;
+    std::array<juce::Component::SafePointer<LedButton>, 8> pushUpperButtonsHeld;
     std::array<juce::String, 8> getPushUpperRowLabels();
 
     // Push 2 pads: the clips, or notes (the modes of the Python controller: Note cycles melodic, rhythmic and slices,

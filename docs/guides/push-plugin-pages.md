@@ -1,7 +1,7 @@
 # Plugin pages on the Push
 
-A plugin can give Shepherd its own **device page** for the Push: the page uses the 8 encoders, upper row buttons 2 to
-8, the lower row and the display (all of it but the Back button, which is always Shepherd's). Plugins without one get
+A plugin can give Shepherd its own **device page** for the Push: the page uses the 8 encoders, upper row buttons 3 to
+8, the lower row and the display. Shepherd owns Back and Presets in the first two positions. Plugins without one get
 the generic page, made from their parameters (see [Device pages](../push.md#device-pages) in the Push manual).
 
 A page says what its controls are (knob titles and values, button labels and colours, lists) and draws what it
@@ -44,7 +44,7 @@ public:
         layout.knobs[1].title = "AMOUNT";            // The page's own knob
         layout.knobs[1].value = amount;              // 0..1
         layout.knobs[1].valueText = juce::String (juce::roundToInt (amount * 100)).toStdString() + "%";
-        layout.upperRow[0] = { "Reset", 0xffffffffu, false, false };  // Upper row button 2
+        layout.upperRow[1] = { "Reset", 0xffffffffu, false, false };  // Upper row button 3
     }
 
     void paint (juce::Graphics& g, pu::PushCanvas& canvas) override
@@ -61,7 +61,7 @@ public:
 
     void buttonPressed (int row, int index, bool, uint32_t) override
     {
-        if (row == pu::rowUpper && index == 0)
+        if (row == pu::rowUpper && index == 1)
             amount = 0.5f;
     }
 
@@ -98,7 +98,7 @@ The display is 960 × 160 pixels. Its parts, in `PushCanvas`:
 
 | Area | Where |
 |---|---|
-| `upperLabelArea (i)` | The labels of the upper row buttons, 18 pixels high (button 1, Back, is Shepherd's) |
+| `upperLabelArea (i)` | The labels of the upper row buttons, 18 pixels high (buttons 1 and 2, Back and Presets, are Shepherd's) |
 | `bodyArea()` | The knobs and the rest, from 18 to 140 |
 | `lowerLabelArea (i)` | The labels of the lower row buttons, from 140 |
 | `part (i, top, bottom)` | The column of encoder i (120 pixels wide) |
@@ -123,11 +123,13 @@ as PNG) and transparency layers. Keep it to what changes: a frame is recorded ea
   page's: it gets `knobTurned` and `knobTouched`, and sets their title, value and text. `bipolar` lights a knob
   from the middle; `modulation` (values 0..1, e.g. one per voice) shows where modulation has the value now, as dots
   (and, for a single value, a thin arc from the knob's value). Sliders (`canvas.slider`) take them too.
-- **Buttons.** `layout.upperRow[0..6]` are upper row buttons 2 to 8, `layout.lowerRow[0..7]` the lower row (a label,
+- **Buttons.** `layout.upperRow[1..6]` are upper row buttons 3 to 8. Leave index 0 free for Presets.
+  `layout.lowerRow[0..7]` are the lower row (a label,
   the LED's colour, highlighted). With `layout.usesLowerRow = false` the lower row selects tracks again.
   `buttonPressed (row, index, pressed, modifiers)` gets their presses and releases (`pressed` false): `rowUpper`,
   `rowLower`, and with `layout.usesPageButtons`, `rowPageLeft`/`rowPageRight`. Modifiers: `modShift`, `modSelect`,
   `modDelete`.
+- **Presets.** Set `layout.unusedProgramName` to omit programs with that name from the list.
 - **Jog wheel** (`layout.usesJog`): `jogTurned`, and its press as `buttonPressed (rowJogPress...)`.
 - **Pads** (`layout.usesPads`): `padPressed (column, row, velocity, pressed)` when one is pressed (with its velocity)
   and released; `layout.pads` sets their colours.

@@ -128,6 +128,7 @@ private:
 
     LedButton closeButton { "Close" };
     juce::Viewport viewport;
+    juce::Viewport* addEffectsViewport = nullptr;  // Owned by the Add Effect card.
     juce::Component cardsHolder;
     juce::OwnedArray<Card> cards;
     juce::OwnedArray<Card> retiredCards;  // Replaced cards, hidden until the next rebuild (deleting the component

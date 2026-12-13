@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="460" viewBox="0 0 680 460" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" fill="none" stroke="#555" stroke-width="1.5"/></marker>
+<style>.b{stroke-width:1}.t{font-size:14px;font-weight:bold;text-anchor:middle}.s{font-size:12px;text-anchor:middle;fill:#555}.l{fill:none;stroke:#555;stroke-width:1}</style></defs>
+<rect width="680" height="460" fill="#fff"/>
+<rect x="240" y="24" width="200" height="56" rx="8" fill="#eee" stroke="#888"/><text class="t" x="340" y="48">Session view</text><text class="s" x="340" y="68">Clips or grid (Layout)</text>
+<path class="l" d="M340 80V92H107V126M340 92H572V126M262 92V126M417 92V126"/>
+<rect x="30" y="100" width="620" height="94" rx="12" fill="none" stroke="#aaa" stroke-dasharray="4 4"/>
+<g fill="#EEEDFE" stroke="#534AB7">
+<rect x="40" y="128" width="135" height="56" rx="8"/><rect x="195" y="128" width="135" height="56" rx="8"/><rect x="350" y="128" width="135" height="56" rx="8"/><rect x="505" y="128" width="135" height="56" rx="8"/></g>
+<text class="t" x="107" y="152">Clip menu</text><text class="s" x="107" y="172">Select + pad</text>
+<text class="t" x="262" y="152">Scene page</text><text class="s" x="262" y="172">Select + scene</text>
+<text class="t" x="417" y="152">Track menu</text><text class="s" x="417" y="172">Select + track</text>
+<text class="t" x="572" y="152">Clip editor</text><text class="s" x="572" y="172">Hold a pad</text>
+<rect x="30" y="212" width="620" height="98" rx="12" fill="none" stroke="#aaa" stroke-dasharray="4 4"/>
+<text x="44" y="232" font-size="12" fill="#555">Buttons, from any page</text>
+<g fill="#E1F5EE" stroke="#0F6E56">
+<rect x="40" y="244" width="135" height="56" rx="8"/><rect x="195" y="244" width="135" height="56" rx="8"/><rect x="350" y="244" width="135" height="56" rx="8"/><rect x="505" y="244" width="135" height="56" rx="8"/></g>
+<text class="t" x="107" y="268">Device</text><text class="s" x="107" y="288">Track's chain</text>
+<text class="t" x="262" y="268">Setup</text><text class="s" x="262" y="288">8 tabs</text>
+<text class="t" x="417" y="268">Mix</text><text class="s" x="417" y="288">Volume, pan</text>
+<text class="t" x="572" y="268">Browse / Add</text><text class="s" x="572" y="288">Instrument, effect</text>
+<path class="l" marker-end="url(#a)" d="M107 300V338"/><path class="l" marker-end="url(#a)" d="M262 300V338"/>
+<path class="l" marker-end="url(#a)" d="M640 156H660V368H642"/><path class="l" marker-end="url(#a)" d="M505 368H487"/><path class="l" marker-end="url(#a)" d="M350 368H332"/>
+<g fill="#F1EFE8" stroke="#5F5E5A">
+<rect x="40" y="340" width="135" height="56" rx="8"/><rect x="195" y="340" width="135" height="56" rx="8"/><rect x="350" y="340" width="135" height="56" rx="8"/><rect x="505" y="340" width="135" height="56" rx="8"/></g>
+<text class="t" x="107" y="364">Device page</text><text class="s" x="107" y="384">Plugin, press again</text>
+<text class="t" x="262" y="364">Text entry</text><text class="s" x="262" y="384">Names, Save as</text>
+<text class="t" x="417" y="364">Freesound</text><text class="s" x="417" y="384">Search first</text>
+<text class="t" x="572" y="364">Audio files</text><text class="s" x="572" y="384">Audio clip editor</text>
+<text class="s" x="340" y="432">Pages stack. Select closes the top one, Session closes all, holding Session peeks.</text>
+</svg>

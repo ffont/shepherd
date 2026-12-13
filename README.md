@@ -108,6 +108,21 @@ To find third-party AUv3 plugins the iPad app needs the Inter-App Audio entitlem
 and wildcard provisioning profiles don't allow: with those, build with `CMAKE_ARGS=-DSHEPHERD_IOS_INTER_APP_AUDIO=OFF`
 (only Apple's Audio Units are found then).
 
+**Bundled audio modules** are controlled by these CMake options:
+
+| Option | Default | Adds |
+| --- | --- | --- |
+| `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in Add Effect |
+| `SHEPHERD_CA72` | `OFF` | Circuit Mono in Source → Plugin |
+| `SHEPHERD_PLAITS` | `ON` | Macro Oscillator and FM Six in Source → Plugin |
+| `SHEPHERD_DAISY_DRUMS` | `ON` | Daisy Drums in Source → Plugin |
+| `SHEPHERD_SOUNDFONT` | `ON` | SoundFont Player in Source → Plugin |
+| `SHEPHERD_SPECTRAL_STRETCH` | `ON` | Offline Spectral Stretch in the audio clip editor |
+
+Enable Circuit Mono with `-DSHEPHERD_CA72=ON`. It requires Cargo and Rust 1.97 or newer. Build one Apple
+architecture at a time with it enabled. For cross-builds, install the matching Rust target and pass
+`-DSHEPHERD_CA72_RUST_TARGET=<target-triple>`, such as `aarch64-apple-ios` for an iPad device build.
+
 **Freesound**: to search and download sounds from Freesound, copy `Shepherd/Source/freesound/FreesoundApiKey.example.h`
 to `FreesoundApiKey.h` and put the credentials of your [Freesound API application](https://freesound.org/apiv2/apply/)
 in it. Without it, Shepherd builds without Freesound.
@@ -155,43 +170,6 @@ shows the clips playing (or the grid of clips, with Layout) and, in the clip edi
 </p>
 
 **The [Push user manual](docs/push.md)** explains every button, page and combination, with pictures of the display.
-
-Almost everything the app's window does can be done from the Push alone. Pages open on its display over the clips
-(Select closes one): their settings on the encoders, their choices in the upper row and, on some, their actions in the
-lower row. **Session** always goes back to the session view: it closes the pages and the open panel (e.g. the clip
-editor) and shows the clips on the pads (pressed again: the note pads, as Note). Held, it shows the session view only
-while held: launch clips or scenes while playing notes, let go and the notes (or the page) come back. On a Push 3, the jog wheel picks
-from lists: turn it to move through a menu's items, the scenes (in the session view: the selected scene; press to
-play it), the devices of a track, the setup's sessions and devices, the Freesound results or the audio files, and
-press it to choose (in the browsers: preview; Shift + press: load). It is a shortcut: on a Push 2 the same is done
-with the buttons and encoders.
-
-| On the Push | What it does |
-|---|---|
-| Select + Metronome | The setup's General tab: the 6th knob is the metronome's volume |
-| Select + pad, scene button or track button | The clip's menu, the scene's page (length, position, play, duplicate, copy, paste, clear, rename, remove) or the track's menu, on the display |
-| Duplicate + pad, then pad | Copies the clip there (Duplicate + scene button: duplicates the scene; a tap: the selected scene) |
-| Convert + pad / Undo + pad | Freezes (or unfreezes) the clip / undoes the clip's last change |
-| Stop + track or scene button, Shift + Stop | Stops their clips, all the clips |
-| Mute or Solo + track button | Mutes or solos the track |
-| Delete + scene button, New | Clears the scene (asks first), adds a scene after the selected one |
-| Shift + Record | Arms the session recording |
-| Layout (session view) | The display shows the grid of clips (8 scenes, their progress) or the clips playing; a Push 3's session display button too |
-| Accent; a scene button held while the pads play notes | Fixed velocity (every note at 127; Accent blinks); note repeat at the rate printed on it (1/4 to 1/32t) |
-| Device, Add Device, Browse | The track's instrument and effects (parameters on the encoders, a page at a time; Delete or Mute + effect removes or bypasses it, Shift + Left/Right moves it, Select + touch a knob assigns it to a master knob), add an effect, choose the instrument |
-| Mix | Volume of each track (Mix again: pan), mute in the upper row, levels |
-| Setup | General, Sessions (new, save, save as, load, delete), Recording, Devices, Audio, Network, Push (pad expression and curves), About |
-| Files, Save (Push 3) | Setup > Sessions (again: closes it); saves the session (a name first if it has none; Shift + Save: save as) |
-| Session display button, tempo knob press (Push 3) | Back to the session view (in it: the grid of clips or the clips playing); Tap tempo |
-| Clip editor | The display shows all the notes under the knobs, with the pads' area; Page left/right (or the jog wheel): the previous or next note, the pads follow it; Shift + touch VIEW SCALE: fits the pads and the piano roll to the notes; Layout: steps or notes; Automate: the pads edit the selected note's expression (the EXPRESSION knob picks pressure, slide or glide) or an automation lane, and the display draws that curve; Select + pad: adds the note to the selection; Browse or Import from Freesound in audio clips |
-
-Names are typed on the display, which shows the text and all the characters (a-z, A-Z, digits and symbols): turn
-any of the first 7 encoders (or a Push 3's jog wheel) to select a character (Shift or Up/Down: a row at a time), then
-Add (or press the jog wheel) to type it at the cursor. The 8th encoder and Left/Right (the jog wheel tilted) move
-the cursor, Delete removes the character before it, and the upper row has suggestions. A session's name (Save as)
-has only letters, digits and spaces, as it names the session's folder. Confirmations and menus asked from the Push
-appear on its display, the ones asked from the window on the screen. The pads send their pressure (and slide and
-glide, on a Push 3) as MPE to MPE instruments and as polyphonic aftertouch to the others (Setup > Push on the Push).
 
 To use a **Push 2 or Push 3**, connect it with USB and turn on **Setup > Push > Use Push as controller**. Shepherd
 finds the Push's User port by itself (also when the Push is connected later), and puts the Push in User mode, so Ableton Live can run at the same time
@@ -285,6 +263,14 @@ Shepherd is released under the **MIT** open source license (see the [LICENSE](LI
 at [https://github.com/ffont/shepherd](https://github.com/ffont/shepherd). It uses the following software, each under
 its own license:
 
+- [CA-72 circuit DSP](https://github.com/idlefoundry/ca-72) ([Apache-2.0](Shepherd/3rdParty/ca72/CA72License.txt)),
+  for the optional Circuit Mono instrument. Copyright © 2026 Idle Foundry Ltd.
+  It uses [libm](Shepherd/3rdParty/ca72/CA72LibmLicense.txt) (MIT).
+- [Mutable Instruments Plaits](https://github.com/pichenettes/eurorack), [stmlib](https://github.com/pichenettes/stmlib), and the [PlaitsVST](https://github.com/masseyis/plaits-vst) desktop DSP wrapper ([MIT](Shepherd/3rdParty/plaits/PlaitsLicense.txt)), for Macro Oscillator.
+- [DaisySP](https://github.com/daisyaudio/DaisySP) ([MIT](Shepherd/3rdParty/daisysp/DaisySPLicense.txt)), for Daisy Drums.
+- [TinySoundFont](https://github.com/schellingb/TinySoundFont) ([MIT](Shepherd/3rdParty/tinysoundfont/TinySoundFontLicense.txt)), for SoundFont Player.
+- [Synthux Academy pstretch](https://github.com/shakfu/sk-engines/tree/main/src/engine/pstretch) ([MIT](Shepherd/3rdParty/pstretch/SpectralStretchLicense.txt)), the FFT used by Spectral Stretch.
+- [Airwindows](https://github.com/airwindows/airwindows) ([MIT license](Shepherd/3rdParty/airwindows/AirwindowsLicense.txt)), for the built-in Airwindows effects. Copyright (c) 2018 Chris Johnson.
 - [JUCE](https://juce.com) (v9), dual licensed under the AGPLv3 and the commercial JUCE licence (Starter, Indie or
   Pro). Builds distributed as closed binaries (e.g. through the App Store) use JUCE under a JUCE licence. JUCE bundles
   other libraries (zlib, HarfBuzz, SheenBidi, LunaSVG, PlutoVG, libpng, IJG JPEG, libwebp, FLAC, libogg, libvorbis,

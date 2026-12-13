@@ -53,7 +53,7 @@ parameters_data = {
     'doingcountin': (bool, "doing_count_in"),
     'duration': (float, "duration"),
     'editorview': (str, "editor_view"),
-    'effecttype': (str, "effect_type"),  # "filter", "eq", "delay", "reverb", "drive", "compressor" or "plugin"
+    'effecttype': (str, "effect_type"),  # A built-in effect ID or "plugin".
     'eventmidibytes': (str, "midi_bytes"),
     'fixedlengthrecordingbars': (int, "fixed_length_recording_bars"),
     'fixedvelocity': (int, "fixed_velocity"),  # -1: off, else the velocity (1-127)
@@ -792,8 +792,9 @@ class Track(BaseShepherdClass):
 
     def add_effect(self, effect_type, plugin=None, wait=True, plugin_identifier=None) -> Optional[AudioEffect]:
         """Adds an effect at the end and returns it (None with wait=False): a built-in type ('filter', 'eq', 'delay',
-        'reverb', 'drive', 'compressor') or 'plugin' with an effect plugin (identifier, plugin dict or name). Waits
-        until a plugin has loaded."""
+        'reverb', 'drive', 'compressor', 'tape', 'stonefirecomp', 'baxandall', 'capacitor2', 'channel9',
+        'debess', 'galactic', 'pressure5', 'srsly2', 'verbity') or 'plugin' with an effect plugin
+        (identifier, plugin dict or name). Waits until a plugin has loaded."""
         plugin = plugin if plugin is not None else plugin_identifier
         values = [effect_type] if plugin is None else ['plugin', _plugin_identifier(plugin)]
         return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')
@@ -1027,6 +1028,13 @@ class Clip(BaseShepherdClass):
     def cancel_freeze(self, wait=True):
         """Stops a freeze in progress (the clip keeps playing its MIDI)."""
         return self._clip_action('/clip/cancelFreeze', [], wait=wait)
+
+    def spectral_stretch(self, factor, window_seconds=0.25, wait=True):
+        """Render this audio clip into an empty slot on its track using Spectral Stretch.
+
+        Factor is 2 to 128, and window_seconds is 0.02 to 1. Returns the new slot UUID as `clip`.
+        """
+        return self._clip_action('/clip/spectralStretch', [factor, window_seconds], wait=wait, timeout=600)
 
     def load_audio_file(self, path, attribution=None, wait=True):
         """Makes the clip play an audio file on the machine that runs Shepherd (copied to its audio folder; the track's

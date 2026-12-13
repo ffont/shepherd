@@ -164,23 +164,16 @@ public:
     void knobTapped (int knob) override;
     /** Push upper row (Clip view): the clip's actions (Double and Delete are the Push's own buttons). Generate, Load
         audio file and Freesound are panels: the generator's has Back first. */
-    std::array<LedButton*, 8> getUpperRowButtons() override
-    {
-        if (mode == Mode::generator)
-            return { &generatorBackButton, &runGeneratorButton, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
-        if (audioMode())
-            return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, nullptr, &copyButton, &pasteButton };
-        if (mode == Mode::note)
-            return { &noteBackButton, &playButton, &recordButton, &quantizeButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
-        return { &playButton, &recordButton, &viewButton, &quantizeButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
-    }
+    std::array<LedButton*, 8> getUpperRowButtons() override { return getPushUpperRowButtons (false); }
+    std::array<LedButton*, 8> getPushUpperRowButtons (bool shift);
+    bool showPushAutomationMenu();
     /** Leaves the generator or clears the note selection. */
     bool goBack();
     /** Below the knobs: audio clips, the whole file's waveform, the clip's part lit; MIDI clips, all the notes, the
         selected ones in white, and the pads' area, or with Automate the curve the pads edit (the selected note's
         expression, or the lane). */
     void drawPushDisplay (juce::Graphics& g) override;
-    bool isPushDisplayAnimating() const override { return clipInfo().playing; }
+    bool isPushDisplayAnimating() const override;
 
     // Push 2 step editor
     bool usesPads() const override { return true; }
@@ -200,7 +193,7 @@ public:
     void togglePadSelection (int column, int row);
     /** A menu built for the screen or the Push (MenuModel, see PushPages.h): ShepherdUI shows it on the Push when it
         was asked from it; returns false to show it here. */
-    std::function<bool (class MenuModel&)> showMenuOnPush;
+    std::function<bool (class MenuModel&, bool useList)> showMenuOnPush;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -386,7 +379,6 @@ private:
             double positionOf (double beat) const { return startPosition + beat * secondsPerBeat; }
         };
         Geometry geometry() const;
-        void drawRecordedPeaks (juce::Graphics& g, juce::Rectangle<float> area, std::function<float (double beat)> xFor, double wrapLength) const;
         ClipEditor& owner;
         double viewFrom = 0.0, viewTo = 0.0;  // Seconds shown (none: fit the audio and the clip)
         enum class Drag { none, scroll, slide, end };
@@ -410,6 +402,7 @@ private:
             repaint();
         }
         void paint (juce::Graphics& g) override;
+        float getLevel() const { return level; }
     private:
         float level = 0.0f;
         bool active = false;
@@ -427,6 +420,12 @@ private:
     /** The clip's audio: the playback, its seconds per beat, and where the clip starts in it (stretched seconds). */
     struct AudioPosition { std::shared_ptr<const AudioClipPlayback> playback; double total = 0.0, start = 0.0, secondsPerBeat = 0.5; };
     AudioPosition getAudioPosition() const;
+    juce::Range<double> audioExtent (const AudioPosition& audio) const;
+    juce::Range<double> audioPadRange (const AudioPosition& audio) const;
+    juce::Range<double> pushWaveformRange (const AudioPosition& audio) const;
+    void changeWaveformRange (double zoom, int scroll);
+    void drawPushAudio (juce::Graphics& g);
+    void drawRecordedPeaks (juce::Graphics& g, juce::Rectangle<float> area, const std::function<float (double beat)>& xFor, double wrapLength) const;
     double lastPushAudioTurn = 0.0;  // Stretch, pitch and audio BPM turned on the Push: applied once they stop turning
     void applyPendingAudioValues (bool immediately = false);
     void loadAudioFile();
@@ -439,6 +438,14 @@ private:
     bool isFrozen() const { return clipInfo().frozen; }
     bool refuseIfFrozen();  // True (and a message) if the clip is frozen
     float pendingStretch = -1.0f, pendingPitch = -100.0f;  // While dragging (applied on release: stretching takes a while)
+   #if SHEPHERD_SPECTRAL_STRETCH
+    void showSpectralStretch();
+    void renderSpectralStretch (int factor, int milliseconds);
+    void drawSpectralStretch (juce::Graphics&);
+    int stretchFactorIndex = 2, stretchWindowIndex = 2;
+    LedButton pushSpectralButton { "Spectral Stretch" }, renderSpectralButton { "Render Copy" };
+    LedButton spectralStretchButton { "Spectral\nStretch" };
+   #endif
     LedButton loadAudioButton { "Load\naudio file" }, freesoundButton { "Import from\nFreesound" };
 
     // Helpers to read the clip and send actions
@@ -453,7 +460,7 @@ private:
     void clipAction (const juce::String& action, juce::StringArray extra = {});
     void editNote (const juce::String& uuid, juce::DynamicObject::Ptr properties);
     void removeNote (const juce::String& uuid);
-    juce::String addNote (int midiNote, double timestamp, double duration, float velocity);
+    juce::String addNote (int midiNote, double timestamp, double duration, float velocity, bool extendClip = true);
     /** Plays a note added or moved to another pitch on the clip's track (at most a bar long). */
     void previewNote (int midiNote, double duration, float velocity);
     std::optional<NoteEvent> getNote (const juce::String& uuid) const;
@@ -474,9 +481,9 @@ private:
     void setNoteExpression (const juce::String& uuid, ClipExpression::Dimension dimension, const ClipExpression::Curve& curve);
     std::optional<AutomationLane> getShownLane() const;
     void setLanePoints (const juce::String& uuid, const ClipExpression::Curve& curve);
-    void addLane (const juce::String& controller);
-    void showExpressionMenu();
-    void showLanesMenu();
+    void addLane (const juce::String& controller, bool forPads);
+    void showExpressionMenu (bool forPads = false);
+    void showLanesMenu (bool forPads = false);
     ClipExpression::Dimension expressionDimension = ClipExpression::pressure;
     juce::String shownLane;  // The controller of the lane shown (none: empty)
 
@@ -484,7 +491,6 @@ private:
     // lane shown (its value at the 8 steps of the pads); the rows are the values, from the bottom
     enum class PadView { notes, expression, lane };
     PadView padView = PadView::notes;
-    bool laneForPads = false;  // A lane added from Automate: shown on the pads
     LedButton automateButton { "Automate" };  // Not on the screen: the Push's Automate
     void toggleAutomate();
     std::array<std::array<PadLed, 8>, 8> getCurvePads();
@@ -492,12 +498,24 @@ private:
 
     // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
+    double pushRowBeat (int note, double beat) const;
+    void scrollPushTime (int steps);
+    void incrementPushStepSize (int increment);
     std::vector<NoteEvent> notesInPad (int column, int row) const;
     void clampPushPadRows();
     void fitPadsToNotes();
     void showNoteOnPads (const NoteEvent& note);  // Moves the pads (if needed) so that they show the note
     void drawPushNotes (juce::Graphics& g);
     void drawPushCurve (juce::Graphics& g);
+    enum class PushPanel { none, stepSettings, row, trimStart, playFrom, waveform, spectralStretch };
+    PushPanel pushPanel = PushPanel::none;
+    int pushRowNote = 36;
+    juce::Range<double> pushAudioRange;
+    void showPushPanel (PushPanel panel);
+    void showPushMidiEditMenu();
+    std::array<PushDisplay::KnobInfo, 8> getPushPanelKnobs();
+    void pushPanelKnobIncrement (int knob, int increment);
+    void trimSelectedNoteStarts (double delta);
     int padsLowestNote = 64;
     double padsBeatOffset = 0.0;
 
@@ -560,8 +578,12 @@ private:
     LedButton doubleButton { "Double", Icon::doubleClip }, clearButton { "Clear", Icon::deleteClip }, undoButton { "Undo", Icon::undo };
     LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
     LedButton copyButton { "Copy" }, pasteButton { "Paste" };  // On the Push (the clip menu's)
+    LedButton pushPanelBackButton { "< Back" }, pushStepSettingsButton { "Step settings" }, pushRowButton { "Row" };
+    LedButton pushRowDefaultButton { "Clip length" }, pushClearRowButton { "Clear row" };
+    LedButton pushMidiEditButton { "Edit" }, pushPlayFromButton { "Play from..." };
+    LedButton pushWaveformButton { "Waveform" }, pushWaveformFitButton { "Fit" };
     LedButton noteBackButton { "< Back" };
-    LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" };  // The generator's panel on the Push
+    LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" }, pushPatternButton { "Patterns" };  // The generator's panel on the Push
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows

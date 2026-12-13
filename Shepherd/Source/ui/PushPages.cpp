@@ -13,12 +13,215 @@
 #include "MixerPanel.h"
 #include "SetupPanel.h"
 
+#if SHEPHERD_CA72
+#include "CircuitMono.h"
+#endif
+
 #include <limits>
 
 using namespace PushDrawing;
 
 namespace
 {
+    const juce::Colour tapeAccent (0xffe6ad76), fireAccent (0xfff49276), stoneAccent (0xff8acbd7);
+
+    juce::Rectangle<float> effectPanel (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour accent,
+                                       const juce::String& title)
+    {
+        g.setColour (ShepherdColours::black.interpolatedWith (accent, 0.1f));
+        g.fillRoundedRectangle (area, 5.0f);
+        g.setColour (accent.withAlpha (0.32f));
+        g.drawRoundedRectangle (area, 5.0f, 1.0f);
+        auto content = area.reduced (10.0f, 4.0f);
+        text (g, title, content.removeFromTop (19.0f), 13.0f, accent, juce::Justification::centredLeft);
+        return content;
+    }
+
+    void drawTape (juce::Graphics& g, float slam, float bump, float inputDb, juce::Colour accent)
+    {
+        auto body = effectPanel (g, { 244.0f, 22.0f, 712.0f, 114.0f }, accent, "AIRWINDOWS TAPE");
+        auto transport = body.removeFromLeft (240.0f);
+        auto meters = body.removeFromRight (190.0f);
+        body = body.reduced (10.0f, 4.0f);
+
+        const float y = transport.getCentreY() - 3.0f;
+        const float left = transport.getX() + 55.0f, right = transport.getRight() - 55.0f;
+        g.setColour (accent.withAlpha (0.5f));
+        g.drawLine (left, y + 29.0f, right, y + 29.0f, 2.0f);
+        for (const float x : { left, right })
+        {
+            const juce::Rectangle<float> reel (x - 30.0f, y - 30.0f, 60.0f, 60.0f);
+            g.setColour (accent.withAlpha (0.16f));
+            g.fillEllipse (reel);
+            g.setColour (accent.withAlpha (0.85f));
+            g.drawEllipse (reel, 1.5f);
+            g.drawEllipse (reel.reduced (10.0f), 1.0f);
+            for (int spoke = 0; spoke < 3; ++spoke)
+            {
+                const float angle = (float) spoke * juce::MathConstants<float>::twoPi / 3.0f;
+                const auto centre = reel.getCentre();
+                g.drawLine ({ centre.getPointOnCircumference (7.0f, angle),
+                              centre.getPointOnCircumference (19.0f, angle) }, 2.0f);
+            }
+            g.fillEllipse (reel.reduced (26.0f));
+        }
+
+        text (g, "SATURATION", body.removeFromTop (12.0f), 11.0f, accent, juce::Justification::centredLeft);
+        const auto chart = body.reduced (3.0f, 5.0f);
+        const auto centre = chart.getCentre();
+        g.setColour (accent.withAlpha (0.25f));
+        g.drawHorizontalLine (juce::roundToInt (centre.y), chart.getX(), chart.getRight());
+        g.drawVerticalLine (juce::roundToInt (centre.x), chart.getY(), chart.getBottom());
+        juce::Path curve;
+        for (int i = 0; i <= 56; ++i)
+        {
+            const float p = (float) i / 56.0f;
+            const auto response = std::tanh ((p * 2.0f - 1.0f) * (0.75f + slam * 2.9f));
+            const juce::Point<float> point (chart.getX() + p * chart.getWidth(), centre.y - response * chart.getHeight() * 0.47f);
+            if (i == 0) curve.startNewSubPath (point);
+            else        curve.lineTo (point);
+        }
+        g.setColour (accent);
+        g.strokePath (curve, juce::PathStrokeType (1.7f));
+
+        meters.removeFromTop (3.0f);
+        auto bar = [&] (const juce::String& name, float value)
+        {
+            text (g, name, meters.removeFromTop (14.0f), 11.0f, accent, juce::Justification::centredLeft);
+            const auto lane = meters.removeFromTop (5.0f).withTrimmedRight (6.0f);
+            g.setColour (accent.withAlpha (0.17f));
+            g.fillRect (lane);
+            g.setColour (accent);
+            g.fillRect (lane.withWidth (lane.getWidth() * juce::jlimit (0.0f, 1.0f, value)));
+            meters.removeFromTop (12.0f);
+        };
+        bar ("INPUT RMS", (inputDb + 60.0f) / 60.0f);
+        bar ("HEAD BUMP", bump);
+    }
+
+    struct AirwindowsView
+    {
+        const char* type;
+        const char* label;
+        uint32_t colour;
+    };
+
+    const AirwindowsView* airwindowsView (const juce::String& type)
+    {
+        static constexpr AirwindowsView views[] = {
+            { "baxandall", "SHELF EQ", 0xff7acfd0 },
+            { "capacitor2", "DUAL FILTER", 0xff86d7a4 },
+            { "channel9", "CONSOLE DRIVE", 0xffdea16d },
+            { "debess", "SIBILANCE CONTROL", 0xffe6aece },
+            { "galactic", "MODULATED SPACE", 0xffa99bea },
+            { "pressure5", "VARIABLE-MU", 0xfff0a277 },
+            { "srsly2", "STEREO FIELD", 0xff77c4ed },
+            { "verbity", "REVERB TAIL", 0xffbbc981 },
+        };
+        for (const auto& view : views)
+            if (type == view.type)
+                return &view;
+        return nullptr;
+    }
+
+    template <typename GetParameter>
+    void drawAirwindowsEffect (juce::Graphics& g, const AirwindowsView& view, const juce::String& name, int numKnobs,
+                               const GetParameter& get, float inputDb, bool bypassed)
+    {
+        const auto accent = bypassed ? ShepherdColours::grayLight : juce::Colour (view.colour);
+        const float left = (float) numKnobs * partWidth + 4.0f;
+        const auto title = name.toUpperCase() + "   /   " + view.label;
+        auto body = effectPanel (g, { left, 22.0f, displayWidth - left - 4.0f, 114.0f }, accent, title);
+        auto meter = body.removeFromBottom (12.0f);
+        const auto chart = body.reduced (0.0f, 6.0f);
+        const juce::String type (view.type);
+
+        // These curves illustrate the controls. The meter below reads the signal at the effect input.
+        const auto percent = [&] (const char* id, float fallback)
+        {
+            return juce::jlimit (0.0f, 1.0f, get (id, fallback) * 0.01f);
+        };
+        juce::Path response;
+        auto plot = [&] (auto shape)
+        {
+            for (int i = 0; i <= 96; ++i)
+            {
+                const float x = (float) i / 96.0f;
+                const auto point = juce::Point<float> { chart.getX() + x * chart.getWidth(),
+                    chart.getBottom() - juce::jlimit (0.0f, 1.0f, shape (x)) * chart.getHeight() };
+                if (i == 0) response.startNewSubPath (point);
+                else        response.lineTo (point);
+            }
+        };
+        if (type == "baxandall")
+        {
+            const float bass = get ("bass", 0.0f) / 40.0f, treble = get ("treble", 0.0f) / 40.0f;
+            plot ([&] (float x) { return 0.5f + bass / (1.0f + std::exp ((x - 0.25f) * 17.0f))
+                                               + treble / (1.0f + std::exp ((0.75f - x) * 17.0f)); });
+        }
+        else if (type == "capacitor2")
+        {
+            const float low = percent ("highpass", 0.0f), high = percent ("lowpass", 100.0f);
+            plot ([&] (float x) { return 0.12f + 0.76f / ((1.0f + std::exp ((low - x) * 18.0f))
+                                                       * (1.0f + std::exp ((x - high) * 18.0f))); });
+        }
+        else if (type == "channel9")
+        {
+            const float drive = percent ("drive", 0.0f);
+            plot ([&] (float x) { return 0.5f + 0.46f * std::tanh ((x * 2.0f - 1.0f) * (1.0f + 3.2f * drive)); });
+        }
+        else if (type == "debess")
+        {
+            const float centre = 0.55f + percent ("sharpness", 50.0f) * 0.28f;
+            const float depth = 0.75f * percent ("depth", 50.0f) * percent ("intensity", 0.0f);
+            plot ([&] (float x) { const float distance = (x - centre) * 9.0f;
+                                  return 0.76f - depth * std::exp (-distance * distance); });
+        }
+        else if (type == "pressure5")
+        {
+            const float pressure = percent ("pressure", 0.0f);
+            plot ([&] (float x) { const float knee = 0.78f - 0.62f * pressure;
+                                  return 0.06f + 0.88f * (x - pressure * juce::jmax (0.0f, x - knee) * 0.8f); });
+        }
+        else if (type == "srsly2")
+        {
+            const float space = percent ("space", 50.0f), centre = percent ("center", 50.0f);
+            g.setColour (accent.withAlpha (0.13f));
+            g.fillEllipse (chart.withSizeKeepingCentre (chart.getWidth() * (0.14f + space * 0.8f), chart.getHeight() * 0.85f));
+            g.setColour (accent);
+            g.drawEllipse (chart.withSizeKeepingCentre (chart.getWidth() * (0.14f + space * 0.8f), chart.getHeight() * 0.85f), 1.4f);
+            g.drawVerticalLine (juce::roundToInt (chart.getCentreX()), chart.getCentreY() - chart.getHeight() * centre * 0.45f,
+                                chart.getCentreY() + chart.getHeight() * centre * 0.45f);
+        }
+        else
+        {
+            const float size = percent ("bigness", 25.0f);
+            const float decay = type == "galactic" ? 1.0f - percent ("replace", 50.0f) : percent ("longness", 0.0f);
+            const float cycles = type == "galactic" ? 9.0f + percent ("detune", 50.0f) * 7.0f : 5.0f;
+            plot ([&] (float x) { return 0.11f + 0.82f * std::exp (-x * (7.2f - 2.8f * size - 2.5f * decay))
+                                               * (0.72f + 0.28f * std::cos (x * cycles * juce::MathConstants<float>::twoPi)); });
+        }
+        if (! response.isEmpty())
+        {
+            auto fill = response;
+            fill.lineTo (chart.getBottomRight());
+            fill.lineTo (chart.getBottomLeft());
+            fill.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (accent.withAlpha (0.37f), 0.0f, chart.getY(),
+                                                    accent.withAlpha (0.04f), 0.0f, chart.getBottom(), false));
+            g.fillPath (fill);
+            g.setColour (accent);
+            g.strokePath (response, juce::PathStrokeType (1.65f));
+        }
+
+        text (g, "INPUT RMS", meter.removeFromLeft (68.0f), 10.0f, accent, juce::Justification::centredLeft);
+        const auto lane = meter.withSizeKeepingCentre (meter.getWidth(), 4.0f);
+        g.setColour (accent.withAlpha (0.19f));
+        g.fillRect (lane);
+        g.setColour (accent);
+        g.fillRect (lane.withWidth (lane.getWidth() * juce::jlimit (0.0f, 1.0f, (inputDb + 60.0f) / 60.0f)));
+    }
+
     /** A button's label, shortened to fit the upper row. */
     juce::String shortLabel (const juce::String& label)
     {
@@ -702,15 +905,24 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
         return getMacroKnobs();
     std::array<PushDisplay::KnobInfo, 8> knobs {};
     const auto controllers = getControllers();
-    const auto colour = ShepherdColours::trackColour (track);
+    const auto slot = getSlots()[(size_t) selected];
+    const auto effectPrefix = slot.effectUuid.isNotEmpty() && slot.type != "plugin" ? slot.name + " " : juce::String();
+    const bool stoneFireBands = slot.type == "stonefirecomp" && controllers.size() == 8;
+    const auto* airwindows = airwindowsView (slot.type);
+    const auto colour = slot.type == "tape" ? tapeAccent
+                      : airwindows != nullptr ? juce::Colour (airwindows->colour) : ShepherdColours::trackColour (track);
     for (int k = 0; k < controllers.size(); ++k)
     {
         const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[k]);
         if (! info.valid)
             continue;
         const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
-        knobs[(size_t) k] = { info.name.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
-                              info.valueText, colour, info.value, true };  // Round knobs
+        auto label = info.name.startsWith (effectPrefix) ? info.name.substring (effectPrefix.length()) : info.name;
+        if (stoneFireBands)
+            label = label.fromFirstOccurrenceOf (" ", false, false);
+        const auto knobColour = stoneFireBands ? (k < 4 ? fireAccent : stoneAccent) : colour;
+        knobs[(size_t) k] = { label.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
+                              info.valueText, knobColour, info.value, ! stoneFireBands };
     }
     return knobs;
 }
@@ -1078,7 +1290,7 @@ void DevicePage::draw (juce::Graphics& g)
                       + (definition.sections.size() > 1 ? "  (section " + juce::String (view.section + 1) + " of " + juce::String (definition.sections.size()) + ")" : juce::String()),
                   { 6.0f, 118.0f, 400.0f, 16.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
     }
-    else if (numPages() > 1)
+    else if (numPages() > 1 && selectedDevice.type != "stonefirecomp")
         text (g, "Page " + juce::String (juce::jlimit (0, numPages() - 1, slots[(size_t) selected].effectUuid.isEmpty() || slots[(size_t) selected].type == "plugin"
                                                                      ? ui.audioEngine->getPluginParameterPage (track, slots[(size_t) selected].effectUuid)
                                                                      : builtInPages[slots[(size_t) selected].effectUuid]) + 1)
@@ -1099,6 +1311,86 @@ void DevicePage::draw (juce::Graphics& g)
                 return (float) effect.getProperty (spec.id, spec.defaultValue);
         return fallback;
     };
+    const auto value = [&get] (const juce::String& id, float fallback)
+    {
+        return juce::jlimit (0.0f, 1.0f, get (id, fallback) * 0.01f);
+    };
+    if (slot.type == "tape")
+    {
+        drawTape (g, value ("slam", 50.0f), value ("bump", 50.0f), ui.audioEngine->getEffectInputLevel (slot.effectUuid),
+                  slot.bypassed ? ShepherdColours::grayLight : tapeAccent);
+        return;
+    }
+    if (slot.type == "stonefirecomp")
+    {
+        const auto fire = slot.bypassed ? ShepherdColours::grayLight : fireAccent;
+        const auto stone = slot.bypassed ? ShepherdColours::grayLight : stoneAccent;
+        if (builtInPages[slot.effectUuid] == 0)
+        {
+            auto band = [&] (float x, juce::Colour accent, const juce::String& title, const juce::String& id)
+            {
+                auto chart = effectPanel (g, { x, 91.0f, 472.0f, 45.0f }, accent, title);
+                const auto threshold = value (id + "Threshold", 100.0f);
+                const auto attack = value (id + "Attack", 50.0f);
+                const auto release = value (id + "Release", 50.0f);
+                const float thresholdY = chart.getBottom() - (1.0f + threshold * (chart.getHeight() - 2.0f));
+                g.setColour (accent.withAlpha (0.38f));
+                g.drawHorizontalLine (juce::roundToInt (thresholdY), chart.getX(), chart.getRight());
+                const float attackEnd = chart.getX() + chart.getWidth() * (0.12f + attack * 0.3f);
+                const float releaseEnd = chart.getRight() - chart.getWidth() * (0.06f + release * 0.28f);
+                juce::Path envelope;
+                envelope.startNewSubPath (chart.getX(), chart.getBottom());
+                envelope.quadraticTo (attackEnd, chart.getBottom(), attackEnd, chart.getY());
+                envelope.lineTo (releaseEnd, chart.getY());
+                envelope.quadraticTo (releaseEnd, chart.getBottom(), chart.getRight(), chart.getBottom());
+                g.setColour (accent);
+                g.strokePath (envelope, juce::PathStrokeType (1.5f));
+            };
+            band (4.0f, fire, "FIRE   /   1 OF 2", "fire");
+            band (484.0f, stone, "STONE", "stone");
+        }
+        else
+        {
+            auto body = effectPanel (g, { 244.0f, 22.0f, 712.0f, 114.0f }, stone, "STONEFIRE COMP   /   2 OF 2");
+            auto legend = body.removeFromBottom (18.0f);
+            const auto chart = body.reduced (0.0f, 9.0f);
+            const float crossover = chart.getX() + chart.getWidth() * (0.12f + 0.76f * value ("range", 50.0f));
+            const float blend = chart.getWidth() * 0.09f;
+            const float intensity = 0.18f + 0.42f * value ("ratio", 100.0f);
+            const float low = chart.getBottom(), high = chart.getY();
+            auto band = [&] (juce::Colour accent, float start, float end)
+            {
+                juce::Path response;
+                response.startNewSubPath (chart.getX(), start);
+                response.lineTo (crossover - blend, start);
+                response.cubicTo (crossover, start, crossover, end, crossover + blend, end);
+                response.lineTo (chart.getRight(), end);
+                auto fill = response;
+                fill.lineTo (chart.getRight(), low);
+                fill.lineTo (chart.getX(), low);
+                fill.closeSubPath();
+                g.setGradientFill (juce::ColourGradient (accent.withAlpha (intensity), 0.0f, high,
+                                                        accent.withAlpha (0.08f), 0.0f, low, false));
+                g.fillPath (fill);
+                g.setColour (accent);
+                g.strokePath (response, juce::PathStrokeType (1.6f));
+            };
+            band (stone, high, low);
+            band (fire, low, high);
+            g.setColour (ShepherdColours::grayLight.withAlpha (0.45f));
+            g.drawVerticalLine (juce::roundToInt (crossover), high - 4.0f, low);
+            text (g, "STONE", legend.removeFromLeft (90.0f), 12.0f, stone, juce::Justification::centredLeft);
+            text (g, "FIRE", legend.removeFromRight (90.0f), 12.0f, fire, juce::Justification::centredRight);
+            text (g, "ADAPTIVE SPLIT", legend, 12.0f, ShepherdColours::grayLight, juce::Justification::centred);
+        }
+        return;
+    }
+    if (const auto* airwindows = airwindowsView (slot.type))
+    {
+        const int numKnobs = (int) BuiltInEffects::getParameters (slot.type).size();
+        drawAirwindowsEffect (g, *airwindows, slot.name, numKnobs, get, ui.audioEngine->getEffectInputLevel (slot.effectUuid), slot.bypassed);
+        return;
+    }
     std::unique_ptr<FxVisualization> visualization;
     if (slot.type == "filter")
     {
@@ -1191,6 +1483,18 @@ DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::St
         const auto pluginSlot = effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track) : ui.audioEngine->getEffectPluginSlot (track, effectUuid);
         slot = pluginSlot;
         instance = pluginSlot != nullptr ? pluginSlot->instance.get() : nullptr;
+       #if SHEPHERD_CA72
+        circuitMono = effectUuid.isEmpty() && instance != nullptr && pluginSlot->description.fileOrIdentifier == CircuitMono::identifier;
+        if (circuitMono)
+            return;
+       #endif
+        if (instance != nullptr)
+            bundled = BundledInstruments::kindOf (pluginSlot->description);
+        if (bundled != BundledInstruments::Kind::none)
+        {
+            buildSections();
+            return;
+        }
         // The plugin's own page, if it has one: opened when the plugin can be reached (now or in update()), its frames
         // asked in update(); until then (or if it has none), the generic page
         const auto tracks = ShepherdModel::getTracks (ui.state());
@@ -1481,6 +1785,14 @@ juce::StringArray DeviceUIPage::getControllers()
 {
     // The controller of each knob ("" for the plugin page's knobs without a parameter)
     juce::StringArray controllers;
+   #if SHEPHERD_CA72
+    if (circuitMono)
+    {
+        for (const int parameter : { CircuitMono::waveformParameter, 6, 0, 1, 2, 3, 4, 5 })
+            controllers.add (controllerFor (parameter));
+        return controllers;
+    }
+   #endif
     if (isCustom())
     {
         // A bound knob's parameter: the one with its name (or at its index)
@@ -1533,6 +1845,33 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
                               declared != nullptr ? PushUIDisplayList::resolve (declared->colour, colour, colour) : colour, info.value,
                               declared == nullptr || declared->round, declared != nullptr && declared->bipolar,
                               declared != nullptr ? declared->modulation : std::vector<float>() };
+    }
+    if (circuitMono)
+        for (size_t i = 0; i < knobs.size(); ++i)
+        {
+            auto& knob = knobs[i];
+            knob.colour = i < 2 ? juce::Colour (0xfff0b37b) : i < 5 ? juce::Colour (0xff75d7c8) : juce::Colour (0xffb7b0ef);
+            knob.round = false;
+            if (i != 0 && knob.position >= 0.0f)
+                knob.value = juce::String (juce::roundToInt (100.0f * knob.position)) + "%";
+        }
+    if (bundled != BundledInstruments::Kind::none)
+        for (size_t i = 0; i < knobs.size(); ++i)
+        {
+            auto& knob = knobs[i];
+            using Kind = BundledInstruments::Kind;
+            knob.colour = bundled == Kind::macroOscillator ? (i < 4 ? juce::Colour (0xffb29cf2) : juce::Colour (0xff80d8bc))
+                        : bundled == Kind::daisyDrums ? (i < 3 ? juce::Colour (0xffeda577) : i < 6 ? juce::Colour (0xfff0a3b8) : juce::Colour (0xff8ad5dd))
+                        : bundled == Kind::fmSix ? juce::Colour (0xff90d1e8)
+                        : juce::Colour (0xffa7d588);
+            knob.round = false;
+            if ((i != 0 || (bundled != Kind::macroOscillator && bundled != Kind::fmSix)) && knob.position >= 0.0f)
+                knob.value = juce::String (juce::roundToInt (100.0f * knob.position)) + "%";
+        }
+    if (bundled == BundledInstruments::Kind::macroOscillator)
+    {
+        if (knobs[0].value == "Virtual Analog") knobs[0].value = "Analog";
+        if (knobs[0].value == "Waveshaping") knobs[0].value = "Waveshape";
     }
     return knobs;
 }
@@ -1597,13 +1936,29 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
     std::array<PushButtonInfo, 8> row;
     row[0] = { "< Back", ShepherdColours::white };
     const auto colour = ShepherdColours::trackColour (track);
-    if (isCustom())
+    if (circuitMono)
     {
-        for (int i = 0; i < 7; ++i)
-            row[(size_t) i + 1] = buttonInfo (displayList.getLayout().upperRow[i], colour);
+        row[1] = { "Waveform", juce::Colour (0xfff0b37b) };
+        return row;
+    }
+    if (bundled != BundledInstruments::Kind::none)
+    {
+        if (bundled == BundledInstruments::Kind::fmSix)
+            row[1] = { "Presets", ShepherdColours::white };
+        if (bundled == BundledInstruments::Kind::soundFont)
+        {
+            row[1] = { "Presets", ShepherdColours::white };
+            row[2] = { "Open SF2", juce::Colour (0xffa7d588) };
+        }
         return row;
     }
     row[1] = { "Presets", ShepherdColours::white };
+    if (isCustom())
+    {
+        for (int i = 1; i < 7; ++i)
+            row[(size_t) i + 1] = buttonInfo (displayList.getLayout().upperRow[i], colour);
+        return row;
+    }
     for (int i = 0; i < upperSections; ++i)
     {
         const int section = firstShown + i;
@@ -1621,15 +1976,64 @@ void DeviceUIPage::upperRowPressed (int index)
             close();
         return;
     }
+    if (circuitMono)
+    {
+        if (index == 1)
+            showCircuitWaveforms();
+        return;
+    }
+    if (bundled != BundledInstruments::Kind::none)
+    {
+        if (bundled == BundledInstruments::Kind::fmSix && index == 1)
+            showPresets();
+        if (bundled == BundledInstruments::Kind::soundFont)
+        {
+            if (index == 1)
+                showPresets();
+            else if (index == 2)
+                if (auto plugin = slot.lock())
+                    ui.showPluginEditor (plugin, "SoundFont Player");
+        }
+        return;
+    }
+    if (index == 1)
+    {
+        showPresets();
+        return;
+    }
     if (isCustom())
     {
         send (pu::MessageType::button, pu::Object().set (pu::fRow, (int) pu::rowUpper).set (pu::fIndex, index - 1).set (pu::fPressed, true).set (pu::fModifiers, modifiers()));
         return;
     }
-    if (index == 1)
-        showPresets();
-    else if (juce::isPositiveAndBelow (firstShown + index - 2, (int) sections.size()))
+    if (juce::isPositiveAndBelow (firstShown + index - 2, (int) sections.size()))
         selected = firstShown + index - 2;
+}
+
+void DeviceUIPage::showCircuitWaveforms()
+{
+   #if SHEPHERD_CA72
+    const auto controller = controllerFor (CircuitMono::waveformParameter);
+    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
+    if (! info.valid || info.numSteps < 2)
+        return;
+
+    auto& parameter = *instance->getParameters()[CircuitMono::waveformParameter];
+    MenuModel menu;
+    menu.addSectionHeader ("Oscillator 1 waveform");
+    const auto selectedWave = juce::roundToInt (info.value * (float) (info.numSteps - 1));
+    for (int wave = 0; wave < info.numSteps; ++wave)
+    {
+        const auto value = (float) wave / (float) (info.numSteps - 1);
+        menu.addItem (parameter.getText (value, 32), true, wave == selectedWave,
+                      [owner = &ui, trackIndex = track, expected = slot, controller, value]
+        {
+            if (const auto plugin = expected.lock(); plugin != nullptr && owner->audioEngine->getInstrumentSlot (trackIndex) == plugin)
+                TrackControllers::setValue (*owner->audioEngine, owner->deviceDefinitions, trackIndex, controller, value);
+        });
+    }
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
+   #endif
 }
 
 void DeviceUIPage::showPresets()
@@ -1642,11 +2046,14 @@ void DeviceUIPage::showPresets()
     menu.addSectionHeader (plugin->description.name + " presets");
     {
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        const auto unusedName = isCustom() ? juce::String (displayList.getLayout().unusedProgramName) : juce::String();
         const int count = plugin->instance->getNumPrograms();
         const int current = count > 0 ? plugin->instance->getCurrentProgram() : -1;
         for (int i = 0; i < count; ++i)
         {
             const auto name = plugin->instance->getProgramName (i).trim();
+            if (unusedName.isNotEmpty() && name == unusedName)
+                continue;
             menu.addItem (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1), true, i == current,
                           [owner = &ui, trackIndex = track, effect = effectUuid, expected = slot, i]
             {
@@ -1659,7 +2066,7 @@ void DeviceUIPage::showPresets()
                     owner->notify ("The plugin is unavailable");
             });
         }
-        if (count < 1)
+        if (menu.items.size() == 1)
             menu.addItem ("No presets available", false, false, {});
     }
     ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
@@ -1722,7 +2129,7 @@ void DeviceUIPage::buttonReleased (int cc)
         return;
     const auto& layout = displayList.getLayout();
     int row = -1, index = 0;
-    if (cc > Push2::upperRow1 && cc < Push2::upperRow1 + 8)
+    if (cc >= Push2::upperRow1 + 2 && cc < Push2::upperRow1 + 8)
         row = pu::rowUpper, index = cc - Push2::upperRow1 - 1;
     else if (cc >= Push2::lowerRow1 && cc < Push2::lowerRow1 + 8 && layout.usesLowerRow)
         row = pu::rowLower, index = cc - Push2::lowerRow1;
@@ -1913,17 +2320,237 @@ bool DeviceUIPage::isAnimating() const
     return isCustom() && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastFrameChange < 0.25;
 }
 
+void DeviceUIPage::drawCircuitMono (juce::Graphics& g)
+{
+    const auto knobs = getKnobs();
+    auto position = [&knobs] (size_t i) { return juce::jlimit (0.0f, 1.0f, knobs[i].position); };
+    text (g, "CIRCUIT MONO", { 360.0f, 0.0f, 240.0f, upperRowHeight }, 15.0f,
+          ShepherdColours::white, juce::Justification::centred);
+
+    auto panel = [&] (int first, int count, const juce::String& name)
+    {
+        const auto colour = knobs[(size_t) first].colour;
+        const auto area = juce::Rectangle<float> (partWidth * (float) first + 2.0f, 21.0f, partWidth * (float) count - 4.0f, 116.0f);
+        g.setColour (ShepherdColours::black.interpolatedWith (colour, 0.08f));
+        g.fillRoundedRectangle (area, 5.0f);
+        g.setColour (colour.withAlpha (0.32f));
+        g.drawRoundedRectangle (area, 5.0f, 1.0f);
+        for (int i = first; i < first + count; ++i)
+            PushDrawing::knob (g, part (i, 25.0f, lowerRowTop), knobs[(size_t) i]);
+        const auto graph = area.withTrimmedTop (76.0f).reduced (9.0f, 4.0f);
+        text (g, name, graph.withWidth (86.0f), 12.0f, colour, juce::Justification::centredLeft);
+        return graph.withTrimmedLeft (88.0f);
+    };
+
+    auto plot = [&g] (juce::Rectangle<float> area, juce::Colour colour, const juce::Path& path)
+    {
+        g.setColour (colour.withAlpha (0.22f));
+        g.drawHorizontalLine (juce::roundToInt (area.getBottom()), area.getX(), area.getRight());
+        g.setColour (colour);
+        g.strokePath (path, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+
+    const auto oscillator = panel (0, 2, "OSCILLATORS");
+    juce::Path wave;
+    const auto shape = juce::roundToInt (3.0f * position (0));
+    // Draw two periods of the selected oscillator shape.
+    const auto high = oscillator.getY(), low = oscillator.getBottom();
+    const float period = oscillator.getWidth() * 0.5f;
+    for (int cycle = 0; cycle < 2; ++cycle)
+    {
+        const float x = oscillator.getX() + (float) cycle * period;
+        if (shape == 0)
+        {
+            wave.startNewSubPath (x, low);
+            wave.lineTo (x + 0.5f * period, high);
+            wave.lineTo (x + period, low);
+        }
+        else if (shape == 1)
+        {
+            wave.startNewSubPath (x, low);
+            wave.lineTo (x + period, high);
+            wave.lineTo (x + period, low);
+        }
+        else
+        {
+            const float edge = x + period * (shape == 2 ? 0.5f : 0.25f);
+            wave.startNewSubPath (x, high);
+            wave.lineTo (edge, high);
+            wave.lineTo (edge, low);
+            wave.lineTo (x + period, low);
+            wave.lineTo (x + period, high);
+        }
+    }
+    plot (oscillator, knobs[0].colour, wave);
+
+    const auto filter = panel (2, 3, "LADDER FILTER");
+    const float knee = filter.getX() + filter.getWidth() * (0.12f + position (2) * 0.72f);
+    const float base = filter.getY() + filter.getHeight() * 0.45f;
+    const float peak = base - position (3) * filter.getHeight() * 0.42f;
+    juce::Path response;
+    response.startNewSubPath (filter.getX(), base);
+    response.cubicTo (knee - 12.0f, base, knee - 10.0f, peak, knee, peak);
+    response.cubicTo (knee + 15.0f, peak, knee + 18.0f, filter.getBottom(), filter.getRight(), filter.getBottom());
+    plot (filter, knobs[2].colour, response);
+
+    const auto amp = panel (5, 3, "AMP CONTOUR");
+    const float attack = amp.getX() + amp.getWidth() * (0.025f + position (5) * 0.32f);
+    const float decay = attack + amp.getWidth() * (0.025f + position (6) * 0.44f);
+    const float sustain = amp.getBottom() - amp.getHeight() * position (7);
+    juce::Path envelope;
+    envelope.startNewSubPath (amp.getX(), amp.getBottom());
+    envelope.lineTo (attack, amp.getY());
+    envelope.quadraticTo (attack + (decay - attack) * 0.3f, sustain, decay, sustain);
+    envelope.lineTo (amp.getRight(), sustain);
+    plot (amp, knobs[5].colour, envelope);
+}
+
+void DeviceUIPage::drawBundledInstrument (juce::Graphics& g)
+{
+    using Kind = BundledInstruments::Kind;
+    const auto knobs = getKnobs();
+    auto position = [&] (size_t k) { return juce::jlimit (0.0f, 1.0f, knobs[k].position); };
+    text (g, instance->getName().toUpperCase(), { 360.0f, 0.0f, 240.0f, upperRowHeight }, 15.0f,
+          ShepherdColours::white, juce::Justification::centred);
+
+    auto panel = [&] (int start, int count, const juce::String& label, const juce::String& detail)
+    {
+        const auto accent = knobs[(size_t) start].colour;
+        auto area = effectPanel (g, { start * partWidth + 3.0f, 23.0f, count * partWidth - 6.0f, 113.0f }, accent, label);
+        text (g, detail, { area.getX(), 28.0f, area.getWidth(), 15.0f }, 11.0f, accent, juce::Justification::centredRight);
+        return area;
+    };
+    auto plot = [&] (juce::Rectangle<float> area, juce::Colour accent, auto shape)
+    {
+        juce::Path path;
+        for (int i = 0; i <= 100; ++i)
+        {
+            const float p = (float) i / 100.0f;
+            const auto point = juce::Point<float> { area.getX() + p * area.getWidth(), area.getBottom() - shape (p) * area.getHeight() };
+            if (i == 0) path.startNewSubPath (point); else path.lineTo (point);
+        }
+        g.setColour (accent.withAlpha (0.22f));
+        g.drawHorizontalLine (juce::roundToInt (area.getCentreY()), area.getX(), area.getRight());
+        g.setColour (accent);
+        g.strokePath (path, juce::PathStrokeType (1.45f));
+    };
+
+    if (bundled == Kind::fmSix)
+    {
+        const auto accent = knobs[0].colour;
+        auto graph = effectPanel (g, { 604.0f, 22.0f, 352.0f, 114.0f }, accent,
+                                  instance->getProgramName (instance->getCurrentProgram()).toUpperCase());
+        const auto routes = BundledInstruments::getFmRouting (juce::roundToInt (position (0) * 31.0f));
+        const auto space = graph.getWidth() / 6.0f, y = graph.getBottom() - 34.0f;
+        const auto mix = graph.getBottom() - 8.0f;
+        auto x = [&] (size_t op) { return graph.getX() + (0.5f + (float) op) * space; };
+        g.setColour (accent.withAlpha (0.46f));
+        g.drawHorizontalLine (juce::roundToInt (mix), x (0), x (5));
+        for (size_t i = 0; i < routes.size(); ++i)
+        {
+            if (routes[i].output)
+                g.drawLine (x (i), y, x (i), mix, 1.4f);
+            for (size_t input = 0; input < i; ++input)
+                if ((routes[i].inputs & (1u << input)) != 0)
+                {
+                    juce::Path wire;
+                    wire.startNewSubPath (x (input), y);
+                    const auto bend = y - 25.0f - 3.0f * (float) (i - input);
+                    wire.cubicTo (x (input), bend, x (i), bend, x (i), y);
+                    g.strokePath (wire, juce::PathStrokeType (1.4f));
+                }
+        }
+        for (size_t i = 0; i < routes.size(); ++i)
+        {
+            const auto node = juce::Rectangle<float> (24.0f, 18.0f).withCentre ({ x (i), y });
+            g.setColour (routes[i].output ? accent : ShepherdColours::black.interpolatedWith (accent, 0.22f));
+            g.fillRoundedRectangle (node, 3.0f);
+            text (g, juce::String (6 - (int) i), node, 11.0f,
+                  routes[i].output ? ShepherdColours::black : accent, juce::Justification::centred);
+            if (routes[i].feedback && position (3) > 0.0f)
+            {
+                g.setColour (accent);
+                g.drawRoundedRectangle (node.expanded (2.5f), 4.0f, 1.0f);
+            }
+        }
+        for (int i = 0; i < 5; ++i)
+            PushDrawing::knob (g, part (i, 35.0f, lowerRowTop), knobs[(size_t) i]);
+        return;
+    }
+    if (bundled == Kind::macroOscillator)
+    {
+        auto oscillator = panel (0, 4, "OSCILLATOR MODEL", "8 VOICES");
+        auto contour = panel (4, 4, "AMPLITUDE CONTOUR", {});
+        plot (oscillator.withTrimmedTop (62.0f).reduced (0.0f, 3.0f), knobs[0].colour, [&] (float x)
+        {
+            constexpr auto pi = juce::MathConstants<float>::twoPi;
+            const auto model = juce::roundToInt (position (0) * 15.0f);
+            const auto phase = x * pi * (float) (2 + model % 3);
+            return 0.5f + 0.23f * std::sin (phase + position (3) * std::sin (phase * 2.0f))
+                        + 0.16f * position (1) * std::sin (phase * (2.0f + position (2) * 4.0f));
+        });
+        plot (contour.withTrimmedTop (62.0f).reduced (0.0f, 3.0f), knobs[4].colour, [&] (float x)
+        {
+            const float peak = 0.04f + 0.42f * position (4);
+            return 0.08f + 0.84f * (x < peak ? x / peak : std::exp (-(x - peak) * (8.0f - 6.8f * position (5))));
+        });
+    }
+    else if (bundled == Kind::daisyDrums)
+    {
+        auto drum = [&] (int start, int count, const char* name, const char* notes, size_t decay, float cycles)
+        {
+            auto body = panel (start, count, name, notes);
+            plot (body.withTrimmedTop (61.0f).reduced (0.0f, 3.0f), knobs[(size_t) start].colour, [&] (float x)
+            {
+                return 0.5f + 0.43f * std::sin (x * cycles * (1.0f + 0.8f * position ((size_t) start)))
+                                      * std::exp (-x * (9.0f - 6.5f * position (decay)));
+            });
+        };
+        drum (0, 3, "KICK", "MIDI 35 / 36", 1, 21.0f);
+        drum (3, 3, "SNARE", "MIDI 38 / 40", 4, 53.0f);
+        drum (6, 2, "HI-HAT", "MIDI 42 / 44 / 46", 7, 111.0f);
+    }
+    else
+    {
+        auto body = effectPanel (g, { 124.0f, 23.0f, 832.0f, 113.0f }, knobs[0].colour, "SOUNDFONT BANK");
+        const auto count = instance->getNumPrograms();
+        const auto current = instance->getCurrentProgram();
+        const auto patch = juce::isPositiveAndBelow (current, count) ? instance->getProgramName (current) : juce::String ("No bank loaded");
+        text (g, patch, body.removeFromTop (43.0f), 27.0f, ShepherdColours::white, juce::Justification::centredLeft);
+        text (g, count > 0 ? juce::String (current + 1) + " / " + juce::String (count) + " presets"
+                          : juce::String ("Open SF2 to choose a bank on the host"),
+              body, 15.0f, knobs[0].colour, juce::Justification::centredLeft);
+    }
+    for (int i = 0; i < 8; ++i)
+        PushDrawing::knob (g, part (i, bundled == Kind::soundFont ? 28.0f : 42.0f, lowerRowTop), knobs[(size_t) i]);
+}
+
 void DeviceUIPage::draw (juce::Graphics& g)
 {
+    if (circuitMono)
+    {
+        drawCircuitMono (g);
+        return;
+    }
+    if (bundled != BundledInstruments::Kind::none)
+    {
+        drawBundledInstrument (g);
+        return;
+    }
     if (isCustom())
     {
-        // The plugin's drawing, then Back over it (always Shepherd's)
+        // The plugin's drawing, then Shepherd's reserved buttons over it.
         displayList.draw (g, ShepherdColours::trackColour (track), [this] (juce::Graphics& listGraphics, int id) { drawList (listGraphics, id); });
         if ((displayList.getLayout().regions & pu::regionUpperLabels) != 0)
         {
-            g.setColour (ShepherdColours::black);
-            g.fillRect (upperLabelArea (0));
-            upperLabel (g, upperLabelArea (0), getUpperRow()[0]);
+            const auto row = getUpperRow();
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto area = upperLabelArea (i);
+                g.setColour (ShepherdColours::black);
+                g.fillRect (area);
+                upperLabel (g, area, row[(size_t) i]);
+            }
         }
         return;
     }

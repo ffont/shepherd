@@ -13,6 +13,9 @@
 */
 
 #include "TrackAudioEngine.h"
+#if SHEPHERD_SPECTRAL_STRETCH
+#include "SpectralStretch.h"
+#endif
 
 namespace
 {
@@ -178,7 +181,7 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     }
 
     if (action == ACTION_ADDRESS_CLIP_FREEZE || action == ACTION_ADDRESS_CLIP_UNFREEZE || action == ACTION_ADDRESS_CLIP_CANCEL_FREEZE
-        || action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
+        || action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE || action == ACTION_ADDRESS_CLIP_SPECTRAL_STRETCH)
         return performClipAction (action, parameters, std::move (onFinished));
 
     static const juce::StringArray trackActions {
@@ -465,6 +468,100 @@ std::optional<ActionResult> TrackAudioEngine::performClipAction (const juce::Str
             return ActionResult::fail ("The clip is not being frozen");
         cancelFreeze (track);
         return ActionResult::ok();
+    }
+    if (action == ACTION_ADDRESS_CLIP_SPECTRAL_STRETCH)
+    {
+       #if SHEPHERD_SPECTRAL_STRETCH
+        if (parameters.size() != 4 || ! isNumber (parameters[2]) || ! isNumber (parameters[3]))
+            return ActionResult::fail ("Expected a stretch factor and a window size in seconds");
+        const double factor = parameters[2].getDoubleValue(), window = parameters[3].getDoubleValue();
+        if (! std::isfinite (factor) || ! std::isfinite (window) || factor < 2.0 || factor > 128.0 || window < 0.02 || window > 1.0)
+            return ActionResult::fail ("Spectral Stretch accepts 2–128× and windows from 0.02 to 1 second");
+        if (! isAudioTrack (track))
+            return ActionResult::fail ("Select an audio clip");
+
+        auto emptySlot = [this] (int t, int after) -> Clip*
+        {
+            for (int offset = 1; offset <= MAX_NUM_SCENES; ++offset)
+                if (auto* candidate = sequencer.getClipAt (t, (after + offset) % MAX_NUM_SCENES);
+                    candidate != nullptr && candidate->state.getProperty (AudioClipIDs::audioFile).toString().isEmpty()
+                    && candidate->getLengthInBeats() <= 0.0 && ! candidate->isRecording() && ! candidate->isCuedToStartRecording())
+                    return candidate;
+            return nullptr;
+        };
+        if (emptySlot (track, scene) == nullptr)
+            return ActionResult::fail ("Spectral Stretch needs an empty clip slot on this track");
+        std::shared_ptr<const AudioClipPlayback> playback;
+        {
+            const juce::ScopedLock lock (ShepherdHelpers::getEngineLock());
+            playback = clip->audioPlayback;
+        }
+        const double beats = clip->getLengthInBeats(), bpm = clip->getClipBpm();
+        if (playback == nullptr || playback->source == nullptr || beats <= 0.0 || bpm <= 0.0)
+            return ActionResult::fail ("The clip audio is not ready");
+        if (beats * 60.0 / bpm * factor > 1800.0)
+            return ActionResult::fail ("The stretched clip would exceed 30 minutes");
+
+        struct RenderResult
+        {
+            juce::TemporaryFile file { juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                          .getNonexistentChildFile ("Spectral Stretch", ".wav") };
+            std::atomic<int> status { 0 };
+        };
+        struct RenderJob final : juce::ThreadPoolJob
+        {
+            RenderJob (std::shared_ptr<const AudioClipPlayback> source, std::shared_ptr<RenderResult> destination,
+                       double length, double tempo, double ratio, double grain)
+                : ThreadPoolJob ("Spectral Stretch"), playback (std::move (source)), result (std::move (destination)),
+                  beats (length), bpm (tempo), factor (ratio), window (grain) {}
+
+            JobStatus runJob() override
+            {
+                result->status.store (SpectralStretch::render (*playback, beats, bpm, factor, window, result->file.getFile(), *this) ? 1 : -1);
+                return jobHasFinished;
+            }
+
+            std::shared_ptr<const AudioClipPlayback> playback;
+            std::shared_ptr<RenderResult> result;
+            double beats, bpm, factor, window;
+        };
+        const auto result = std::make_shared<RenderResult>();
+        const auto sourceState = clip->state;
+        auto attribution = juce::DynamicObject::Ptr (new juce::DynamicObject());
+        for (const auto& [source, target] : { std::pair { "audioFreesoundId", "freesoundId" }, std::pair { "audioAttribution", "attribution" } })
+            if (sourceState.hasProperty (source))
+                attribution->setProperty (target, sourceState.getProperty (source));
+
+        if (onFinished == nullptr)
+            onFinished = [this] (const ActionResult& completion)
+            {
+                if (onMessage)
+                    onMessage (completion.isError() ? completion.error : juce::String ("Spectral Stretch rendered to a new clip"));
+            };
+        pendingCompletions.push_back ({ [this, trackUuid, clipUuid, result, emptySlot, sourceState, attribution]() -> std::optional<ActionResult>
+        {
+            const int status = result->status.load();
+            if (status == 0)
+                return std::nullopt;
+            if (status < 0)
+                return ActionResult::fail ("Could not render Spectral Stretch");
+            int t = -1, s = -1;
+            const auto* original = getClipWithUuids (trackUuid, clipUuid, &t, &s);
+            if (original == nullptr || original->state != sourceState || ! isAudioTrack (t))
+                return ActionResult::fail ("The source session or track changed");
+            auto* target = emptySlot (t, s);
+            if (target == nullptr)
+                return ActionResult::fail ("The track has no empty clip slot");
+            const auto targetUuid = target->state.getProperty (ShepherdIDs::uuid).toString();
+            const auto imported = sequencer.performAction (ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE,
+                { trackUuid, targetUuid, result->file.getFile().getFullPathName(), juce::JSON::toString (juce::var (attribution.get()), true) });
+            return imported.isOk() ? ActionResult::ok (ActionResult::object ("clip", targetUuid)) : imported;
+        }, std::move (onFinished), juce::Time::getMillisecondCounterHiRes() + 600000.0 });
+        audioLoader.addJob (new RenderJob (std::move (playback), result, beats, bpm, factor, window), true);
+        return ActionResult::started();
+       #else
+        return ActionResult::fail ("Spectral Stretch is disabled in this build");
+       #endif
     }
     if (action == ACTION_ADDRESS_CLIP_LOAD_AUDIO_FILE)
     {

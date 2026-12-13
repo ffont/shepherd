@@ -7,9 +7,45 @@
 */
 
 #include "TrackAudioEngine.h"
+#include "BundledInstruments.h"
+#include <new>
+#if SHEPHERD_AIRWINDOWS
+#include "../3rdParty/airwindows/Baxandall.h"
+#include "../3rdParty/airwindows/Capacitor2.h"
+#include "../3rdParty/airwindows/Channel9.h"
+#include "../3rdParty/airwindows/DeBess.h"
+#include "../3rdParty/airwindows/Galactic.h"
+#include "../3rdParty/airwindows/Pressure5.h"
+#include "../3rdParty/airwindows/Srsly2.h"
+#include "../3rdParty/airwindows/Verbity.h"
+#include "../3rdParty/airwindows/StoneFireComp.h"
+#include "../3rdParty/airwindows/Tape.h"
+#endif
+
+#if SHEPHERD_CA72
+#include "CircuitMono.h"
+#endif
 
 //==============================================================================
 // Built-in effects
+
+juce::StringArray BuiltInEffects::getTypes()
+{
+    juce::StringArray types { "filter", "eq", "delay", "reverb", "drive", "compressor" };
+   #if SHEPHERD_AIRWINDOWS
+    types.add ("tape");
+    types.add ("stonefirecomp");
+    types.add ("baxandall");
+    types.add ("capacitor2");
+    types.add ("channel9");
+    types.add ("debess");
+    types.add ("galactic");
+    types.add ("pressure5");
+    types.add ("srsly2");
+    types.add ("verbity");
+   #endif
+    return types;
+}
 
 juce::String BuiltInEffects::getName (const juce::String& type)
 {
@@ -19,6 +55,16 @@ juce::String BuiltInEffects::getName (const juce::String& type)
     if (type == "reverb") return "Reverb";
     if (type == "drive") return "Drive";
     if (type == "compressor") return "Compressor";
+    if (type == "tape") return "Tape";
+    if (type == "stonefirecomp") return "StoneFire Comp";
+    if (type == "baxandall") return "Baxandall";
+    if (type == "capacitor2") return "Capacitor2";
+    if (type == "channel9") return "Channel9";
+    if (type == "debess") return "DeBess";
+    if (type == "galactic") return "Galactic";
+    if (type == "pressure5") return "Pressure5";
+    if (type == "srsly2") return "Srsly2";
+    if (type == "verbity") return "Verbity";
     return type;
 }
 
@@ -62,6 +108,63 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
                  { "attack", "Attack", " ms", 0.1f, 100.0f, 10.0f, 10.0f },
                  { "release", "Release", " ms", 10.0f, 1000.0f, 150.0f, 150.0f },
                  { "makeup", "Makeup", " dB", 0.0f, 24.0f, 0.0f } };
+    if (type == "tape")
+        return { { "slam", "Slam", " %", 0.0f, 100.0f, 50.0f },
+                 { "bump", "Bump", " %", 0.0f, 100.0f, 50.0f } };
+    if (type == "stonefirecomp")
+        return { { "fireThreshold", "Fire Thresh", " %", 0.0f, 100.0f, 100.0f },
+                 { "fireAttack", "Fire Attack", " %", 0.0f, 100.0f, 50.0f },
+                 { "fireRelease", "Fire Release", " %", 0.0f, 100.0f, 50.0f },
+                 { "fireGain", "Fire Gain", " %", 0.0f, 100.0f, 50.0f },
+                 { "stoneThreshold", "Stone Thresh", " %", 0.0f, 100.0f, 100.0f },
+                 { "stoneAttack", "Stone Attack", " %", 0.0f, 100.0f, 50.0f },
+                 { "stoneRelease", "Stone Release", " %", 0.0f, 100.0f, 50.0f },
+                 { "stoneGain", "Stone Gain", " %", 0.0f, 100.0f, 50.0f },
+                 { "range", "Range", " %", 0.0f, 100.0f, 50.0f },
+                 { "ratio", "Ratio", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "baxandall")
+        return { { "treble", "Treble", " dB", -15.0f, 15.0f, 0.0f },
+                 { "bass", "Bass", " dB", -15.0f, 15.0f, 0.0f },
+                 { "output", "Output", " dB", -15.0f, 15.0f, 0.0f } };
+    if (type == "capacitor2")
+        return { { "lowpass", "Lowpass", " %", 0.0f, 100.0f, 100.0f },
+                 { "highpass", "Highpass", " %", 0.0f, 100.0f, 0.0f },
+                 { "nonlinear", "Nonlinear", " %", 0.0f, 100.0f, 0.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "channel9")
+        return { { "console", "Console", "", 0.0f, 4.0f, 0.0f, -1.0f, { "Neve", "API", "SSL", "Teac", "Mackie" } },
+                 { "drive", "Drive", " %", 0.0f, 100.0f, 0.0f },
+                 { "output", "Output", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "debess")
+        return { { "intensity", "Intensity", " %", 0.0f, 100.0f, 0.0f },
+                 { "sharpness", "Sharpness", " %", 0.0f, 100.0f, 50.0f },
+                 { "depth", "Depth", " %", 0.0f, 100.0f, 50.0f },
+                 { "filter", "Filter", " %", 0.0f, 100.0f, 50.0f },
+                 { "sense", "Monitor", "", 0.0f, 1.0f, 0.0f, -1.0f, { "Output", "Ess" } } };
+    if (type == "galactic")
+        return { { "replace", "Replace", " %", 0.0f, 100.0f, 50.0f },
+                 { "brightness", "Brightness", " %", 0.0f, 100.0f, 50.0f },
+                 { "detune", "Detune", " %", 0.0f, 100.0f, 50.0f },
+                 { "bigness", "Bigness", " %", 0.0f, 100.0f, 100.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "pressure5")
+        return { { "pressure", "Pressure", " %", 0.0f, 100.0f, 0.0f },
+                 { "speed", "Speed", " %", 0.0f, 100.0f, 25.0f },
+                 { "mewiness", "Mewiness", " %", 0.0f, 100.0f, 100.0f },
+                 { "pawClaw", "Paw / Claw", " %", 0.0f, 100.0f, 50.0f },
+                 { "output", "Output", " %", 0.0f, 100.0f, 50.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "srsly2")
+        return { { "center", "Center", " %", 0.0f, 100.0f, 50.0f },
+                 { "space", "Space", " %", 0.0f, 100.0f, 50.0f },
+                 { "level", "Level", " %", 0.0f, 100.0f, 100.0f },
+                 { "q", "Q", " %", 0.0f, 100.0f, 50.0f },
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 100.0f } };
+    if (type == "verbity")
+        return { { "bigness", "Bigness", " %", 0.0f, 100.0f, 25.0f },
+                 { "longness", "Longness", " %", 0.0f, 100.0f, 0.0f },
+                 { "darkness", "Darkness", " %", 0.0f, 100.0f, 25.0f },
+                 { "wetness", "Wetness", " %", 0.0f, 100.0f, 25.0f } };
     return {};
 }
 
@@ -310,6 +413,53 @@ namespace
         juce::dsp::Compressor<float> compressor;
     };
 
+   #if SHEPHERD_AIRWINDOWS
+    template <typename Processor>
+    class AirwindowsEffect : public AudioEffectModule
+    {
+    public:
+        explicit AirwindowsEffect (const juce::String& type)
+        {
+            const auto specs = BuiltInEffects::getParameters (type);
+            jassert (specs.size() == parameterScales.size());
+            for (size_t i = 0; i < parameterScales.size(); ++i)
+            {
+                parameterMinima[i] = specs[i].minimum;
+                parameterScales[i] = 1.0f / (specs[i].maximum - specs[i].minimum);
+            }
+        }
+
+        void prepare (double newSampleRate, int) override
+        {
+            sampleRate = newSampleRate;
+            reset();
+        }
+
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            jassert (buffer.getNumChannels() == 2);
+            typename Processor::Parameters controls {};
+            for (size_t i = 0; i < controls.size(); ++i)
+                controls[i] = (getParameter ((int) i) - parameterMinima[i]) * parameterScales[i];
+
+            processor.process (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples, sampleRate, controls);
+        }
+
+        void reset() override
+        {
+            // Initialise reverb delay lines in place, without a large temporary on the stack.
+            processor.~Processor();
+            ::new (&processor) Processor();
+        }
+
+    private:
+        Processor processor;
+        typename Processor::Parameters parameterMinima {}, parameterScales {};
+        double sampleRate = 44100.0;
+    };
+
+   #endif
+
     std::unique_ptr<AudioEffectModule> createBuiltInEffect (const juce::String& type)
     {
         if (type == "filter") return std::make_unique<FilterEffect>();
@@ -318,6 +468,18 @@ namespace
         if (type == "reverb") return std::make_unique<ReverbEffect>();
         if (type == "drive") return std::make_unique<DriveEffect>();
         if (type == "compressor") return std::make_unique<CompressorEffect>();
+       #if SHEPHERD_AIRWINDOWS
+        if (type == "tape") return std::make_unique<AirwindowsEffect<airwindows::Tape>> (type);
+        if (type == "stonefirecomp") return std::make_unique<AirwindowsEffect<airwindows::StoneFireComp>> (type);
+        if (type == "baxandall") return std::make_unique<AirwindowsEffect<airwindows::Baxandall>> (type);
+        if (type == "capacitor2") return std::make_unique<AirwindowsEffect<airwindows::Capacitor2>> (type);
+        if (type == "channel9") return std::make_unique<AirwindowsEffect<airwindows::Channel9>> (type);
+        if (type == "debess") return std::make_unique<AirwindowsEffect<airwindows::DeBess>> (type);
+        if (type == "galactic") return std::make_unique<AirwindowsEffect<airwindows::Galactic>> (type);
+        if (type == "pressure5") return std::make_unique<AirwindowsEffect<airwindows::Pressure5>> (type);
+        if (type == "srsly2") return std::make_unique<AirwindowsEffect<airwindows::Srsly2>> (type);
+        if (type == "verbity") return std::make_unique<AirwindowsEffect<airwindows::Verbity>> (type);
+       #endif
         return {};
     }
 
@@ -686,8 +848,11 @@ void TrackAudioEngine::scanPlugins()
 {
     // Audio Units (also AUv3 on iOS): the identifiers of the installed components, described without instantiating
     // them (instantiating each one would be slow, and AUv3s can't be created synchronously on the message thread)
-    instrumentPlugins.clear();
+    instrumentPlugins = BundledInstruments::descriptions();
     effectPlugins.clear();
+   #if SHEPHERD_CA72
+    instrumentPlugins.push_back (CircuitMono::description());
+   #endif
     for (auto* format : formatManager.getFormats())
     {
         if (format->getName() != "AudioUnit")
@@ -1977,33 +2142,53 @@ std::shared_ptr<PluginSlot> TrackAudioEngine::loadPlugin (const juce::PluginDesc
     const double sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
     const int blockSize = currentBlockSize > 0 ? currentBlockSize : 512;
     std::weak_ptr<PluginSlot> weakSlot = slot;
-    formatManager.createPluginInstanceAsync (description, sampleRate, blockSize,
-        [this, weakSlot, stateBase64, sampleRate, blockSize] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
+    auto finishLoading = [this, weakSlot, stateBase64, sampleRate, blockSize] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error)
+    {
+        auto slot = weakSlot.lock();
+        if (slot == nullptr)
+            return;  // Removed while loading (the instance is deleted here, on the message thread)
+        slot->loading = false;
+        if (instance == nullptr)
         {
-            auto slot = weakSlot.lock();
-            if (slot == nullptr)
-                return;  // Removed while loading (the instance is deleted here, on the message thread)
-            slot->loading = false;
-            if (instance == nullptr)
-            {
-                slot->error = error.isNotEmpty() ? error : juce::String ("Could not load the plugin");
-                if (onMessage)
-                    onMessage (slot->description.name + ": " + slot->error);
-                return;
-            }
-            if (stateBase64.isNotEmpty())
-            {
-                juce::MemoryBlock data;
-                if (data.fromBase64Encoding (stateBase64))
-                    instance->setStateInformation (data.getData(), (int) data.getSize());
-            }
-            {
-                // Prepare and publish it (the audio thread starts using it once it holds the lock again)
-                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-                slot->instance = std::move (instance);
-                preparePlugin (*slot, currentSampleRate > 0.0 ? currentSampleRate : sampleRate, currentBlockSize > 0 ? currentBlockSize : blockSize);
-            }
-        });
+            slot->error = error.isNotEmpty() ? error : juce::String ("Could not load the plugin");
+            if (onMessage)
+                onMessage (slot->description.name + ": " + slot->error);
+            return;
+        }
+        if (stateBase64.isNotEmpty())
+        {
+            juce::MemoryBlock data;
+            if (data.fromBase64Encoding (stateBase64))
+                instance->setStateInformation (data.getData(), (int) data.getSize());
+        }
+        {
+            // Prepare and publish it (the audio thread starts using it once it holds the lock again)
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            slot->instance = std::move (instance);
+            preparePlugin (*slot, currentSampleRate > 0.0 ? currentSampleRate : sampleRate, currentBlockSize > 0 ? currentBlockSize : blockSize);
+        }
+    };
+
+    if (description.pluginFormatName == "Shepherd" && description.fileOrIdentifier == "shepherd:circuit-mono")
+    {
+       #if SHEPHERD_CA72
+        auto instance = std::make_unique<CircuitMono>();
+        // Calibrate the circuit before taking the engine lock to publish it.
+        instance->prepareToPlay (sampleRate, blockSize);
+        finishLoading (std::move (instance), {});
+       #else
+        finishLoading (nullptr, "Circuit Mono is disabled in this build");
+       #endif
+    }
+    else if (BundledInstruments::recognises (description))
+    {
+        auto instrument = BundledInstruments::create (description);
+        finishLoading (std::move (instrument), description.name + " is disabled in this build");
+    }
+    else
+    {
+        formatManager.createPluginInstanceAsync (description, sampleRate, blockSize, std::move (finishLoading));
+    }
     return slot;
 }
 
