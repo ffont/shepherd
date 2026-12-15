@@ -106,6 +106,7 @@ The track's audio settings. It has no uuid: updates name it by its track's.
 | `willPlayAt`, `willStopAt`, `willStartRecordingAt`, `willStopRecordingAt` | `will_play_at`, ... | *Playback*: when a cued change happens (beats of the session; -1: none). |
 | `editorView` | `editor_view` | `roll` or `steps`. |
 | `stepRows`, `stepBaseNote`, `stepSize`, `stepDrumNames` | `step_rows`, ... | The step sequencer. |
+| `generatorAutoApply` | `generator_auto_apply` | The generator applies a parameter change right away (off by default). |
 | `polymeter`, `maxClipLengthInBeats` | `polymeter`, `max_clip_length_in_beats` | Polymeter, and the clip's length at most (always set with polymeter: 64 bars by default). |
 | `cycleLengthInBeats`, `polymeterLengthInBeats` | `cycle_length_in_beats`, `polymeter_length_in_beats` | Polymeter, read-only: when the rows line up again, and the length it loops at. |
 | `frozenAudioFile`, `frozenBpm` | `frozen_audio_file`, `frozen_bpm` | Frozen clips: their audio, and the tempo when they were frozen. |

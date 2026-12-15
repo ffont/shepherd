@@ -312,6 +312,7 @@ DECLARE_ID (stepRows)
 DECLARE_ID (stepBaseNote)
 DECLARE_ID (stepSize)
 DECLARE_ID (stepDrumNames)
+DECLARE_ID (generatorAutoApply)      // The clip editor's generator makes a new sequence as soon as a parameter changes
 DECLARE_ID (polymeter)               // On: each row loops at its length (STEP_ROW_LENGTH children, else clipLengthInBeats)
 DECLARE_ID (maxClipLengthInBeats)    // Polymeter: the clip's length is the cycle cropped to this (none: 64 bars)
 DECLARE_ID (cycleLengthInBeats)      // Read-only: polymeter, when all rows line up again (LCM of the row lengths)

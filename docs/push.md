@@ -352,9 +352,22 @@ clip's length again and **Clear row** removes its notes.
 ### Generate
 
 **Generate** opens the generator and keeps the clip notes visible below the encoders. Choose an algorithm and
-length. For Rnd or Rnd+, set **Density**, and for Rnd+ also set the maximum note duration. In Steps mode the
-**Pattern** algorithm offers named drum patterns. Turn the Pattern encoder or open the **Patterns** list. Press
-**Generate** to replace the sequence and see the result immediately. **Back** returns to the clip.
+length. The other encoders set the algorithm's parameters:
+
+- **Rnd** and **Rnd+**: random notes, by **Density** (Rnd+ also has a maximum note duration).
+- **Melody**, **Arpeggio**, **Chords** and **Bassline**: notes in a key, over a chord progression with one chord per
+  bar. **Root** sets the key and the octave, **Scale** the scale (as the pads' scales) and **Chords** the progression,
+  written as degrees of the scale (1 5 6 4 is I V vi IV in a major key). Melody moves mostly by steps and lands on the
+  chords' notes on the beats; Arpeggio plays the chords over two octaves at a **Rate**, up, down, up and down, random
+  or broken; Chords holds them, plays them in halves or as offbeat stabs; Bassline plays their roots with fifths,
+  octaves and notes that lead to the next chord. **Sevenths** adds the seventh to the chords.
+- In Steps mode, **Pattern** offers named drum patterns: classic four-sound grooves, and full-kit patterns of two
+  bars, with accents, ghost notes and fills, that use the 16 pads of a drum kit (36 to 51, as Macro Drums), such as
+  Rock with a tom fill, Samba, Songo, Afrobeat, Jungle and Electro (all 16 pads). Turn the Pattern encoder or open the
+  **Patterns** list. **Euclidean** spreads each row's hits evenly over its steps, rotated, on up to 8 rows.
+
+Press **Generate** to replace the sequence and see the result immediately. With **Auto apply** on (a setting of
+the clip, off by default), any change of the algorithm or a parameter generates a new sequence right away. **Back** returns to the clip.
 
 <img src="push/generator.png" width="720"/>
 

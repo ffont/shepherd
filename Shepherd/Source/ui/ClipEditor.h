@@ -17,7 +17,9 @@
     - Note (Push 2 knobs, when a note is selected): note, start, duration,
       micro time, chance, velocity.
     - Generator ("Generate" button): a panel below it with the algorithm (Rnd,
-      Rnd+), its parameters and a Generate button that replaces the sequence
+      Rnd+, Melody, Arpeggio, Chords and Bassline in a key and scale over a chord
+      progression, see ClipGenerators.h; Pattern and Euclidean in the step
+      sequencer), its parameters and a Generate button that replaces the sequence
       with a new one (again and again while the panel is open). The Push 2
       shows them on its knobs (tap the first knob to generate).
 
@@ -134,10 +136,15 @@ public:
     std::function<float (int track)> getInputLevel;  // The record input's peak since the last call
     std::function<std::vector<std::pair<juce::Range<double>, float>> (int track, int scene)> getRecordedPeaks;
     int getTrack() const { return track; }
-    /** Debug: shows the generator panel (Rnd+) and generates a number of times. */
-    void debugGenerate (int times)
+    /** Debug: shows the generator panel (Rnd+, Pattern in the step sequencer, or the algorithm named, with the pattern
+        given) and generates a number of times. */
+    void debugGenerate (int times, const juce::String& algorithmToUse = {}, int pattern = 0)
     {
         algorithm = stepsMode() ? 2 : 1;
+        for (int i = 0; i < 8; ++i)
+            if (algorithmName (i).equalsIgnoreCase (algorithmToUse))
+                algorithm = i;
+        patternIndex = pattern;
         setGeneratorShown (true);
         for (int i = 0; i < times; ++i)
         {
@@ -232,7 +239,8 @@ private:
     public:
         explicit GeneratorPanel (ClipEditor& ownerToUse);
         void refresh();      // The values and the parameters of the algorithm
-        int getIdealHeight() const;
+        int getIdealHeight (int numColumns) const;
+        int columns = 1;  // Of the parameters
         void paint (juce::Graphics& g) override;
         void resized() override;
     private:
@@ -246,8 +254,9 @@ private:
         };
         std::vector<Row*> visibleRows() const;
         ClipEditor& owner;
-        Row lengthRow, densityRow, maxDurationRow;
-        LedButton algorithmButton, patternButton, generateButton { "Generate" }, closeButton { "Close" };
+        static constexpr int rowHeight = 36;
+        std::array<Row, 7> rows;  // The algorithm's parameters (ClipEditor::generatorParams)
+        LedButton algorithmButton, patternButton, generateButton { "Generate" }, closeButton { "Close" }, autoApplyButton { "Auto apply" };
         juce::Rectangle<int> algorithmTitleArea, patternTitleArea;
     };
     GeneratorPanel generatorPanel { *this };
@@ -576,8 +585,21 @@ private:
     float lastVelocity = 0.8f;
 
     // Generator (as legacy/Push2Controller/modes/generator_algorithms.py)
-    int algorithm = 0;  // 0: Rnd, 1: Rnd+ (piano roll), 2: Pattern (step sequencer)
+    // 0: Rnd, 1: Rnd+, 3: Melody, 4: Arpeggio, 5: Chords, 6: Bassline (piano roll); 0, 2: Pattern, 7: Euclidean (step sequencer)
+    int algorithm = 0;
     int patternIndex = 0;
+    int generatorRoot = 60, generatorScale = 1, generatorProgression = 0, generatorStyle = 0;  // Melody, arpeggio, chords, bassline
+    bool generatorSevenths = false;
+    struct GeneratorParam { juce::String name; std::function<juce::String()> value; std::function<void (int direction)> change; };
+    /** The parameters of the algorithm (after it, and the pattern). */
+    std::vector<GeneratorParam> generatorParams();
+    void generateTonal();
+    /** A generator parameter changed: with the clip's "Auto apply" on, a new sequence right away. */
+    void generatorChanged (bool fromKnob = false);
+    struct CallbackTimer : juce::Timer { std::function<void()> callback; void timerCallback() override { if (callback) callback(); } };
+    CallbackTimer autoApplyTimer;  // Auto apply from the Push knobs: once they stop turning
+    bool generatorAutoApply() const;
+    void generateEuclidean();
     static juce::String algorithmName (int index);
     std::vector<int> availableAlgorithms() const;
     void generatePattern();
@@ -594,7 +616,7 @@ private:
     LedButton pushSelectAllButton { "Select all" }, pushTrimButton { "Trim start" }, pushPlayFromButton { "Play from..." };
     LedButton pushWaveformButton { "Waveform" }, pushWaveformFitButton { "Fit" };
     LedButton noteBackButton { "< Back" };
-    LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" }, pushPatternButton { "Patterns" };  // The generator's panel on the Push
+    LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" }, pushPatternButton { "Patterns" }, pushAutoApplyButton { "Auto apply" };  // The generator's panel on the Push
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows

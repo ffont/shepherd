@@ -5112,11 +5112,13 @@ void ShepherdUI::setUpDebugHooks()
             if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_STEPS", {}) == "1")
                 if (auto* editor = safe->getClipEditor())
                     editor->debugStepsMode();
-            // SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>: opens the generator (Rnd+) and generates n times
+            // SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>: opens the generator (Rnd+) and generates n times;
+            // SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM=<name>[,<pattern>] uses that algorithm (and drum pattern, from 0)
             const int generations = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR", "-1").getIntValue();
             if (generations >= 0)
                 if (auto* editor = safe->getClipEditor())
-                    editor->debugGenerate (generations);
+                    editor->debugGenerate (generations, juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM", {}).upToFirstOccurrenceOf (",", false, false),
+                                           juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM", {}).fromFirstOccurrenceOf (",", false, false).getIntValue());
         });
     const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
     if (trackPanel > 0)

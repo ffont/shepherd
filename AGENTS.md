@@ -29,7 +29,7 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
                            TrackAudioEngine (instruments, effects, audio clips, mixing), Expression (MPE curves),
                            MpeConverter, MusicalContext, Playhead, DeviceDefinitions (the controls of hardware
                            devices), ActionResult, defines_shepherd.h (state IDs, action addresses)
-  Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor, TrackPanel,
+  Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor (ClipGenerators: its generators), TrackPanel,
                            MixerPanel, KeyboardPanel, SetupPanel, PushPages (the Push's menus and pages),
                            FreesoundPanel, DefinitionEditor, AboutPanel,
                            ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
@@ -188,7 +188,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   is how to check UI changes (and to take the screenshots in `docs/app`, at scale 2).
 - `SHEPHERD_DEBUG_PAGE=setup`, `SHEPHERD_DEBUG_MIXER=1`, `SHEPHERD_DEBUG_KEYBOARD=keys|4x4|16x8`: open those.
 - `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` (from 1): the clip editor; `SHEPHERD_DEBUG_EDIT_CLIP_STEPS=1` in step
-  view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times, `SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1|all` selects a note (all: all, moved).
+  view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times (`SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM=<name>[,<pattern>]` with that algorithm), `SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1|all` selects a note (all: all, moved).
 - `SHEPHERD_DEBUG_TRACK_PANEL=<track>`: the track panel; `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>|synth`,
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
   `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).

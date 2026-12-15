@@ -9,6 +9,7 @@
 #include "ClipEditor.h"
 #include "PushPages.h"
 #include "AudioFilePicker.h"
+#include "ClipGenerators.h"
 
 namespace
 {
@@ -104,6 +105,51 @@ namespace
             { "Bossa nova", { { 36, "x..xx..xx..xx..x" }, { 37, "x..x..x...x..x.." }, { 42, "xxxxxxxxxxxxxxxx" } } },
             { "Electro", { { 36, "x.....x...x.x..." }, { 39, "....x.......x..." }, { 42, "x.x.x.x.x.x.x.x." } } },
             { "Shuffle", { { 36, "x.....x.x.....x." }, { 38, "....x.......x..." }, { 42, "x.xx.xx.xx.xx.xx" } } },
+            // Full kits (the 16 pads of a drum rack, 36..51: kick, rim, snare, clap, snare 2, low tom 2, closed hat, low tom,
+            // pedal hat, mid tom 2, open hat, mid tom, high tom 2, crash, high tom, ride); 32 steps: two bars
+            { "Rock, tom fill (kit)", { { 49, "X..............................." }, { 36, "x.......x.x.....x.......x.x....." },
+                                        { 38, "....X.......X.......X..........." }, { 42, "x.x.x.x.x.x.x.x.x.x.x.x........." },
+                                        { 50, "........................xx......" }, { 47, "..........................xx...." },
+                                        { 43, "............................xx.x" }, { 40, "......................xx........" } } },
+            { "Funk, ghost notes (kit)", { { 36, "X.x...x...x..x..X.x...x..x...x.." }, { 38, "....X..o.o..X..o....X..o.o..X.o." },
+                                           { 42, "x.xxx.x.x.xxx.x.x.xxx.x.x.xxx..." }, { 46, "..............................x." },
+                                           { 44, "....x.......x.......x.......x..." }, { 37, "......................x........." } } },
+            { "House, full (kit)", { { 49, "X..............................." }, { 36, "X...x...x...x...X...x...x...x..." },
+                                     { 39, "....x.......x.......x.......x..x" }, { 42, "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x." },
+                                     { 46, "..x...x...x...x...x...x...x...x." }, { 37, "...x..x....x.......x..x....x.x.." },
+                                     { 51, "x...x...x...x...x...x...x...x..." }, { 45, "..............x..............xx." } } },
+            { "Samba (kit)", { { 36, "x..x...xx..x...xx..x...xx..x...x" }, { 43, "...x.......x.......x.......x...." },
+                               { 37, "x.x..x.x..x.x.x.x.x..x.x..x.x.x." }, { 44, "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x." },
+                               { 50, ".x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x" }, { 39, "....x.......x.......x.......x..." },
+                               { 49, "X..............................." } } },
+            { "Songo (afro-cuban kit)", { { 36, "...x..x....x..x....x..x....x..x." }, { 37, "..x..x....x..x....x..x....x..x.." },
+                                          { 38, "....o..o.o..o..x....o..o.o..o..x" }, { 51, "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx" },
+                                          { 44, "....x.......x.......x.......x..." }, { 47, "...........x...............x...." },
+                                          { 43, "..............x...............x." }, { 50, ".......x...............x........" } } },
+            { "Afrobeat (kit)", { { 36, "x...x.....x.x...x...x.....x.x..." }, { 38, "....x..o.o..x.......x..o.o..x..o" },
+                                  { 42, "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx" }, { 46, "..............x...............x." },
+                                  { 47, "...x.......x.......x.......x...." }, { 43, ".........x..............x......." },
+                                  { 37, "x..x..x...x..x..x..x..x...x..x.." } } },
+            { "Jungle (amen kit)", { { 36, "x.x.......xx....x.x.......x....." }, { 38, "....x..o.o..x..o....x..o.o....x." },
+                                     { 40, "...............................x" }, { 51, "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x." },
+                                     { 49, "..........................X....." }, { 42, ".x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x" } } },
+            { "Trap, rolls (kit)", { { 36, "x......x.x........x.....x..x...." }, { 39, "........X...............X......." },
+                                     { 42, "x.x.x.x.xxxxx.x.x.x.x.x.x.xxxxxx" }, { 46, "......x...............x........." },
+                                     { 37, "...........x.......x...........x" }, { 48, "............................x.x." },
+                                     { 45, ".............................x.x" }, { 49, "X..............................." } } },
+            { "Disco, toms (kit)", { { 36, "x...x...x...x...x...x...x...x..." }, { 38, "....x.......x.......x.......x..." },
+                                     { 39, "....x.......x.......x.......x..." }, { 46, "..x...x...x...x...x...x...x...x." },
+                                     { 42, "x...x...x...x...x...x...x...x..." }, { 48, "........................x.x....." },
+                                     { 45, "..........................x.x..." }, { 41, "............................x.x." },
+                                     { 49, "X..............................." } } },
+            { "Electro, 16 pads", { { 36, "x.....x...x.x...x.....x...x..x.." }, { 37, "..x.....x.....x...x.....x....x.." },
+                                    { 38, "....x.......x.......x.......x..." }, { 39, "....x.......x.......x.......x..x" },
+                                    { 40, "...............o...............o" }, { 41, "...........................x...." },
+                                    { 42, "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x." }, { 43, ".........x.................x...." },
+                                    { 44, ".x...x...x...x...x...x...x...x.." }, { 45, "...........x...........x........" },
+                                    { 46, "..............x...............x." }, { 47, "......x...............x........." },
+                                    { 48, "...............x..............x." }, { 49, "X..............................." },
+                                    { 50, "..x............................." }, { 51, "x...x...x...x...x...x...x...x..." } } },
         };
         return patterns;
     }
@@ -170,6 +216,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     noteBackButton.onTap = [this] { goBack(); };
     generatorBackButton.onTap = [this] { goBack(); };
     runGeneratorButton.onTap = [this] { generateSequence(); };
+    pushAutoApplyButton.onTap = [this] { setClipProperty (ShepherdIDs::generatorAutoApply, ! generatorAutoApply()); generatorPanel.refresh(); };
     pushPatternButton.onTap = [this]
     {
         MenuModel menu;
@@ -179,6 +226,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
             {
                 patternIndex = i;
                 generatorPanel.refresh();
+                generatorChanged();
             });
         if (showMenuOnPush)
             showMenuOnPush (menu, true);
@@ -622,12 +670,47 @@ void ClipEditor::showMaxLengthMenu()
 
 juce::String ClipEditor::algorithmName (int index)
 {
-    return index == 0 ? "Rnd" : index == 1 ? "Rnd+" : "Pattern";
+    const char* names[] = { "Rnd", "Rnd+", "Pattern", "Melody", "Arpeggio", "Chords", "Bassline", "Euclidean" };
+    return names[juce::jlimit (0, 7, index)];
 }
 
 std::vector<int> ClipEditor::availableAlgorithms() const
 {
-    return stepsMode() ? std::vector<int> { 0, 2 } : std::vector<int> { 0, 1 };
+    return stepsMode() ? std::vector<int> { 0, 2, 7 } : std::vector<int> { 0, 1, 3, 4, 5, 6 };
+}
+
+std::vector<ClipEditor::GeneratorParam> ClipEditor::generatorParams()
+{
+    std::vector<GeneratorParam> params;
+    params.push_back ({ "Length", [this] { return lengthLabel (generatorLength, meter()); },
+                        [this] (int d) { generatorLength = juce::jlimit (1.0, 32.0, generatorLength + d); } });
+    if (algorithm == 2)
+        return params;  // And the pattern
+    if (algorithm != 5)
+        params.push_back ({ algorithm == 4 ? "Rate" : "Density",
+                            [this] { return algorithm == 4 ? juce::String (generatorDensity > 10 ? "1/32" : generatorDensity > 4 ? "1/16" : "1/8")
+                                                           : juce::String (generatorDensity); },
+                            [this] (int d) { generatorDensity = juce::jlimit (1, 15, generatorDensity + d); } });
+    if (algorithm == 1)
+        params.push_back ({ "Max duration", [this] { return juce::String (generatorMaxDuration, 3) + " beats"; },
+                            [this] (int d) { generatorMaxDuration = juce::jlimit (0.125, 10.0, generatorMaxDuration + 0.125 * d); } });
+    if (algorithm >= 3 && algorithm <= 6)
+    {
+        params.push_back ({ "Root", [this] { return MidiNoteNames::name (generatorRoot); },
+                            [this] (int d) { generatorRoot = juce::jlimit (24, 96, generatorRoot + d); } });
+        params.push_back ({ "Scale", [this] { return PadScales::all()[(size_t) generatorScale].name; },
+                            [this] (int d) { generatorScale = juce::jlimit (0, (int) PadScales::all().size() - 1, generatorScale + d); } });
+        params.push_back ({ "Chords", [this] { return juce::String (ClipGenerators::progressions()[(size_t) generatorProgression].name); },
+                            [this] (int d) { generatorProgression = juce::jlimit (0, (int) ClipGenerators::progressions().size() - 1, generatorProgression + d); } });
+        if (algorithm == 4 || algorithm == 5)
+        {
+            params.push_back ({ "Style", [this] { const auto& names = ClipGenerators::styleNames (algorithm); return names[juce::jlimit (0, names.size() - 1, generatorStyle)]; },
+                                [this] (int d) { generatorStyle = juce::jlimit (0, ClipGenerators::styleNames (algorithm).size() - 1, generatorStyle + d); } });
+            params.push_back ({ "Sevenths", [this] { return juce::String (generatorSevenths ? "On" : "Off"); },
+                                [this] (int) { generatorSevenths = ! generatorSevenths; } });
+        }
+    }
+    return params;
 }
 
 void ClipEditor::setGeneratorShown (bool shown)
@@ -643,26 +726,20 @@ void ClipEditor::setGeneratorShown (bool shown)
 
 ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (ownerToUse)
 {
-    lengthRow.title = "Length";
-    lengthRow.getValue = [this] { return lengthLabel (owner.generatorLength, owner.meter()); };
-    lengthRow.change = [this] (int direction) { owner.generatorLength = juce::jlimit (1.0, 32.0, owner.generatorLength + direction); };
-    densityRow.title = "Density";
-    densityRow.getValue = [this] { return juce::String (owner.generatorDensity); };
-    densityRow.change = [this] (int direction) { owner.generatorDensity = juce::jlimit (1, 15, owner.generatorDensity + direction); };
-    maxDurationRow.title = "Max duration";
-    maxDurationRow.getValue = [this] { return juce::String (owner.generatorMaxDuration, 3) + " beats"; };
-    maxDurationRow.change = [this] (int direction) { owner.generatorMaxDuration = juce::jlimit (0.125, 10.0, owner.generatorMaxDuration + 0.125 * direction); };
-    for (auto* row : { &lengthRow, &densityRow, &maxDurationRow })
+    for (auto& r : rows)
     {
-        row->minus.onTap = [this, row] { row->change (-1); repaint(); };
-        row->plus.onTap = [this, row] { row->change (1); repaint(); };
+        auto* row = &r;
+        row->minus.onTap = [this, row] { if (row->change) row->change (-1); repaint(); owner.generatorChanged(); };
+        row->plus.onTap = [this, row] { if (row->change) row->change (1); repaint(); owner.generatorChanged(); };
         addChildComponent (row->minus);
         addChildComponent (row->plus);
     }
     algorithmButton.onTap = [this]
     {
         juce::PopupMenu menu;
-        const char* names[] = { "Rnd (random notes)", "Rnd+ (random notes, max duration)", "Pattern (classic drum patterns)" };
+        const char* names[] = { "Rnd (random notes)", "Rnd+ (random notes, max duration)", "Pattern (drum patterns)",
+                                "Melody (in the key)", "Arpeggio (chords of the key)", "Chords (progression)",
+                                "Bassline (progression)", "Euclidean (rhythms on each row)" };
         for (int i : owner.availableAlgorithms())
             menu.addItem (names[i], true, owner.algorithm == i, [safe = juce::Component::SafePointer<GeneratorPanel> (this), i]
             {
@@ -671,6 +748,7 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
                 safe->owner.algorithm = i;
                 safe->owner.layoutOverlays();  // Its parameters
                 safe->refresh();
+                safe->owner.generatorChanged();
             });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&algorithmButton));
     };
@@ -684,7 +762,7 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
                     return;
                 safe->owner.patternIndex = i;
                 safe->refresh();
-                safe->owner.generateSequence();  // Hear it
+                safe->owner.generatorChanged();
             });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&patternButton));
     };
@@ -692,26 +770,26 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
     // Generate as many times as wanted: each replaces the sequence with a new one
     generateButton.onTap = [this] { owner.generateSequence(); };
     closeButton.onTap = [this] { owner.setGeneratorShown (false); };
-    for (auto* button : { &algorithmButton, &generateButton, &closeButton })
+    autoApplyButton.onTap = [this] { owner.setClipProperty (ShepherdIDs::generatorAutoApply, ! owner.generatorAutoApply()); refresh(); };
+    for (auto* button : { &algorithmButton, &generateButton, &closeButton, &autoApplyButton })
         addAndMakeVisible (button);
-    refresh();
+    // Refreshed by the editor once it is built (refresh reads the clip)
 }
 
 std::vector<ClipEditor::GeneratorPanel::Row*> ClipEditor::GeneratorPanel::visibleRows() const
 {
     auto* self = const_cast<GeneratorPanel*> (this);
-    if (owner.algorithm == 2)
-        return { &self->lengthRow };  // And the pattern
-    std::vector<Row*> rows { &self->lengthRow, &self->densityRow };
-    if (owner.algorithm == 1)
-        rows.push_back (&self->maxDurationRow);
-    return rows;
+    std::vector<Row*> visible;
+    for (size_t i = 0; i < juce::jmin (rows.size(), owner.generatorParams().size()); ++i)
+        visible.push_back (&self->rows[i]);
+    return visible;
 }
 
-int ClipEditor::GeneratorPanel::getIdealHeight() const
+int ClipEditor::GeneratorPanel::getIdealHeight (int numColumns) const
 {
     // Title, algorithm, the parameters and Generate
-    return 10 + 30 + 42 + (owner.algorithm == 2 ? 42 : 0) + (int) visibleRows().size() * 42 + 8 + 48 + 10;
+    const int numRows = ((int) visibleRows().size() + numColumns - 1) / numColumns;
+    return 10 + 30 + rowHeight + (owner.algorithm == 2 ? rowHeight : 0) + numRows * rowHeight + 8 + 44 + 10;
 }
 
 void ClipEditor::GeneratorPanel::refresh()
@@ -721,12 +799,17 @@ void ClipEditor::GeneratorPanel::refresh()
     patternButton.setVisible (owner.algorithm == 2);
     const auto colour = ShepherdColours::trackColour (owner.track);
     generateButton.setLed (colour.darker (0.3f));
-    const auto rows = visibleRows();
-    for (auto* row : { &lengthRow, &densityRow, &maxDurationRow })
+    autoApplyButton.setLed (owner.generatorAutoApply() ? colour.darker (0.3f) : ShepherdColours::control);
+    const auto params = owner.generatorParams();
+    for (size_t i = 0; i < rows.size(); ++i)
     {
-        const bool visible = std::find (rows.begin(), rows.end(), row) != rows.end();
-        row->minus.setVisible (visible);
-        row->plus.setVisible (visible);
+        auto& row = rows[i];
+        const bool visible = i < params.size();
+        row.title = visible ? params[i].name : juce::String();
+        row.getValue = visible ? params[i].value : nullptr;
+        row.change = visible ? params[i].change : nullptr;
+        row.minus.setVisible (visible);
+        row.plus.setVisible (visible);
     }
     resized();
     repaint();
@@ -737,25 +820,32 @@ void ClipEditor::GeneratorPanel::resized()
     auto b = getLocalBounds().reduced (10);
     auto title = b.removeFromTop (30);
     closeButton.setBounds (title.removeFromRight (64).withSizeKeepingCentre (64, 28));
-    auto algorithmRow = b.removeFromTop (42);
+    title.removeFromRight (6);
+    autoApplyButton.setBounds (title.removeFromRight (96).withSizeKeepingCentre (96, 28));
+    auto algorithmRow = b.removeFromTop (rowHeight);
     algorithmTitleArea = algorithmRow.removeFromLeft (110);
-    algorithmButton.setBounds (algorithmRow.reduced (0, 4));
+    algorithmButton.setBounds (algorithmRow.reduced (0, 3));
     if (owner.algorithm == 2)
     {
-        auto patternRow = b.removeFromTop (42);
+        auto patternRow = b.removeFromTop (rowHeight);
         patternTitleArea = patternRow.removeFromLeft (110);
-        patternButton.setBounds (patternRow.reduced (0, 4));
+        patternButton.setBounds (patternRow.reduced (0, 3));
     }
-    for (auto* row : visibleRows())
+    const auto visible = visibleRows();
+    const int perColumn = ((int) visible.size() + columns - 1) / juce::jmax (1, columns);
+    auto parameters = b.removeFromTop (perColumn * rowHeight);
+    const int columnWidth = (parameters.getWidth() - (columns - 1) * 16) / juce::jmax (1, columns);
+    for (int i = 0; i < (int) visible.size(); ++i)
     {
-        row->area = b.removeFromTop (42);
+        auto* row = visible[(size_t) i];
+        row->area = { parameters.getX() + (i / perColumn) * (columnWidth + 16), parameters.getY() + (i % perColumn) * rowHeight, columnWidth, rowHeight };
         auto controls = row->area;
-        row->plus.setBounds (controls.removeFromRight (40).reduced (0, 4));
+        row->plus.setBounds (controls.removeFromRight (40).reduced (0, 3));
         controls.removeFromRight (4);
-        row->minus.setBounds (controls.removeFromRight (40).reduced (0, 4));
+        row->minus.setBounds (controls.removeFromRight (40).reduced (0, 3));
     }
     b.removeFromTop (8);
-    generateButton.setBounds (b.removeFromTop (48));
+    generateButton.setBounds (b.removeFromTop (44));
 }
 
 void ClipEditor::GeneratorPanel::paint (juce::Graphics& g)
@@ -783,7 +873,7 @@ void ClipEditor::GeneratorPanel::paint (juce::Graphics& g)
         g.drawText (row->title.toUpperCase(), area.removeFromLeft (110), juce::Justification::centredLeft);
         g.setColour (ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
-        g.drawText (row->getValue(), area.reduced (4, 0), juce::Justification::centredRight, true);
+        g.drawText (row->getValue ? row->getValue() : juce::String(), area.reduced (4, 0), juce::Justification::centredRight, true);
     }
 }
 
@@ -831,9 +921,11 @@ void ClipEditor::layoutOverlays()
     const bool generatorShown = mode == Mode::generator;
     if (generatorShown)
     {
-        const int width = 340;
+        // The parameters in two columns if they don't fit in one
+        generatorPanel.columns = generatorPanel.getIdealHeight (1) > area.getHeight() - 8 ? 2 : 1;
+        const int width = juce::jmin (area.getWidth() - 8, 340 * generatorPanel.columns);
         const int x = juce::jlimit (area.getX() + 4, juce::jmax (area.getX() + 4, area.getRight() - width - 4), generateButton.getX());
-        generatorPanel.setBounds (x, area.getY() + 4, width, juce::jmin (generatorPanel.getIdealHeight(), area.getHeight() - 8));
+        generatorPanel.setBounds (x, area.getY() + 4, width, juce::jmin (generatorPanel.getIdealHeight (generatorPanel.columns), area.getHeight() - 8));
     }
     generatorPanel.setVisible (generatorShown);
     const bool audio = audioMode();
@@ -1622,10 +1714,105 @@ void ClipEditor::centreViewOnNotes()
     lowestNote = juce::jlimit (0, juce::jmax (0, 128 - rows), (lowest + highest) / 2 - rows / 2);
 }
 
+bool ClipEditor::generatorAutoApply() const { return (bool) clipState().getProperty (ShepherdIDs::generatorAutoApply, false); }
+
+void ClipEditor::generatorChanged (bool fromKnob)
+{
+    if (! generatorAutoApply())
+        return;
+    if (! fromKnob)
+        return generateSequence();
+    // A knob: once it stops turning (each detent would be a new sequence and an undo step)
+    autoApplyTimer.callback = [this] { autoApplyTimer.stopTimer(); if (mode == Mode::generator) generateSequence(); };
+    autoApplyTimer.startTimer (400);
+}
+
+void ClipEditor::generateTonal()
+{
+    ClipGenerators::Settings settings;
+    settings.length = generatorLength;
+    settings.beatsPerBar = meter();
+    settings.density = generatorDensity;
+    settings.key = generatorRoot % 12;
+    settings.octave = generatorRoot / 12 - 2;
+    settings.scale = generatorScale;
+    settings.progression = generatorProgression;
+    settings.style = juce::jlimit (0, ClipGenerators::styleNames (algorithm).size() - 1, generatorStyle);
+    settings.sevenths = generatorSevenths;
+    juce::Random random;
+    const auto notes = algorithm == 3 ? ClipGenerators::melody (settings, random) : algorithm == 4 ? ClipGenerators::arpeggio (settings, random)
+                     : algorithm == 5 ? ClipGenerators::chords (settings, random) : ClipGenerators::bassline (settings, random);
+    juce::Array<juce::var> events;
+    for (const auto& note : notes)
+    {
+        auto* event = new juce::DynamicObject();
+        event->setProperty ("type", (int) SequenceEventType::note);
+        event->setProperty ("midiNote", juce::jlimit (0, 127, note.midiNote));
+        event->setProperty ("midiVelocity", note.velocity);
+        event->setProperty ("timestamp", note.timestamp);
+        event->setProperty ("duration", note.duration);
+        events.add (juce::var (event));
+    }
+    auto* sequence = new juce::DynamicObject();
+    sequence->setProperty ("clipLength", generatorLength);
+    sequence->setProperty ("sequenceEvents", events);
+    clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, { juce::JSON::toString (juce::var (sequence), true) });
+    selectNote ({});
+    centreViewOnNotes();
+    fitPadsToNotes();
+    if (notify)
+        notify (algorithmName (algorithm) + " in " + MidiNoteNames::pitchClass (generatorRoot) + " " + PadScales::all()[(size_t) generatorScale].name);
+}
+
+void ClipEditor::generateEuclidean()
+{
+    // Each row (from the bottom, up to 8 of them) its hits spread evenly, rotated; more hits higher up and with the density
+    juce::Random random;
+    const int base = stepBaseNote(), numRows = juce::jmin (stepRows(), 8);
+    const double step = stepSize();
+    const int numSteps = juce::jmax (1, (int) std::floor (generatorLength / step));
+    juce::Array<juce::var> events;
+    for (int row = 0; row < numRows; ++row)
+    {
+        if (row > 1 && random.nextInt (15) >= generatorDensity + 3)
+            continue;  // Fewer rows at low densities
+        const int note = base + row;
+        const int rowSteps = polymeter() ? Polymeter::rowSteps (clipState(), note) : 0;
+        const int n = juce::jmin (16, rowSteps > 0 ? rowSteps : numSteps);
+        const double fraction = juce::jlimit (0.05, 0.9, (0.08 + 0.04 * generatorDensity) * (row == 0 ? 0.6 : 1.0) + 0.15 * random.nextDouble());
+        const int hits = juce::jlimit (1, n, juce::roundToInt (n * fraction));
+        const auto pattern = ClipGenerators::euclidean (hits, n, row == 0 ? 0 : random.nextInt (n));
+        for (int s = 0; s < (rowSteps > 0 ? rowSteps : numSteps); ++s)
+        {
+            if (! pattern[(size_t) (s % n)])
+                continue;
+            auto* event = new juce::DynamicObject();
+            event->setProperty ("type", (int) SequenceEventType::note);
+            event->setProperty ("midiNote", note);
+            event->setProperty ("midiVelocity", s % 4 == 0 ? 0.95 : 0.7 + 0.15 * random.nextDouble());
+            event->setProperty ("timestamp", s * step);
+            event->setProperty ("duration", step);
+            events.add (juce::var (event));
+        }
+    }
+    auto* sequence = new juce::DynamicObject();
+    sequence->setProperty ("clipLength", numSteps * step);
+    sequence->setProperty ("sequenceEvents", events);
+    clipAction (ACTION_ADDRESS_CLIP_SET_SEQUENCE, { juce::JSON::toString (juce::var (sequence), true) });
+    selectNote ({});
+    fitPadsToNotes();
+    if (notify)
+        notify ("Generated Euclidean rhythms");
+}
+
 void ClipEditor::generateSequence()
 {
     if (algorithm == 2 && stepsMode())
         return generatePattern();
+    if (algorithm == 7 && stepsMode())
+        return generateEuclidean();
+    if (algorithm >= 3 && algorithm <= 6 && ! stepsMode())
+        return generateTonal();
     // Random notes (Push2Controller's RandomGeneratorAlgorithm and RandomGeneratorAlgorithmPlus); in the step
     // sequencer, a step long, on the steps and the rows
     juce::Random random;
@@ -1693,13 +1880,16 @@ void ClipEditor::generatePattern()
         const int rowSteps = polymeter() ? Polymeter::rowSteps (clipState(), note) : 0;  // Polymeter: the row's length
         for (int s = 0; s < (rowSteps > 0 ? rowSteps : numSteps); ++s)
         {
-            if (hits[s % 16] != 'x')
+            const int patternSteps = (int) std::strlen (hits);
+            const char hit = hits[s % patternSteps];
+            if (hit == '.')
                 continue;
             auto* event = new juce::DynamicObject();
             event->setProperty ("type", (int) SequenceEventType::note);
             event->setProperty ("midiNote", note);
             // Hats softer off the beat
-            event->setProperty ("midiVelocity", hat ? (s % 4 == 0 ? 0.8 : 0.6) : (s % 4 == 0 ? 1.0 : 0.85));
+            // X accented, o a ghost note
+            event->setProperty ("midiVelocity", hit == 'X' ? 1.0 : hit == 'o' ? 0.35 : hat ? (s % 4 == 0 ? 0.8 : 0.6) : (s % 4 == 0 ? 0.95 : 0.8));
             event->setProperty ("timestamp", s * step);
             event->setProperty ("duration", step);
             events.add (juce::var (event));
@@ -2004,7 +2194,10 @@ std::array<LedButton*, 8> ClipEditor::getPushUpperRowButtons (bool shift)
         case PushPanel::none: break;
     }
     if (mode == Mode::generator)
-        return { &generatorBackButton, &runGeneratorButton, algorithm == 2 ? &pushPatternButton : nullptr };
+    {
+        pushAutoApplyButton.setLed (generatorAutoApply() ? ShepherdColours::trackColour (track).darker (0.3f) : ShepherdColours::control);
+        return { &generatorBackButton, &runGeneratorButton, &pushAutoApplyButton, algorithm == 2 ? &pushPatternButton : nullptr };
+    }
     if (audioMode())
         return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, &pushWaveformButton, &copyButton, &pasteButton };
     if (mode == Mode::note)
@@ -2242,14 +2435,12 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
     const auto colour = ShepherdColours::trackColour (track);
     if (mode == Mode::generator)
     {
-        std::array<PushDisplay::KnobInfo, 8> knobs {{
-            { "ALGORITHM", algorithmName (algorithm), colour },
-            { "LENGTH", juce::String (generatorLength, 1) },
-            algorithm == 2 ? PushDisplay::KnobInfo { "PATTERN", drumPatterns()[(size_t) patternIndex].name, colour }
-                           : PushDisplay::KnobInfo { "DENSITY", juce::String (generatorDensity) },
-        }};
-        if (algorithm == 1)
-            knobs[3] = { "MAX DUR", juce::String (generatorMaxDuration, 3) };
+        std::array<PushDisplay::KnobInfo, 8> knobs {{ { "ALGORITHM", algorithmName (algorithm), colour } }};
+        const auto params = generatorParams();
+        for (size_t i = 0; i < params.size() && i < 7; ++i)
+            knobs[i + 1] = { params[i].name.toUpperCase(), params[i].value() };
+        if (algorithm == 2)
+            knobs[2] = { "PATTERN", drumPatterns()[(size_t) patternIndex].name, colour };
         return knobs;
     }
     if (mode == Mode::note)
@@ -2341,17 +2532,25 @@ void ClipEditor::knobIncrement (int knob, int increment)
                 const auto algorithms = availableAlgorithms();
                 auto it = std::find (algorithms.begin(), algorithms.end(), algorithm);
                 algorithm = it == algorithms.end() || it + 1 == algorithms.end() ? algorithms.front() : *(it + 1);
+                layoutOverlays();
+                generatorPanel.refresh();
+                generatorChanged (true);
                 break;
             }
-            case 1: generatorLength = juce::jlimit (1.0, 32.0, generatorLength + increment); break;
-            case 2:
-                if (algorithm == 2)
+            default:
+                if (algorithm == 2 && knob == 2)
+                {
                     patternIndex = juce::jlimit (0, (int) drumPatterns().size() - 1, patternIndex + increment);
+                }
                 else
-                    generatorDensity = juce::jlimit (1, 15, generatorDensity + increment);
+                {
+                    auto params = generatorParams();
+                    if (juce::isPositiveAndBelow (knob - 1, (int) params.size()))
+                        params[(size_t) knob - 1].change (increment > 0 ? 1 : -1);
+                }
+                generatorPanel.refresh();
+                generatorChanged (true);
                 break;
-            case 3: if (algorithm == 1) generatorMaxDuration = juce::jlimit (0.1, 10.0, generatorMaxDuration + 0.125 * increment); break;
-            default: break;
         }
         return;
     }

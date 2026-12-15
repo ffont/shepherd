@@ -27,7 +27,7 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 - **MIDI clips**: record from MIDI controllers or the on-screen keyboard, overdub, quantize, double, undo/redo, copy
   and paste clips and scenes.
 - **Clip editor**: piano roll, step sequencer (with drum rows and polymeter: each row loops at its own length),
-  per-note chance and micro timing, pattern and random generators.
+  per-note chance and micro timing, generators (random notes, melodies, arpeggios, chords and basslines in a key, drum patterns and Euclidean rhythms).
 - **Expression**: MPE input and output, per-note pressure, slide and glide curves, and automation lanes (CCs, pitch
   bend, plugin and effect parameters).
 - **Instruments**: external MIDI devices (with definitions of their controls), plugins (Audio Units on macOS, AUv3 on

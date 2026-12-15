@@ -117,6 +117,7 @@ parameters_data = {
     'stepbasenote': (int, "step_base_note"),
     'steps': (int, "steps"),  # A row's length (STEP_ROW_LENGTH)
     'stepdrumnames': (str, "step_drum_names"),
+    'generatorautoapply': (str, "generator_auto_apply"),
     'steprows': (str, "step_rows"),
     'stepsize': (float, "step_size"),
     'timestamp': (float, "timestamp"),
@@ -1074,7 +1075,7 @@ class Clip(BaseShepherdClass):
 
     def set_property(self, name, value, wait=True):
         """Sets a setting of the clip: the step sequencer's (editorView 'roll' or 'steps', stepRows, stepBaseNote,
-        stepSize in beats, stepDrumNames, polymeter, maxClipLengthInBeats) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
+        stepSize in beats, stepDrumNames, generatorAutoApply, polymeter, maxClipLengthInBeats) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
         semitones, audioStart in seconds, audioBpm, audioFollowTempo)."""
         if isinstance(value, bool):
             value = 1 if value else 0
@@ -1110,6 +1111,11 @@ class Clip(BaseShepherdClass):
     def set_step_drum_names(self, enabled, wait=True):
         """Whether the step sequencer names its rows as General MIDI drums."""
         return self.set_property('stepDrumNames', bool(enabled), wait=wait)
+
+    def set_generator_auto_apply(self, on, wait=True):
+        """Whether the clip editor's generator makes a new sequence as soon as one of its parameters changes (off: only
+        when Generate is pressed)."""
+        return self.set_property('generatorAutoApply', bool(on), wait=wait)
 
     def set_polymeter(self, on, wait=True):
         """Polymeter: each row of the step sequencer loops at its own length (see set_step_row_length), and the clip

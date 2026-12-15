@@ -144,6 +144,7 @@ CLIP_SCENE_SESSION_COMMANDS = [
     (lambda app: app.session.tracks[0].clips[0].set_step_base_note(36), '/clip/setProperty:{};{};stepBaseNote;36'.format(T1, C11)),
     (lambda app: app.session.tracks[0].clips[0].set_step_size(0.25), '/clip/setProperty:{};{};stepSize;0.25'.format(T1, C11)),
     (lambda app: app.session.tracks[0].clips[0].set_step_drum_names(False), '/clip/setProperty:{};{};stepDrumNames;0'.format(T1, C11)),
+    (lambda app: app.session.tracks[0].clips[0].set_generator_auto_apply(True), '/clip/setProperty:{};{};generatorAutoApply;1'.format(T1, C11)),
     (lambda app: app.session.tracks[0].clips[0].set_polymeter(True), '/clip/setProperty:{};{};polymeter;1'.format(T1, C11)),
     (lambda app: app.session.tracks[0].clips[0].set_max_clip_length(32), '/clip/setProperty:{};{};maxClipLengthInBeats;32'.format(T1, C11)),
     (lambda app: app.session.tracks[0].clips[0].set_step_row_length(38, 3), '/clip/setStepRowLength:{};{};38;3'.format(T1, C11)),
