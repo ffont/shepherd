@@ -69,6 +69,12 @@ namespace TrackAudioIDs
 
 
 /** A parameter of a built-in effect. */
+/** The modulators' sizes (the rest is in Modulators.h). */
+namespace Modulators
+{
+    constexpr int numSlots = 4, maxParameters = 40;
+}
+
 struct EffectParameterSpec
 {
     juce::String id, name, suffix;
@@ -256,7 +262,7 @@ public:
     void setControllerValue (int trackIndex, const juce::String& controller, float normalisedValue);
 
     /** The track's modulators (Modulators.h): 4 slots (0..3 here, "1" to "4" in actions and controllers), each
-        empty or an LFO, an envelope or steps (Modulators::Type). Their types, parameters (in their own ranges, e.g. Hz)
+        empty or a type of Modulators::Type (LFO, envelope, steps, random, notes, audio follower). Their types, parameters (in their own ranges, e.g. Hz)
         and targets are kept in the TRACK_AUDIO property "modulators", JSON: {"1": {"type": "lfo", "rate": 5,
         "targets": {"fx:<uuid>:cutoff": 0.4, "param:3": -0.2}}, "3": {...}} (missing values: the defaults). A
         target's depth is -1..1 of the parameter's range. Changing a slot's type keeps its targets; "none" empties it. */
@@ -265,6 +271,8 @@ public:
     int getFirstEmptyModulatorSlot (int trackIndex);  // -1 if all 4 are used
     ActionResult setModulatorParameter (int trackIndex, int slot, const juce::String& parameter, float value);
     float getModulatorParameter (int trackIndex, int slot, const juce::String& parameter);
+    /** All of a slot's parameters (Modulators::getParameters order). */
+    std::array<float, Modulators::maxParameters> getModulatorValues (int trackIndex, int slot);
     ActionResult setModulation (int trackIndex, int slot, const juce::String& controller, float depth);
     ActionResult removeModulation (int trackIndex, int slot, const juce::String& controller);
     /** A modulator's targets (controllers) and their depths, in the order they were added. */

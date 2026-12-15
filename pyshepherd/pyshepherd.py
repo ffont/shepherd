@@ -838,7 +838,8 @@ class Track(BaseShepherdClass):
         return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')
 
     def set_modulator_type(self, slot, modulator_type, wait=True):
-        """Sets the type of one of the track's 4 modulator slots (1 to 4): 'lfo', 'envelope', 'steps', or 'none' to
+        """Sets the type of one of the track's 4 modulator slots (1 to 4): 'lfo', 'envelope', 'steps', 'random', 'notes', 'audio' (audio
+        follower), or 'none' to
         clear it (its targets go back to their own values). Another type starts from its defaults and keeps the
         slot's targets."""
         return self._track_action('/track/setModulatorType', [slot, modulator_type], wait=wait)
@@ -851,8 +852,17 @@ class Track(BaseShepherdClass):
         'fade' (0..4000 ms, in after each note) and 'polarity' (0 bipolar, 1 unipolar).
         Envelope (started by the track's notes): 'attack', 'decay', 'release' (ms), 'sustain' (0..100 %) and
         'mode' (0 retrigger, 1 legato).
-        Steps: 'steps' (1..16), 'rate' (as an LFO's), 'mode' (0 free: on the beat, 1 from each note), 'glide'
-        (0..100 % of a step), 'polarity' (0 bipolar, 1 unipolar) and the values 'step1'..'step16' (0..100 %)."""
+        Steps: 'steps' (1..16), 'rate' (as an LFO's), 'mode' (0 free: on the beat, 1 from each note), 'order'
+        (0 forward, 1 backward, 2 ping-pong, 3 random), 'glide' (0..100 % of a step, from the value before),
+        'polarity' (0 bipolar, 1 unipolar), the values 'step1'..'step16' (0..100 %) and their chances
+        'chance1'..'chance16' (0..100 %; a step that doesn't play keeps the value before it).
+        Random: 'sync', 'rate', 'hz' (as an LFO's), 'smooth' (0..100 % of a step), 'loop' (0 off, 1 1 bar, 2 2 bars,
+        3 4 bars, 4 8 bars: the same values repeat, with tempo sync), 'seed' (0..99) and 'polarity'.
+        Notes: 'source' (0 velocity, 1 pitch, 2 notes held, 8 is all), 'low' and 'high' (MIDI notes: the pitch
+        range), 'smooth' (0..2000 ms), 'after' (0 hold the value after the notes end, 1 back to 0) and 'polarity'.
+        Audio follower (always unipolar): 'algorithm' (0 envelope), 'track' (0 this track, or a track number:
+        the one followed, after its effects), 'attack' (0.1..500 ms), 'release' (1..2000 ms) and 'gain'
+        (-24..24 dB; 0 at -48 dB, 1 at 0 dB)."""
         return self._track_action('/track/setModulatorParameter', [slot, parameter, value], wait=wait)
 
     def set_modulation(self, slot, controller, depth, wait=True):
@@ -1445,7 +1455,7 @@ class TrackAudio(BaseShepherdClass):
         return json.loads(text) if text else {}
 
     def get_modulator_type(self, slot) -> str:
-        """The type of a slot (1 to 4): 'lfo', 'envelope', 'steps', or 'none'."""
+        """The type of a slot (1 to 4): 'lfo', 'envelope', 'steps', 'random', 'notes', 'audio', or 'none'."""
         return self.get_modulators().get(str(slot), {}).get('type', 'none')
 
     def get_modulations(self, slot) -> dict:

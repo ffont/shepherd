@@ -780,6 +780,7 @@ struct TrackAudioEngine::TrackRender
     std::atomic<bool> mute { false }, solo { false };
     juce::SmoothedValue<float> smoothedLeft { 1.0f }, smoothedRight { 1.0f };  // Gain, pan and mute of each channel
     std::atomic<float> peakLeft { 0.0f }, peakRight { 0.0f };
+    std::atomic<float> followLevel { 0.0f };  // RMS of its last block after its effects (audio followers)
 
     // MIDI effects (audio thread): the notes playing after them, stopped when the chain changes
     juce::uint64 midiChainSignature = 0;
@@ -1178,6 +1179,9 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         if (track->tap != nullptr && numSamples <= track->tap->getNumSamples())
             for (int c = 0; c < 2; ++c)
                 track->tap->copyFrom (c, 0, trackBuffer, c, 0, numSamples);
+
+        // Its level after the effects (before the gain), for the audio followers
+        track->followLevel.store (juce::jmax (trackBuffer.getRMSLevel (0, 0, numSamples), trackBuffer.getRMSLevel (1, 0, numSamples)));
 
         // Gain, pan (balance), mute and solo, level and mix
         const bool audible = ! track->mute.load() && (! anySolo || track->solo.load());
@@ -3136,11 +3140,10 @@ TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackI
             if (spec.id == parts[2])
             {
                 fromSpec (spec, getModulatorParameter (trackIndex, slot, spec.id));
+                if (const auto text = Modulators::valueText (spec, getModulatorParameter (trackIndex, slot, spec.id)); text.isNotEmpty())
+                    info.valueText = text;
                 if (Modulators::isInteger (spec))
-                {
-                    info.valueText = juce::String (juce::roundToInt (getModulatorParameter (trackIndex, slot, spec.id)));
                     info.numSteps = juce::roundToInt (spec.maximum - spec.minimum) + 1;
-                }
                 info.name = Modulators::getName (slot, type) + " " + spec.name;
             }
     }
@@ -3617,6 +3620,15 @@ int TrackAudioEngine::getModulatorType (int trackIndex, int slot)
     return Modulators::typeIndex (getSlotJson (getModulatorsJson (trackIndex), slot)["type"].toString());
 }
 
+std::array<float, Modulators::maxParameters> TrackAudioEngine::getModulatorValues (int trackIndex, int slot)
+{
+    std::array<float, Modulators::maxParameters> values {};
+    const auto specs = Modulators::getParameters (getModulatorType (trackIndex, slot));
+    for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+        values[(size_t) i] = getModulatorParameter (trackIndex, slot, specs[(size_t) i].id);
+    return values;
+}
+
 int TrackAudioEngine::getFirstEmptyModulatorSlot (int trackIndex)
 {
     for (int slot = 0; slot < Modulators::numSlots; ++slot)
@@ -3675,7 +3687,7 @@ ActionResult TrackAudioEngine::setModulatorType (int trackIndex, int slot, const
         return ActionResult::fail ("No modulator slot " + juce::String (slot + 1) + " (1 to " + juce::String (Modulators::numSlots) + ")");
     const int typeIndex = Modulators::typeIndex (type);
     if (typeIndex < 0 && type != "none" && type.isNotEmpty())
-        return ActionResult::fail ("Unknown modulator type: " + type + " (lfo, envelope, steps or none)");
+        return ActionResult::fail ("Unknown modulator type: " + type + " (" + Modulators::types().joinIntoString (", ") + " or none)");
     auto json = getModulatorsJson (trackIndex).clone();
     if (typeIndex < 0)
     {
@@ -3832,10 +3844,7 @@ TrackAudioEngine::ModulationInfo TrackAudioEngine::getModulationInfo (int trackI
         {
             if (target != controller || depth == 0.0f)
                 continue;
-            std::array<float, Modulators::maxParameters> p {};
-            p[Modulators::lfoPolarity] = getModulatorParameter (trackIndex, slot, "polarity");
-            p[Modulators::stepsPolarity] = p[Modulators::lfoPolarity];
-            const auto range = Modulators::outputRange (Modulators::isUnipolar (type, p));
+            const auto range = Modulators::outputRange (Modulators::isUnipolar (type, getModulatorValues (trackIndex, slot)));
             low += juce::jmin (depth * range.getStart(), depth * range.getEnd());
             high += juce::jmax (depth * range.getStart(), depth * range.getEnd());
             info.colour = count++ == 0 ? modulatorColour (slot) : juce::Colours::white;
@@ -4022,7 +4031,7 @@ void TrackAudioEngine::updateModulationBases()
 void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& midi, const MidiEffectContext& context)
 {
     // Audio thread: the notes (after the MIDI effects), the modulators' values, then their targets
-    Modulators::NoteInput notes;
+    Modulators::Input notes;
     bool heldBefore = false;
     for (const auto& channel : track.notesHeld)
         heldBefore = heldBefore || channel.any();
@@ -4032,10 +4041,16 @@ void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& 
         if (! message.isNoteOnOrOff() || ! juce::isPositiveAndBelow (message.getChannel() - 1, 16))
             continue;
         track.notesHeld[(size_t) message.getChannel() - 1][(size_t) message.getNoteNumber()] = message.isNoteOn();
-        notes.noteOn = notes.noteOn || message.isNoteOn();
+        if (message.isNoteOn())
+        {
+            notes.noteOn = true;
+            notes.lastNote = message.getNoteNumber();
+            notes.lastVelocity = message.getFloatVelocity();
+        }
     }
     for (const auto& channel : track.notesHeld)
-        notes.held = notes.held || channel.any();
+        notes.numHeld += (int) channel.count();
+    notes.held = notes.numHeld > 0;
     notes.firstNoteOn = notes.noteOn && ! heldBefore;
 
     std::array<float, Modulators::numSlots> values {};
@@ -4051,6 +4066,14 @@ void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& 
         for (int i = 0; i < Modulators::maxParameters; ++i)
             parameters[(size_t) i] = track.modulatorParameters[(size_t) slot][(size_t) i].load();
         auto& runtime = track.modulatorRuntime[(size_t) slot];
+        if (type == Modulators::audio)
+        {
+            // The level of the track followed (its last block): this one (0) or another (1...)
+            const int followed = juce::roundToInt (parameters[Modulators::audioTrack]);
+            const auto* source = followed <= 0 ? &track
+                               : juce::isPositiveAndBelow (followed - 1, (int) renderTracks.size()) ? renderTracks[(size_t) (followed - 1)].get() : nullptr;
+            notes.audioLevel = source != nullptr ? source->followLevel.load() : 0.0f;
+        }
         values[(size_t) slot] = Modulators::advance (type, runtime, parameters, context, currentSampleRate, notes);
         track.modulatorOutput[(size_t) slot] = values[(size_t) slot];
         track.modulatorStep[(size_t) slot] = runtime.step;

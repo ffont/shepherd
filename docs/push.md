@@ -226,13 +226,13 @@ Back from the source selector or the name editor returns to track settings.
 
 ### Modulators
 
-Each track has 4 modulator slots, each empty or an LFO, an envelope (started by the track's notes) or steps (a
-sequence of 1 to 16 values), that move its parameters while it plays. Press **Mod**, first in the chain: the lower row
+Each track has 4 modulator slots, each empty or an LFO, an envelope (started by the track's notes), steps (a
+sequence of 1 to 16 values), random values, the notes' values or an audio follower (the level of a track's audio), that move its parameters while it plays. Press **Mod**, first in the chain: the lower row
 has the 4 slots (in their colours; an empty one is **+**). Press an empty slot to choose its type; press another to
 show it; press the one shown again, or **Type**, to change its type, and **Clear** to empty it. The encoders have the
 slot's pages (Page left / right): its parameters (an LFO's shape, rate, phase, mode, fade and polarity; the envelope's
-attack, decay, sustain, release and mode; the steps' number, rate, mode, glide and polarity), with its shape and value,
-then the steps' values (8 a page), then its targets: an encoder for each one's depth (lit from the middle: negative
+attack, decay, sustain, release and mode; the steps' number, rate, mode, order, glide and polarity; and the other types'), with its shape
+and value, then the steps' values and their chances (8 a page), then its targets: an encoder for each one's depth (lit from the middle: negative
 depths move it down). Shift + touch a depth's encoder to remove that target.
 
 To modulate a parameter, hold Shift, touch its encoder and choose **Modulate with** a modulator, or with a new one (in

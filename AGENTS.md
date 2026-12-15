@@ -127,7 +127,7 @@ STATE (settings)
   background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
-- Modulators (`Source/Modulators.h`): each track has 4 slots (`1` to `4`), each empty or an LFO, an envelope or steps;
+- Modulators (`Source/Modulators.h`): each track has 4 slots (`1` to `4`), each empty or an LFO, an envelope, steps, random, notes or an audio follower;
   their types, parameters and targets (controllers, with a depth -1..1; an effect's on/off is `fx:<uuid>:on`) in the
   TRACK_AUDIO property `modulators` (JSON, by slot), set with `/track/setModulatorType`,
   `/track/setModulatorParameter`, `/track/setModulation` and `/track/removeModulation`. They run on the audio thread
@@ -213,7 +213,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
-  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
+  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>[:<type>]]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
   that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
   `deviceui` is track 1's device page (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT`); `SHEPHERD_DEBUG_PUSH_UI=demo|demo-drawn`
   gives every plugin the demo page, `SHEPHERD_DEBUG_PUSH_UI_TEST=knobs|lists|menu|text|confirm` presses some of its

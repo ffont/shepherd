@@ -233,7 +233,7 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     };
     if (action == ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE)
     {
-        if (auto error = need (2, "the slot (1 to 4) and the type (lfo, envelope, steps or none)")) return error;
+        if (auto error = need (2, "the slot (1 to 4) and the type (lfo, envelope, steps, random, notes, audio or none)")) return error;
         if (auto error = badSlot()) return error;
         return setModulatorType (track, modulatorSlot, parameters[2]);
     }

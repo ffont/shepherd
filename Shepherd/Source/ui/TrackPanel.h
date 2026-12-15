@@ -7,10 +7,11 @@
     (tap on its button). From left to right:
 
     - The modulators: a column of 4 slots on the left, each empty or an
-      LFO, an envelope or a step sequence (Modulators.h), drawn as its shape.
+      LFO, an envelope, steps, random values, notes or an audio follower
+      (Modulators.h), drawn as its shape.
       A tap on an empty slot chooses its type, on another opens its card (or
-      closes it): its type, shape, parameters (steps: drawn on the shape) and
-      targets. Long press on a slot: change its type, or clear it.
+      closes it): its type, shape, parameters (steps: their values or their
+      chances drawn on the shape) and targets. Long press on a slot: change its type, or clear it.
     - The source: the external device the track plays (its MIDI output and
       the audio inputs where its audio comes in, its device definition (the
       device's, chosen in Setup > Hardware devices), and knobs for the MIDI CCs of a page of its
@@ -131,6 +132,7 @@ private:
     /** The knobs' modulation arcs (and modulated plugin knobs at their own values), at 30 Hz. */
     void refreshModulation();
     static inline std::map<juce::String, int> openModulators;  // The slot open, by track uuid (while the app runs)
+    static inline bool editingChances = false;  // Steps: a drag edits their chances (not their values)
     class ModulatorSlotButton;
     juce::OwnedArray<ModulatorSlotButton> modulatorSlots;
     static constexpr int modulatorColumnWidth = 58;

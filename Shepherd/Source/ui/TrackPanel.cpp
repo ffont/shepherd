@@ -1673,21 +1673,31 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     cards.insert (0, card);
     card->onTitleTap = [this] { setOpenModulator (-1); };
 
-    // Its type, and close
-    std::vector<LedButton*> typeButtons;
+    // Its type, and Clear; steps: whether a drag edits their values or their chances
+    auto* typeBox = card->add (std::make_unique<juce::ComboBox>());
     for (int t = 0; t < Modulators::types().size(); ++t)
+        typeBox->addItem (Modulators::typeName (t), t + 1);
+    typeBox->setSelectedId (type + 1, juce::dontSendNotification);
+    typeBox->onChange = [this, typeBox, slotText]
     {
-        auto* button = card->add (makeButton (Modulators::shortTypeName (t), [this, slotText, t]
+        const int t = typeBox->getSelectedId() - 1;
+        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), slotText, t]
         {
-            juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), slotText, t]
-            {
-                if (safe != nullptr)
-                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { slotText, Modulators::types()[t] });
-            });
-        }));
-        button->setLed (t == type ? modColour.darker (0.2f) : ShepherdColours::control);
-        button->setLabelColour (t == type ? ShepherdColours::black : ShepherdColours::white);
-        typeButtons.push_back (button);
+            if (safe != nullptr)
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { slotText, Modulators::types()[t] });
+        });
+    };
+    LedButton* chancesButton = nullptr;
+    if (isSteps)
+    {
+        chancesButton = card->add (makeButton (editingChances ? "Chance" : "Values", nullptr));
+        chancesButton->setLed (editingChances ? juce::Colours::white.withAlpha (0.8f) : ShepherdColours::control);
+        chancesButton->setLabelColour (editingChances ? ShepherdColours::black : ShepherdColours::white);
+        chancesButton->onTap = [this]
+        {
+            editingChances = ! editingChances;
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TrackPanel> (this)] { if (safe != nullptr) safe->rebuildCards(); });
+        };
     }
     auto* clear = card->add (makeButton ("Clear", [this, m, slotText]
     {
@@ -1702,11 +1712,13 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     auto* visualization = card->add (std::make_unique<ModulatorVisualization> (modColour));
     if (isSteps)
     {
-        // A drag on the steps sets them
+        // A drag on the steps sets their values or their chances
         visualization->setInterceptsMouseClicks (true, false);
+        visualization->setEditingChances (editingChances);
         visualization->onStep = [this, slotText] (int step, float value)
         {
-            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track, { slotText, "step" + juce::String (step + 1), juce::String (value) });
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track,
+                                       { slotText, (editingChances ? "chance" : "step") + juce::String (step + 1), juce::String (value) });
         };
     }
 
@@ -1718,9 +1730,7 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     std::vector<std::function<void()>> refreshers;
     for (const auto& spec : specs)
     {
-        if (type == Modulators::lfo && ((spec.id == "rate" && ! tempo) || (spec.id == "hz" && tempo)))
-            continue;
-        if (isSteps && spec.id.startsWith ("step") && spec.id != "steps")
+        if (! Modulators::isShownAsControl (type, spec.id, tempo))
             continue;
         const auto controller = "mod:" + slotText + ":" + spec.id;
         const float value = engine.getModulatorParameter (track, m, spec.id);
@@ -1756,7 +1766,10 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
             slider->setDoubleClickReturnValue (true, spec.defaultValue);
             slider->setNumDecimalPlacesToDisplay (Modulators::isInteger (spec) || spec.maximum - spec.minimum > 50.0f ? 0 : 2);
             slider->setTextValueSuffix (spec.suffix);
+            if (Modulators::valueText (spec, spec.minimum).isNotEmpty())  // Notes, tracks...
+                slider->textFromValueFunction = [spec] (double v) { return Modulators::valueText (spec, (float) v); };
             slider->setValue (value, juce::dontSendNotification);
+            slider->updateText();
             slider->onValueChange = [this, slider, slotText, specId = spec.id]
             {
                 engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track, { slotText, specId, juce::String (slider->getValue(), 4) });
@@ -1819,13 +1832,17 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     addTarget->onTap = [this, m, safe = juce::Component::SafePointer<LedButton> (addTarget)] { if (safe != nullptr) showAddModulationMenu (m, safe); };
     addTarget->setEnabled ((int) targets.size() < Modulators::maxTargets);
 
-    card->layout = [typeButtons, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps] (juce::Rectangle<int> b, juce::Rectangle<int> header)
+    card->layout = [typeBox, chancesButton, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps] (juce::Rectangle<int> b, juce::Rectangle<int> header)
     {
-        // The type and Clear at the right of the title
+        // The type and Clear at the right of the title (steps: Values or Chance before them)
         clear->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
-        header.removeFromRight (8);
-        for (int i = (int) typeButtons.size(); --i >= 0;)
-            typeButtons[(size_t) i]->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
+        header.removeFromRight (4);
+        typeBox->setBounds (header.removeFromRight (150).withTrimmedLeft (4));
+        if (chancesButton != nullptr)
+        {
+            header.removeFromRight (4);
+            chancesButton->setBounds (header.removeFromRight (78).withTrimmedLeft (4));
+        }
         // Left: the shape and the parameters (4 columns); right: the targets
         auto right = b.removeFromRight (260);
         b.removeFromRight (10);

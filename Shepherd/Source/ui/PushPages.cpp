@@ -867,18 +867,21 @@ juce::StringArray DevicePage::getControllers()
 
 int DevicePage::numModulatorPages()
 {
-    // Its parameters, its steps (8 a page) and its targets
+    // Its parameters, its steps' values and chances (8 a page) and its targets
     const int type = ui.audioEngine->getModulatorType (track, modulatorSlot);
     if (type == Modulators::none)
         return 1;
     const int steps = juce::roundToInt (ui.audioEngine->getModulatorParameter (track, modulatorSlot, "steps"));
-    return 2 + (type == Modulators::steps ? (steps + 7) / 8 : 0);
+    return 2 + (type == Modulators::steps ? 2 * ((steps + 7) / 8) : 0);
 }
 
 juce::String DevicePage::modulatorPageName (int page)
 {
     const int pages = numModulatorPages();
-    return page == 0 ? "parameters" : page == pages - 1 ? "targets (depth)" : pages > 3 ? "steps " + juce::String ((page - 1) * 8 + 1) + "-" + juce::String ((page - 1) * 8 + 8) : juce::String ("steps");
+    if (page == 0) return "parameters";
+    if (page == pages - 1) return "targets (depth)";
+    const int stepPages = (pages - 2) / 2, n = (page - 1) % stepPages;
+    return juce::String (page - 1 < stepPages ? "steps" : "chances") + (stepPages > 1 ? " " + juce::String (n * 8 + 1) + "-" + juce::String (n * 8 + 8) : juce::String());
 }
 
 juce::StringArray DevicePage::getModulatorControllers()
@@ -900,19 +903,19 @@ juce::StringArray DevicePage::getModulatorControllers()
     }
     if (modulatorPage > 0)
     {
+        // The steps' values, then their chances
         const int steps = juce::roundToInt (ui.audioEngine->getModulatorParameter (track, modulatorSlot, "steps"));
-        for (int i = (modulatorPage - 1) * 8; i < juce::jmin (steps, modulatorPage * 8); ++i)
-            controllers.add (prefix + "step" + juce::String (i + 1));
+        const int stepPages = (pages - 2) / 2, n = (modulatorPage - 1) % stepPages;
+        const juce::String name = modulatorPage - 1 < stepPages ? "step" : "chance";
+        for (int i = n * 8; i < juce::jmin (steps, n * 8 + 8); ++i)
+            controllers.add (prefix + name + juce::String (i + 1));
         return controllers;
     }
     const bool tempo = ui.audioEngine->getModulatorParameter (track, modulatorSlot, "sync") > 0.5f;
     for (const auto& spec : Modulators::getParameters (type))
     {
-        if (type == Modulators::lfo && ((spec.id == "rate" && ! tempo) || (spec.id == "hz" && tempo)))
-            continue;
-        if (type == Modulators::steps && spec.id.startsWith ("step") && spec.id != "steps")
-            continue;
-        controllers.add (prefix + spec.id);
+        if (Modulators::isShownAsControl (type, spec.id, tempo))
+            controllers.add (prefix + spec.id);
     }
     return controllers;
 }
@@ -931,7 +934,7 @@ std::array<PushButtonInfo, 8> DevicePage::getLowerRow()
     {
         const int type = ui.audioEngine->getModulatorType (track, slot);
         const auto colour = TrackAudioEngine::modulatorColour (slot);
-        row[(size_t) slot] = { type == Modulators::none ? "+ " + juce::String (slot + 1) : Modulators::getName (slot, type),
+        row[(size_t) slot] = { type == Modulators::none ? "+ " + juce::String (slot + 1) : Modulators::getName (slot, type, type == Modulators::audio),
                                type == Modulators::none ? ShepherdColours::grayDark : colour, false, slot == modulatorSlot };
         if (type == Modulators::none && slot == modulatorSlot)
             row[(size_t) slot].colour = ShepherdColours::grayLight;
@@ -1562,7 +1565,7 @@ void DevicePage::draw (juce::Graphics& g)
         const int type = ui.audioEngine->getModulatorType (track, m);
         if (type == Modulators::none)
         {
-            text (g, "Modulator " + juce::String (m + 1) + " is empty: press its button below to choose an LFO, an envelope or steps",
+            text (g, "Modulator " + juce::String (m + 1) + " is empty: press its button below to choose its type",
                   { 8.0f, 40.0f, 944.0f, 40.0f }, 16.0f, ShepherdColours::grayLight, juce::Justification::centred);
             return;
         }

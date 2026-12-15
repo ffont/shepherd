@@ -128,8 +128,15 @@ Each track has 4 modulator slots (1 to 4), each empty or a modulator that moves 
 - **LFO**: a shape (sine, triangle, saw up and down, square, random) at a rate that follows the tempo or in Hz, free
   (on the beat) or restarted by each note (or one cycle from each note), with a fade in and a polarity.
 - **Envelope**: attack, decay, sustain and release, started by the track's notes.
-- **Steps**: a sequence of 1 to 16 values (0 to 100 %), a step at each rate (on the beat, or from each note), with a
-  glide to the next one.
+- **Steps**: a sequence of 1 to 16 values (0 to 100 %), a step at each rate (on the beat, or from each note), played
+  forward, backward, ping-pong or in random order, each with a chance (a step that doesn't play keeps the value before
+  it), with a glide from the value before.
+- **Random**: a random value at each step of the rate (tempo or Hz), smoothed into the next; with Loop (1 to 8 bars)
+  the same values repeat (Seed picks another sequence).
+- **Notes**: the velocity or the pitch (between Low and High) of the last note, or how many notes are held (8 is all),
+  smoothed, held after the notes end or back to 0.
+- **Audio follower**: follows the audio of this track or another, after its effects. Its algorithm is Envelope (for
+  now): the level, from -48 dB (0) to 0 dB (1), with attack, release and gain.
 
 Each moves up to 8 parameters, by a depth from -1 to 1 of the parameter's range, around the parameter's own value. Their
 parameters are set in their own units:

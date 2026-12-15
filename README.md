@@ -37,7 +37,7 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
 - **MIDI effects** per track (arpeggiator, harmonizer, chord, scale, note echo, velocity, randomizer) on its clips and
   its input, **effects** (filter, EQ, delay, reverb, drive, compressor and plugins), **modulators** (4 per track:
-  LFOs, envelopes and step sequences that move its parameters and switch its effects), a mixer (with the metronome's volume, and a master EQ and limiter), and freezing clips to
+  LFOs, envelopes, step sequences, random values, note values and audio followers that move its parameters and switch its effects), a mixer (with the metronome's volume, and a master EQ and limiter), and freezing clips to
   audio (stretched when the tempo changes).
 - **Session recording** to WAV files while the session plays: the main mix and, optionally, each track (except
   the silent ones).

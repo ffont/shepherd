@@ -4952,8 +4952,8 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     else if (name.startsWith ("modulators") && audioEngine != nullptr)
     {
         // Track 1 with Macro Oscillator, an arpeggiator and a filter: an LFO on the filter's cutoff and Morph, steps on
-        // the filter's resonance and the arpeggiator's on/off; the modulators shown (modulators:<page>[:<slot>], from 1:
-        // the slot's pages)
+        // the filter's resonance and the arpeggiator's on/off; the modulators shown (modulators:<page>[:<slot>[:<type>]],
+        // from 1: the slot's pages; type: the slot's)
         playBundledSynth (*audioEngine, 0);
         const auto arp = audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { "arpeggiator" }).result.getProperty ("effect", "").toString();
         const auto uuid = audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { "filter" }).result.getProperty ("effect", "").toString();
@@ -4970,6 +4970,8 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
         showPushView (PushView::track);
         currentPushPage()->upperRowPressed (0);  // Mod, Arpeggiator, Macro Oscillator, Filter
         const auto parts = juce::StringArray::fromTokens (name, ":", "");
+        if (parts[3].isNotEmpty())  // modulators:<page>:<slot>:<type>: that slot's type
+            audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, 0, { parts[2], parts[3] });
         if (parts[2].getIntValue() > 1)
             currentPushPage()->lowerRowPressed (parts[2].getIntValue() - 1);
         for (int p = 1; p < parts[1].getIntValue(); ++p)
@@ -5045,7 +5047,7 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
+    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>[:<type>]]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
     //                             opens that Push view or panel (as if asked from the Push) after 1.5 s, for snapshots of
     //                             the Push display (device: Track view of track 1 with Macro Oscillator, a filter and a
     //                             compressor, the filter's controls; source: its source menu; trackmenu: its settings;
