@@ -117,9 +117,6 @@ if(SHEPHERD_CA72)
     if(NOT SHEPHERD_CA72_RUST_TARGET AND CMAKE_CROSSCOMPILING)
         message(FATAL_ERROR "Set SHEPHERD_CA72_RUST_TARGET to the Rust target triple for this build.")
     endif()
-    if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES ";")
-        message(FATAL_ERROR "Build Ladder Synth for one Apple architecture at a time.")
-    endif()
 
     set(ca72_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/ca72")
     set(ca72_target_dir "${CMAKE_CURRENT_BINARY_DIR}/ca72")
@@ -131,20 +128,39 @@ if(SHEPHERD_CA72)
     endif()
     set(ca72_library "${ca72_product_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}shepherd_ca72${CMAKE_STATIC_LIBRARY_SUFFIX}")
     file(GLOB_RECURSE ca72_rust_sources CONFIGURE_DEPENDS "${ca72_source_dir}/src/*.rs")
-    add_custom_command(OUTPUT "${ca72_library}"
-        COMMAND "${SHEPHERD_CARGO}" build --locked --release --manifest-path "${ca72_source_dir}/Cargo.toml"
-            --target-dir "${ca72_target_dir}" ${ca72_target_args}
-        DEPENDS ${ca72_rust_sources} "${ca72_source_dir}/bridge.rs" "${ca72_source_dir}/Cargo.toml" "${ca72_source_dir}/Cargo.lock"
-        VERBATIM)
+    set(ca72_depends ${ca72_rust_sources} "${ca72_source_dir}/bridge.rs" "${ca72_source_dir}/Cargo.toml" "${ca72_source_dir}/Cargo.lock")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES ";")
+        # Universal macOS builds: the library for each architecture (rustup target add x86_64-apple-darwin
+        # aarch64-apple-darwin), joined with lipo
+        set(ca72_library "${ca72_target_dir}/universal/libshepherd_ca72.a")
+        set(ca72_commands)
+        set(ca72_slices)
+        foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+            if(arch STREQUAL "arm64")
+                set(triple aarch64-apple-darwin)
+            else()
+                set(triple ${arch}-apple-darwin)
+            endif()
+            list(APPEND ca72_commands COMMAND "${SHEPHERD_CARGO}" build --locked --release --manifest-path "${ca72_source_dir}/Cargo.toml"
+                --target-dir "${ca72_target_dir}" --target ${triple})
+            list(APPEND ca72_slices "${ca72_target_dir}/${triple}/release/libshepherd_ca72.a")
+        endforeach()
+        add_custom_command(OUTPUT "${ca72_library}" ${ca72_commands}
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${ca72_target_dir}/universal"
+            COMMAND lipo -create ${ca72_slices} -output "${ca72_library}"
+            DEPENDS ${ca72_depends} VERBATIM)
+    else()
+        add_custom_command(OUTPUT "${ca72_library}"
+            COMMAND "${SHEPHERD_CARGO}" build --locked --release --manifest-path "${ca72_source_dir}/Cargo.toml"
+                --target-dir "${ca72_target_dir}" ${ca72_target_args}
+            DEPENDS ${ca72_depends} VERBATIM)
+    endif()
     add_custom_target(ShepherdCa72 DEPENDS "${ca72_library}")
     add_dependencies(Shepherd ShepherdCa72)
     target_link_libraries(Shepherd PRIVATE "${ca72_library}")
     if(WIN32)
         # The system libraries Rust's standard library uses on Windows
         target_link_libraries(Shepherd PRIVATE synchronization ws2_32 userenv bcrypt ntdll advapi32 kernel32)
-    endif()
-    if(WIN32)
-        target_link_libraries(Shepherd PRIVATE ws2_32 userenv bcrypt ntdll)
     endif()
     list(APPEND shepherd_resources 3rdParty/ca72/CA72License.txt 3rdParty/ca72/CA72LibmLicense.txt)
 endif()

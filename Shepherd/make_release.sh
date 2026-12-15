@@ -19,7 +19,8 @@
 # by GitHub on that commit). Builds are Release builds, ad-hoc signed, not notarized: users have to allow them in
 # System Settings > Privacy & Security the first time (or remove the quarantine attribute).
 #
-# Builds are universal (Apple Silicon and Intel, set ARCHITECTURES=arm64 for faster Apple Silicon only builds). The
+# Builds are universal (Apple Silicon and Intel, set ARCHITECTURES=arm64 for faster Apple Silicon only builds); the
+# Ladder Synth's Rust library needs both Rust targets (rustup target add aarch64-apple-darwin x86_64-apple-darwin). The
 # Freesound credentials come from Source/freesound/FreesoundApiKey.h (not committed) or CMAKE_ARGS (e.g.
 # CMAKE_ARGS="-DSHEPHERD_FREESOUND_API_KEY=xxxx"); never put them in a committed file.
 
