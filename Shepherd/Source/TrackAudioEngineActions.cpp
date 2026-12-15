@@ -13,6 +13,7 @@
 */
 
 #include "TrackAudioEngine.h"
+#include "MidiEffects.h"
 #if SHEPHERD_SPECTRAL_STRETCH
 #include "SpectralStretch.h"
 #endif
@@ -339,8 +340,9 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
             finishWhenPluginLoaded ([this, trackUuid, uuid] { return getEffectPluginSlot (sequencer.getTrackIndexWithUUID (trackUuid), uuid); }, result, std::move (onFinished));
             return ActionResult::started();
         }
-        if (! BuiltInEffects::getTypes().contains (type))
-            return ActionResult::fail ("Unknown effect type: " + type + " (" + BuiltInEffects::getTypes().joinIntoString (", ") + " or plugin)");
+        if (! BuiltInEffects::getTypes().contains (type) && ! MidiEffects::isMidiType (type))
+            return ActionResult::fail ("Unknown effect type: " + type + " (" + BuiltInEffects::getTypes().joinIntoString (", ") + ", "
+                                       + MidiEffects::getTypes().joinIntoString (", ") + " or plugin)");
         return ActionResult::ok (ActionResult::object ("effect", addEffect (track, type)));
     }
     if (action == ACTION_ADDRESS_TRACK_REMOVE_EFFECT)

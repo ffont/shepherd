@@ -87,7 +87,7 @@ The track's audio settings. It has no uuid: updates name it by its track's.
 | Property | Python | |
 | --- | --- | --- |
 | `uuid` | | |
-| `effectType` | `effect_type` | `filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity` or `plugin`. |
+| `effectType` | `effect_type` | `filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity`, the MIDI effects (`arpeggiator`, `harmonizer`, `chord`, `scale`, `echo`, `velocity`, `randomizer`) or `plugin`. |
 | `bypassed` | `bypassed` | |
 | `pluginDescription`, `pluginState`, `parameterPage` | | Plugin effects. |
 | `<parameter id>` | | A built-in effect's parameters (e.g. `cutoff`, `mix`). |

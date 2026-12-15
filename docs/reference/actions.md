@@ -172,7 +172,7 @@ All take the track first.
 | `/track/loadPreset` | effect uuid (`""` for the instrument), name | `Track.load_preset`, `AudioEffect.load_preset` |
 | `/track/renamePreset` | effect uuid (`""` for the instrument), name, new name | `Track.rename_preset`, `AudioEffect.rename_preset` |
 | `/track/deletePreset` | effect uuid (`""` for the instrument), name | `Track.delete_preset`, `AudioEffect.delete_preset` |
-| `/track/addEffect` | type (`filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity`, `plugin`), plugin identifier (with `plugin`); result `{"effect": uuid}`; *long* for plugins | `Track.add_effect` |
+| `/track/addEffect` | type (`filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity`; MIDI effects `arpeggiator`, `harmonizer`, `chord`, `scale`, `echo`, `velocity`, `randomizer`; `plugin`), plugin identifier (with `plugin`); result `{"effect": uuid}`; *long* for plugins | `Track.add_effect` |
 | `/track/removeEffect` | effect uuid | `AudioEffect.remove` |
 | `/track/moveEffect` | effect uuid, places (-1: one earlier) | `AudioEffect.move` |
 | `/track/setEffectBypassed` | effect uuid, bool | `AudioEffect.set_bypassed` |

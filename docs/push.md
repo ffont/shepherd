@@ -193,7 +193,8 @@ Shift + a scene button opens scene settings in Session view. The display shows t
 ## Instruments and effects
 
 Press a track button to open **Track** view. The encoders control its macro knobs. The upper row shows the
-instrument and effects, followed by **+ Add effect**. On the main Track page, Page left and right cycle through macro and parameter pages. Audio tracks start on the input and recording page.
+MIDI effects (they play first), the instrument and the effects, followed by **+ Add effect**, whose list starts
+with the MIDI effects (arpeggiator, harmonizer, chord, scale, note echo, velocity, randomizer). On the main Track page, Page left and right cycle through macro and parameter pages. Audio tracks start on the input and recording page.
 
 <img src="push/track.png" width="720"/>
 

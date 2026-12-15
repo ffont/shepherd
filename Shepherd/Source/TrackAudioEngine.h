@@ -111,6 +111,9 @@ public:
     virtual void prepare (double sampleRate, int maximumBlockSize) = 0;
     virtual void process (juce::AudioBuffer<float>& buffer, int numSamples) = 0;
     virtual void reset() {}
+    /** MIDI effects (MidiEffects.h): they process the track's MIDI, not its audio. */
+    virtual bool isMidi() const { return false; }
+    virtual void processMidi (juce::MidiBuffer&, const MidiEffectContext&) {}
 
     /** Parameter values (set on the message thread). */
     void setParameter (int index, float value) { if (juce::isPositiveAndBelow (index, (int) parameters.size())) parameters[(size_t) index].store (value); }
@@ -150,6 +153,8 @@ public:
     /** Renders the tracks and mixes them into the buffer, whose first channels hold the audio input on entry. */
     void process (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numInputChannels);
     void releaseResources();
+    /** Audio thread (from Sequencer::getNextMIDISlice): a track's MIDI through its MIDI effects. */
+    void processTrackMidi (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context);
 
     // Message thread ------------------------------------------------------------------------------------------------
 

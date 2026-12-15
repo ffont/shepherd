@@ -152,6 +152,8 @@ public:
             std::cerr << "GENTEST " << i << ": notes=" << ClipInfo::getNoteEvents (clipState()).size() << " length=" << length() << std::endl;
         }
     }
+    /** Debug: shows the notes the track's MIDI effects play. */
+    void debugShowEffectNotes() { setGeneratorShown (false); showEffectNotes = true; effectNotesSignature.clear(); update(); }
     /** Debug: the step sequencer view. */
     void debugStepsMode()
     {
@@ -619,7 +621,17 @@ private:
     LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" }, pushPatternButton { "Patterns" }, pushAutoApplyButton { "Auto apply" };  // The generator's panel on the Push
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
-    LedButton viewButton { "View" }, stepRowsButton { "Rows" };  // Piano roll / step sequencer; the step sequencer's rows
+    LedButton viewButton { "View" }, stepRowsButton { "Rows" };
+    // The notes the track's MIDI effects play from the clip (outlined over its notes; see MidiEffects::renderOffline)
+    LedButton effectNotesButton { "FX notes" };
+    bool showEffectNotes = false;
+    struct EffectNote { int note = 0; double start = 0.0, length = 0.0; float velocity = 0.0f; };
+    std::vector<EffectNote> effectNotes;
+    juce::String effectNotesSignature;
+    /** The track's MIDI effects that are on, as (type, parameter values). */
+    std::vector<std::pair<juce::String, std::vector<float>>> midiEffectChain() const;
+    /** Computes the effect notes again if the clip or the effects changed. */
+    void updateEffectNotes();  // Piano roll / step sequencer; the step sequencer's rows
     LedButton polymeterButton { "Polymeter" }, maxLengthButton { "Max\nlength" };  // Step sequencer: polymeter
     LedButton expandButton { "Expand", Icon::expand };
     LedButton bpmMultiplierButton { "BPM" };

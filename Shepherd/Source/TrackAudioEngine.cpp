@@ -7,6 +7,7 @@
 */
 
 #include "TrackAudioEngine.h"
+#include "MidiEffects.h"
 #include "BundledInstruments.h"
 #include <new>
 #if SHEPHERD_AIRWINDOWS
@@ -49,6 +50,7 @@ juce::StringArray BuiltInEffects::getTypes()
 
 juce::String BuiltInEffects::getName (const juce::String& type)
 {
+    if (MidiEffects::isMidiType (type)) return MidiEffects::getName (type);
     if (type == "filter") return "Filter";
     if (type == "eq") return "EQ";
     if (type == "delay") return "Delay";
@@ -70,6 +72,8 @@ juce::String BuiltInEffects::getName (const juce::String& type)
 
 std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::String& type)
 {
+    if (MidiEffects::isMidiType (type))
+        return MidiEffects::getParameters (type);
     if (type == "filter")
         return { { "mode", "Mode", "", 0.0f, 2.0f, 0.0f, -1.0f, { "LP", "HP", "BP" } },
                  { "cutoff", "Cutoff", " Hz", 20.0f, 20000.0f, 2000.0f, 1000.0f },
@@ -170,6 +174,8 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
 
 std::vector<BuiltInEffects::Preset> BuiltInEffects::getPresets (const juce::String& type)
 {
+    if (MidiEffects::isMidiType (type))
+        return MidiEffects::getPresets (type);
     std::vector<Preset> presets { { "Default", {} } };
     auto add = [&presets] (const char* name, std::vector<std::pair<juce::String, float>> values) { presets.push_back ({ name, std::move (values) }); };
     if (type == "filter")
@@ -618,6 +624,7 @@ namespace
 
     std::unique_ptr<AudioEffectModule> createBuiltInEffect (const juce::String& type)
     {
+        if (MidiEffects::isMidiType (type)) return MidiEffects::create (type);
         if (type == "filter") return std::make_unique<FilterEffect>();
         if (type == "eq") return std::make_unique<EqEffect>();
         if (type == "delay") return std::make_unique<DelayEffect>();
@@ -730,6 +737,10 @@ struct TrackAudioEngine::TrackRender
     std::atomic<bool> mute { false }, solo { false };
     juce::SmoothedValue<float> smoothedLeft { 1.0f }, smoothedRight { 1.0f };  // Gain, pan and mute of each channel
     std::atomic<float> peakLeft { 0.0f }, peakRight { 0.0f };
+
+    // MIDI effects (audio thread): the notes playing after them, stopped when the chain changes
+    juce::uint64 midiChainSignature = 0;
+    std::array<std::bitset<128>, 16> midiSounding;
 };
 
 //==============================================================================
@@ -748,6 +759,7 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
         rebuild();
     };
     rebuild();
+    sequencer.processMidiEffects = [this] (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context) { processTrackMidi (trackIndex, midi, context); };
     startTimerHz (50);  // Parameter automation (the rest every 5th tick)
     deviceManager.addChangeListener (this);  // The AUDIO_DEVICE node follows the audio device
     updateAudioDeviceNode();
@@ -810,6 +822,10 @@ void TrackAudioEngine::updateRecordingNode()
 TrackAudioEngine::~TrackAudioEngine()
 {
     stopTimer();
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        sequencer.processMidiEffects = nullptr;
+    }
     deviceManager.removeChangeListener (this);
     sequencer.setAudioActionHandler (nullptr);
     for (auto& completion : pendingCompletions)
@@ -906,6 +922,44 @@ void TrackAudioEngine::releaseResources()
             slot.second->instance->releaseResources();
 }
 
+void TrackAudioEngine::processTrackMidi (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context)
+{
+    if (! juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
+        return;
+    auto& track = *renderTracks[(size_t) trackIndex];
+    if (track.useAudio)
+        return;
+    // The chain changed (an effect added, removed, moved, bypassed): the notes its effects play stop, and they start again
+    juce::uint64 signature = 0;
+    for (const auto& effect : track.effects)
+        if (effect.builtIn != nullptr && effect.builtIn->isMidi())
+            signature = signature * 31 + (juce::uint64) (juce::pointer_sized_uint) effect.builtIn.get() * 2 + (effect.builtIn->bypassed ? 1 : 0);
+    if (signature != track.midiChainSignature)
+    {
+        track.midiChainSignature = signature;
+        for (int channel = 0; channel < 16; ++channel)
+            for (int note = 0; note < 128; ++note)
+                if (track.midiSounding[(size_t) channel][(size_t) note])
+                    midi.addEvent (juce::MidiMessage::noteOff (channel + 1, note), 0);
+        for (auto& channel : track.midiSounding)
+            channel.reset();
+        for (const auto& effect : track.effects)
+            if (effect.builtIn != nullptr && effect.builtIn->isMidi())
+                effect.builtIn->reset();
+    }
+    if (signature == 0)
+        return;  // No MIDI effects: nothing to follow
+    for (const auto& effect : track.effects)
+        if (effect.builtIn != nullptr && effect.builtIn->isMidi() && ! effect.builtIn->bypassed)
+            effect.builtIn->processMidi (midi, context);
+    for (const auto metadata : midi)
+    {
+        const auto message = metadata.getMessage();
+        if (message.isNoteOnOrOff() && juce::isPositiveAndBelow (message.getChannel() - 1, 16))
+            track.midiSounding[(size_t) message.getChannel() - 1][(size_t) message.getNoteNumber()] = message.isNoteOn();
+    }
+}
+
 void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSample, int numSamples, int numInputChannels)
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -997,6 +1051,8 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         // Effects
         for (auto& effect : track->effects)
         {
+            if (effect.builtIn != nullptr && effect.builtIn->isMidi())
+                continue;  // Processed in processTrackMidi
             if (effect.builtIn != nullptr)
             {
                 const float rms = juce::jmax (trackBuffer.getRMSLevel (0, 0, numSamples), trackBuffer.getRMSLevel (1, 0, numSamples));
@@ -2950,7 +3006,24 @@ juce::String TrackAudioEngine::addEffect (int trackIndex, const juce::String& ty
         for (const auto& spec : BuiltInEffects::getParameters (type))
             effect.setProperty (spec.id, spec.defaultValue, nullptr);
     }
-    audio.appendChild (effect, nullptr);
+    // MIDI effects after the other MIDI effects, before the audio effects (they play first); the others at the end
+    int position = -1;
+    if (MidiEffects::isMidiType (type))
+    {
+        int firstEffect = -1, afterMidi = -1;
+        for (int i = 0; i < audio.getNumChildren(); ++i)
+        {
+            const auto child = audio.getChild (i);
+            if (! child.hasType (TrackAudioIDs::AUDIO_EFFECT))
+                continue;
+            if (firstEffect < 0)
+                firstEffect = i;
+            if (MidiEffects::isMidiType (child.getProperty (TrackAudioIDs::effectType).toString()))
+                afterMidi = i + 1;
+        }
+        position = afterMidi >= 0 ? afterMidi : firstEffect;
+    }
+    audio.addChild (effect, position, nullptr);
     rebuild();
     return uuid;
 }

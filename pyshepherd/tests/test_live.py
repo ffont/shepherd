@@ -490,6 +490,25 @@ def test_track_mixer_and_effects(connected):
         track.set_source(old_source)
 
 
+def test_midi_effects(connected):
+    track = connected.session.tracks[0]
+    delay = track.add_effect('delay')
+    arpeggiator = track.add_effect('arpeggiator')
+    harmonizer = track.add_effect('harmonizer')
+    try:
+        effects = track.audio.effects
+        # MIDI effects before the audio effects, in the order added
+        assert effects.index(arpeggiator) < effects.index(harmonizer) < effects.index(delay)
+        arpeggiator.set_parameter('mode', 1.0)  # The last choice (Chord)
+        assert float(getattr(arpeggiator, 'mode')) == 5.0
+        harmonizer.set_bypassed(True)
+        assert harmonizer.bypassed is True
+    finally:
+        for effect in (delay, arpeggiator, harmonizer):
+            effect.remove()
+    assert not any(e in track.audio.effects for e in (delay, arpeggiator, harmonizer))
+
+
 def test_read_only_nodes_and_device_errors(connected):
     """Reads what can be chosen; the device actions are only checked with errors (they change the machine's setup)."""
     from pyshepherd import pyshepherd as ps

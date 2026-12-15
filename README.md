@@ -35,7 +35,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
   SoundFont Player).
 - **Audio tracks**: clips that record and play audio (with time stretching and pitch, optionally following the
   tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
-- **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer (with the metronome's volume), and freezing clips to
+- **MIDI effects** per track (arpeggiator, harmonizer, chord, scale, note echo, velocity, randomizer) on its clips and
+  its input, and **effects** (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer (with the metronome's volume), and freezing clips to
   audio (stretched when the tempo changes).
 - **Session recording** to WAV files while the session plays: the main mix and, optionally, each track (except
   the silent ones).

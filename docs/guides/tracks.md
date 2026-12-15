@@ -154,6 +154,32 @@ delay.remove()
 | `srsly2` | `center`, `space`, `level`, `q`, `mix` |
 | `verbity` | `bigness`, `longness`, `darkness`, `wetness` |
 
+### MIDI effects
+
+MIDI effects change the track's notes (its clips' and what is played into it) before its instrument or its MIDI
+device. They are added, moved, bypassed and changed as the other effects, and go before the audio effects. What is
+recorded into clips is what was played, not what the effects made of it.
+
+```python
+arp = track.add_effect('arpeggiator')
+arp.set_parameter('rate', 3 / 6)                     # Choices: 0..1 over them (1/16 of 1/4, 1/8, 1/8T, 1/16...)
+track.add_effect('harmonizer')                       # Thirds of C major, by default
+```
+
+| Effect | Parameters |
+| --- | --- |
+| `arpeggiator` | `rate` (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32, 1/8.), `mode` (up, down, up & down, played, random, chord), `octaves` (1–4), `gate`, `swing`, `latch` |
+| `harmonizer` | `mode` (intervals or scale), `harmony` (3rd, 3rd + 5th, 3rd + 5th + 7th, 5th, 6th, octave, 3rd below), `key`, `scale`, `interval1`, `interval2`, `interval3` (−24 to +24 semitones) |
+| `chord` | `chord` (major, minor, sus2, sus4, dim, aug, 7, maj7, min7, power, octaves), `inversion`, `spread` (close or open), `velocity` (of the added notes) |
+| `scale` | `key`, `scale`, `direction` (nearest, up, down) |
+| `echo` | `time` (as the arpeggiator's rate), `repeats` (1–8), `feedback` (velocity of each repeat), `pitch` (semitones per repeat), `length` |
+| `velocity` | `curve`, `minimum`, `maximum` (1–127), `random` |
+| `randomizer` | `chance` (of playing each note), `pitchChance`, `range` (semitones), `velocity` (random amount) |
+
+The arpeggiator and the note echo follow the tempo (the playhead's position while the transport plays). In the clip
+editor, **FX notes** shows what the track's MIDI effects play from the clip, outlined over its notes (the random
+effects show one of their results).
+
 All ten Airwindows effects are available when Shepherd is built with `SHEPHERD_AIRWINDOWS`.
 The eight additions come from the [Airwindows Starter Kit 2022](https://www.airwindows.com/airwindows-starter-kit-2022/).
 They cover independent track effects for EQ, filtering, console color, dynamics, stereo and reverb.

@@ -28,6 +28,15 @@
 
 
 class Sequencer; // Forward declaration
+
+/** The time of a slice for the MIDI effects (see MidiEffects.h): its start and length in beats (the playhead's while
+    the transport plays, else a clock that keeps going) and in samples. */
+struct MidiEffectContext
+{
+    double beat = 0.0, sliceBeats = 0.0;
+    int numSamples = 0;
+    bool playing = false;
+};
 class DeviceDefinitions;
 
 /** The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/. It listens on
@@ -221,6 +230,12 @@ public:
     /** For the audio engine of the native app (audio thread, holding the engine lock): the MIDI that the track with
         this index rendered in the last slice (nullptr if there is no such track). */
     juce::MidiBuffer* getTrackLastSliceMidiBuffer (int trackIndex);
+    /** Audio thread: processes a track's MIDI of the slice with its MIDI effects (set by TrackAudioEngine; called after
+        the clips and the input played, before the MIDI goes to the output devices and the instruments). */
+    std::function<void (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context)> processMidiEffects;
+private:
+    double freeRunningBeat = 0.0;  // The beats of the MIDI effects while the transport is stopped (audio thread)
+public:
     /** For the audio engine of the native app (audio thread, holding the engine lock): the clip that the track with
         this index played in the last slice (nullptr if none). */
     Clip* getTrackPlayingClip (int trackIndex);

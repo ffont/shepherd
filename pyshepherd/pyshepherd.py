@@ -819,7 +819,10 @@ class Track(BaseShepherdClass):
         """Adds an effect at the end and returns it (None with wait=False): a built-in type ('filter', 'eq', 'delay',
         'reverb', 'drive', 'compressor', 'tape', 'stonefirecomp', 'baxandall', 'capacitor2', 'channel9',
         'debess', 'galactic', 'pressure5', 'srsly2', 'verbity') or 'plugin' with an effect plugin
-        (identifier, plugin dict or name). Waits until a plugin has loaded."""
+        (identifier, plugin dict or name). Waits until a plugin has loaded.
+
+        MIDI effects ('arpeggiator', 'harmonizer', 'chord', 'scale', 'echo', 'velocity', 'randomizer') change the
+        track's notes before its instrument or device; they go after the other MIDI effects, before the audio ones."""
         plugin = plugin if plugin is not None else plugin_identifier
         values = [effect_type] if plugin is None else ['plugin', _plugin_identifier(plugin)]
         return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')

@@ -1907,6 +1907,16 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
         }
     }
     renderPreviewNotes(sliceNumSamples);  // The clip editor's notes (previewNote)
+
+    // The tracks' MIDI effects (on the clips' notes and the input; what is recorded is the input as played)
+    {
+        const bool playing = musicalContext->playheadIsPlaying();
+        const MidiEffectContext context { playing ? musicalContext->getPlayheadPositionInBeats() : freeRunningBeat, sliceLengthInBeats, sliceNumSamples, playing };
+        freeRunningBeat = playing ? 0.0 : freeRunningBeat + sliceLengthInBeats;
+        if (processMidiEffects)
+            for (int t = 0; t < tracks->objects.size(); t++)
+                processMidiEffects(t, *tracks->objects[t]->getLastSliceMidiBuffer(), context);
+    }
     
     // 8) -------------------------------------------------------------------------------------------------
     

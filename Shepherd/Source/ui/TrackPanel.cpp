@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include "../MidiEffects.h"
 #include "BundledInstrumentEditor.h"
 #include "TrackPanel.h"
 #include "FxVisualizations.h"
@@ -819,6 +820,7 @@ void TrackPanel::rebuildCards()
     }
 
     // Effects --------------------------------------------------------------------------------------------------------
+    std::vector<Card*> midiCards;  // Shown before the source (they play before it)
     for (const auto& effect : audio)
     {
         if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
@@ -835,8 +837,10 @@ void TrackPanel::rebuildCards()
             name = slot != nullptr ? slot->description.name : juce::String ("Plugin");
         }
         int width = type == "plugin" ? 230 : type == "eq" ? 400 : juce::jmax (270, 20 + 84 * (int) specs.size());
-        auto* card = cards.add (new Card (name.toUpperCase(), colour, width));
+        auto* card = cards.add (new Card (MidiEffects::isMidiType (type) ? "MIDI: " + name.toUpperCase() : name.toUpperCase(), colour, width));
         card->dimmed = bypassed;
+        if (MidiEffects::isMidiType (type))
+            midiCards.push_back (card);
         auto* left = card->add (makeButton ("<", [this, uuid] { engine.performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, "-1" }); }));
         auto* right = card->add (makeButton (">", [this, uuid] { engine.performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, "1" }); }));
         auto* bypass = card->add (makeButton (bypassed ? "Off" : "On", [this, uuid, bypassed] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { uuid, bypassed ? "0" : "1" }); }));
@@ -1114,6 +1118,9 @@ void TrackPanel::rebuildCards()
         };
     }
 
+    for (int i = 0; i < (int) midiCards.size(); ++i)
+        cards.move (cards.indexOf (midiCards[(size_t) i]), i);
+
     // Add effects ----------------------------------------------------------------------------------------------------
     {
         auto* card = cards.add (new Card ("ADD EFFECT", ShepherdColours::grayDark, 170));
@@ -1134,7 +1141,10 @@ void TrackPanel::rebuildCards()
         auto* list = new EffectList;
         addEffectsViewport->setViewedComponent (list, true);
         std::vector<LedButton*> buttons;
-        for (const auto& type : BuiltInEffects::getTypes())
+        // The MIDI effects first (they play before the instrument), then the audio effects
+        auto types = MidiEffects::getTypes();
+        types.addArray (BuiltInEffects::getTypes());
+        for (const auto& type : types)
             buttons.push_back (list->add (makeButton (BuiltInEffects::getName (type), [this, type]
             {
                 juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]

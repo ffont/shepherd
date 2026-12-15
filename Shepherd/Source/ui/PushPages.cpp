@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include "../MidiEffects.h"
 #include "PushPages.h"
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
@@ -729,6 +730,8 @@ std::vector<DevicePage::Slot> DevicePage::getSlots() const
             slot.name = BuiltInEffects::getName (slot.type);
         slots.push_back (slot);
     }
+    // The MIDI effects first: they play before the source
+    std::stable_partition (slots.begin(), slots.end(), [] (const Slot& slot) { return MidiEffects::isMidiType (slot.type); });
     return slots;
 }
 
@@ -1204,7 +1207,17 @@ bool DevicePage::getButtonColour (int cc, juce::Colour& colour)
 void DevicePage::showAddMenu()
 {
     MenuModel menu;
-    menu.addSectionHeader ("Add an effect to track " + juce::String (track + 1));
+    menu.addSectionHeader ("Add a MIDI effect to track " + juce::String (track + 1));
+    for (const auto& type : MidiEffects::getTypes())
+        menu.addItem (BuiltInEffects::getName (type), [this, type]
+        {
+            const auto uuid = ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type }).result.getProperty ("effect", "").toString();
+            const auto slots = getSlots();
+            for (int i = 0; i < (int) slots.size(); ++i)
+                if (slots[(size_t) i].effectUuid == uuid)
+                    selected = i;
+        });
+    menu.addSectionHeader ("Add an audio effect");
     for (const auto& type : BuiltInEffects::getTypes())
         menu.addItem (BuiltInEffects::getName (type), [this, type]
         {

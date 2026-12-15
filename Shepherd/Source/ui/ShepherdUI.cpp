@@ -6,6 +6,7 @@
   ==============================================================================
 */
 
+#include "../MidiEffects.h"
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
 #include "BundledInstrumentEditor.h"
@@ -4729,7 +4730,11 @@ void ShepherdUI::debugStressStep (juce::Random& random)
             break;
         case 10:
             if (audioEngine != nullptr && random.nextInt (4) == 0)
-                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { BuiltInEffects::getTypes()[random.nextInt (BuiltInEffects::getTypes().size())] });
+            {
+                auto types = BuiltInEffects::getTypes();
+                types.addArray (MidiEffects::getTypes());  // Also MIDI effects
+                audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { types[random.nextInt (types.size())] });
+            }
             break;
         case 11:
             if (audioEngine != nullptr)
@@ -5119,6 +5124,17 @@ void ShepherdUI::setUpDebugHooks()
                 if (auto* editor = safe->getClipEditor())
                     editor->debugGenerate (generations, juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM", {}).upToFirstOccurrenceOf (",", false, false),
                                            juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM", {}).fromFirstOccurrenceOf (",", false, false).getIntValue());
+            // SHEPHERD_DEBUG_EDIT_CLIP_FX_NOTES=<type>,<type>...: adds those MIDI effects to the clip's track (it plays
+            // Macro Oscillator) and shows the notes they play
+            const auto fxNotes = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_EDIT_CLIP_FX_NOTES", {}), ",", "");
+            if (! fxNotes.isEmpty() && safe->audioEngine != nullptr)
+            {
+                playBundledSynth (*safe->audioEngine, editClip[0].getIntValue() - 1);
+                for (const auto& type : fxNotes)
+                    safe->audioEngine->addEffect (editClip[0].getIntValue() - 1, type);
+                if (auto* editor = safe->getClipEditor())
+                    editor->debugShowEffectNotes();
+            }
         });
     const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
     if (trackPanel > 0)
