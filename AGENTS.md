@@ -48,7 +48,8 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
   3rdParty/                JUCE, Simple-WebSocket-Server and asio (submodules), Signalsmith Stretch
   build_ios.sh             iPad build (Xcode project, simulator or device)
   make_release.sh          GitHub release: builds the macOS app here, the workflow adds the Windows and Linux builds
-  linux/, windows/         Linux (also in Docker) and Windows release build scripts
+  linux/, windows/         Linux (also in Docker) and Windows release build scripts; linux/raspberrypi: the headless
+                           setup of a Raspberry Pi (install.sh, systemd service, udev rule; in the Linux zips)
 .github/workflows/         release-builds.yml: the Windows and Linux builds of a release
   Builds/, RaspberryPi/,
   Shepherd.jucer           Legacy (Projucer builds of the old backend)
@@ -72,7 +73,8 @@ open build/Shepherd_artefacts/Debug/Shepherd.app
 TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUILD_DIR sets the build folder)
 ```
 
-CMake options: `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_PUSH_DRIVER` (on for
+CMake options: `SHEPHERD_HEADLESS` (off; Linux: start without a window, the Push as the UI, as `--headless` or
+`SHEPHERD_HEADLESS=1` do; `ShepherdHelpers::headless()`), `SHEPHERD_WS_SERVER` (on; the WebSocket server for pyshepherd), `SHEPHERD_IOS_PUSH_DRIVER` (on for
 device builds, off for the simulator: the Push display's DriverKit extension in `Shepherd.app/SystemExtensions`, signed
 with development profiles; `build_ios.sh` sets it), `SHEPHERD_IOS_INTER_APP_AUDIO` (on; off
 to sign with free accounts or wildcard profiles, without third-party AUv3s), `SHEPHERD_FREESOUND_API_KEY` and

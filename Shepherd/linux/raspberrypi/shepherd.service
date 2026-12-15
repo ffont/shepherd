@@ -1,0 +1,18 @@
+# Shepherd headless at start (installed by install.sh, which fills in the user and the folder)
+[Unit]
+Description=Shepherd (headless, the Push is the UI)
+After=sound.target network.target
+
+[Service]
+Type=simple
+User=@USER@
+Environment=SHEPHERD_HEADLESS=1
+ExecStart=@DIR@/Shepherd --headless
+Restart=on-failure
+RestartSec=3
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+Nice=-10
+
+[Install]
+WantedBy=multi-user.target

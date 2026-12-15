@@ -58,6 +58,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq $(cat Shepherd/linux/dependencies.txt)
 
+      - name: Install Rust (the Ladder Synth's library needs 1.97 or newer)
+        run: rustup update stable && rustup default stable
+
       - name: Build and package
         working-directory: Shepherd
         env:
@@ -98,6 +101,10 @@ jobs:
       - name: Check out the submodules needed by the build
         shell: bash
         run: git submodule update --init --depth 1 Shepherd/3rdParty/JUCE Shepherd/3rdParty/Simple-WebSocket-Server Shepherd/3rdParty/asio
+
+      - name: Install Rust (the Ladder Synth's library needs 1.97 or newer)
+        shell: bash
+        run: rustup update stable && rustup default stable
 
       - name: Build and package
         shell: bash

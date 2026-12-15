@@ -8,6 +8,17 @@
 
 #include <JuceHeader.h>
 #include "MainComponent.h"
+#if JUCE_LINUX
+ #include <csignal>
+#endif
+
+// Headless (Linux): with --headless, SHEPHERD_HEADLESS=1 or a build with -DSHEPHERD_HEADLESS=ON, there is no
+// window: the UI runs without being shown and the Push (always on) is the only way to use it. SIGINT and SIGTERM
+// quit (e.g. systemctl stop).
+#ifndef SHEPHERD_HEADLESS_DEFAULT
+ #define SHEPHERD_HEADLESS_DEFAULT 0
+#endif
+namespace { std::atomic<bool> quitRequested { false }; }
 
 //==============================================================================
 class ShepherdApplication  : public juce::JUCEApplication
@@ -23,8 +34,21 @@ public:
     //==============================================================================
     void initialise (const juce::String& commandLine) override
     {
-        // This method is where you should put your application's initialisation code..
-
+       #if JUCE_LINUX
+        const auto variable = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_HEADLESS", {});
+        ShepherdHelpers::headless() = commandLine.contains ("--headless")
+                                      || (variable.isNotEmpty() ? variable != "0" : SHEPHERD_HEADLESS_DEFAULT);
+        if (ShepherdHelpers::headless())
+        {
+            juce::Logger::writeToLog ("Shepherd: headless (the Push is the UI)");
+            headlessComponent = std::make_unique<MainComponent>();
+            headlessComponent->setSize (1180, 820);  // Laid out as in the window (never shown)
+            std::signal (SIGINT, [] (int) { quitRequested = true; });
+            std::signal (SIGTERM, [] (int) { quitRequested = true; });
+            quitTimer.startTimer (200);
+            return;
+        }
+       #endif
         mainWindow.reset (new MainWindow (getApplicationName()));
     }
 
@@ -32,7 +56,9 @@ public:
     {
         // Add your application's shutdown code here..
 
+        quitTimer.stopTimer();
         mainWindow = nullptr; // (deletes our window)
+        headlessComponent = nullptr;
     }
 
     //==============================================================================
@@ -101,6 +127,11 @@ public:
 
 private:
     std::unique_ptr<MainWindow> mainWindow;
+    std::unique_ptr<MainComponent> headlessComponent;  // Headless: the UI, without a window
+    struct QuitTimer : juce::Timer
+    {
+        void timerCallback() override { if (quitRequested) { stopTimer(); juce::JUCEApplication::getInstance()->systemRequestedQuit(); } }
+    } quitTimer;
 };
 
 //==============================================================================

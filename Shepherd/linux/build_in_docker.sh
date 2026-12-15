@@ -12,6 +12,8 @@ PLATFORM_ARGS=()
 docker run --rm ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} -v "$REPO_DIR":/shepherd -w /shepherd/Shepherd \
     -e CMAKE_ARGS="${CMAKE_ARGS:-}" -e CC=gcc-12 -e CXX=g++-12 ubuntu:22.04 bash -c "
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq && apt-get install -y -qq \$(cat linux/dependencies.txt) > /dev/null
+        apt-get update -qq && apt-get install -y -qq \$(cat linux/dependencies.txt) curl > /dev/null
+        curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal > /dev/null  # Rust: the Ladder Synth's library
+        . \$HOME/.cargo/env
         git config --global --add safe.directory '*' 2>/dev/null || true
         ./linux/build_linux.sh"

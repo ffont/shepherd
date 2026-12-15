@@ -1344,7 +1344,7 @@ void ShepherdUI::update()
 void ShepherdUI::setUpPush()
 {
     // A real Push (Setup > Push), if enabled: its ports are found again when the MIDI devices change
-    pushEnabled = sequencer.getIntPropertyFromSettingsFile ("pushEnabled") == 1;
+    pushEnabled = sequencer.getIntPropertyFromSettingsFile ("pushEnabled") == 1 || ShepherdHelpers::headless();  // (Headless: the only UI)
     // The display: 60 frames per second (a real Push's; the simulator takes 20), rendered here and converted and sent
     // by the transports (only the frames that changed, see Push2Hardware)
     pushFrameTimer.startTimerHz (60);
@@ -2764,6 +2764,11 @@ void ShepherdUI::closeAllPushPages()
 
 void ShepherdUI::setPushEnabled (bool shouldBeEnabled)
 {
+    if (ShepherdHelpers::headless() && ! shouldBeEnabled)
+    {
+        notify ("Headless: the Push stays on");
+        return;
+    }
     pushEnabled = shouldBeEnabled;
     sequencer.setSettingsFileProperty ("pushEnabled", pushEnabled);
     updatePushHardware();

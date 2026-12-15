@@ -207,6 +207,11 @@ endif()
 # The WebSocket server for external controllers (pyshepherd): ws://localhost:<port>/shepherd_coms/, on this machine
 # only, port 8126 or the next free one (shown in About). Off: -DSHEPHERD_WS_SERVER=OFF. It needs the Simple-WebSocket-Server
 # and asio submodules (git submodule update --init), not OpenSSL (see Source/common/WebSocketCrypto.h).
+# Headless (Linux): no window, the Push is the UI (also with --headless or SHEPHERD_HEADLESS=1 at run time). For a
+# Raspberry Pi: see linux/raspberrypi.
+option(SHEPHERD_HEADLESS "Linux: start without a window by default" OFF)
+target_compile_definitions(Shepherd PRIVATE SHEPHERD_HEADLESS_DEFAULT=$<BOOL:${SHEPHERD_HEADLESS}>)
+
 option(SHEPHERD_WS_SERVER "WebSocket server for external controllers such as pyshepherd" ON)
 if(SHEPHERD_WS_SERVER)
     target_include_directories(Shepherd PRIVATE 3rdParty/Simple-WebSocket-Server 3rdParty/asio/asio/include)

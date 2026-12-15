@@ -30,5 +30,6 @@ mkdir -p "$DIST_DIR"
 ZIP="$DIST_DIR/Shepherd-$VERSION-linux-$ARCH.zip"
 rm -f "$ZIP"
 (cd "$(dirname "$APP")" && zip -qry "$ZIP" "$(basename "$APP")" SoundFonts)  # (SoundFonts: the SoundFont Player's)
+zip -qj "$ZIP" "$SCRIPT_DIR"/raspberrypi/*  # Headless setup (a Raspberry Pi: install.sh)
 (cd "$DIST_DIR" && sha256sum "$(basename "$ZIP")" > "Shepherd-$VERSION-linux-$ARCH-SHA256.txt")
 echo "    $(basename "$ZIP")"

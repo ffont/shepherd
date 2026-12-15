@@ -191,9 +191,21 @@ On **Linux**, your user needs access to the Push's USB device, e.g. with a udev 
 SUBSYSTEM=="usb", ATTR{idVendor}=="2982", ATTR{idProduct}=="1967|1969", MODE="0666"
 ```
 
-There is also a **Push 2 simulator** (View > Push 2 Simulator, on macOS), which works with or without a real Push. A
-headless build of the app could also control a Push from a Raspberry Pi, as the earlier versions did. These are
-screenshots of the earlier Python controller with a real Push 2, which the app's Push mode follows:
+There is also a **Push 2 simulator** (View > Push 2 Simulator, on macOS), which works with or without a real Push.
+
+### Headless, on a Raspberry Pi
+
+On Linux, Shepherd can run without a window, with the Push as its only UI: start it with `--headless` (or
+`SHEPHERD_HEADLESS=1`; builds with `-DSHEPHERD_HEADLESS=ON` start like that by default). The Push is then always on,
+and its Setup view chooses the sound card (Audio), the MIDI devices (Devices) and whether other computers can control
+it over the network (About: External devices, for pyshepherd). Ctrl+C or SIGTERM quit.
+
+On a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS, unzip the Linux arm64 build and run its `install.sh`: it
+installs the libraries, the Push's udev rule and real-time priority for audio, and a systemd service that starts
+Shepherd at boot (`journalctl -u shepherd -f` shows its log). The files are in `Shepherd/linux/raspberrypi`. The
+bundled instruments run well on a Pi 5; plugins must be Linux arm64 VST3 or LV2.
+
+These are screenshots of the earlier Python controller with a real Push 2, which the app's Push mode follows:
 
 | | |
 |---|---|
