@@ -192,12 +192,14 @@ private:
 
 
 /** Track view (a track button): the selected track's macro knobs on the encoders (an audio track: what it records
-    and how), its chain in the upper row (the instrument, the effects, then "+ Add effect"). A device's button
-    opens its controls (a plugin: its DeviceUIPage), with Back first: its parameters on the encoders (Page
-    left/right: more; a device's definition: its pages, then the next section's) and the effect's visualization
-    below. Add Device (a Push 3's swap button, Browse): the source (None, Device, Audio); Delete + effect: remove it;
-    Mute + effect: bypass it; Shift + Left/Right: move it; Shift + touch a knob: assign that parameter to a macro
-    knob. */
+    and how), its chain in the upper row ("Mod", the MIDI effects, the source (marked with a keyboard), the audio
+    effects, then "+ Add effect"). A device's button opens its controls (a plugin: its DeviceUIPage), with Back
+    first: its parameters on the encoders (Page left/right: more; a device's definition: its pages, then the next
+    section's) and the effect's visualization below. Mod: the 4 modulator slots on the lower row (an empty one: choose
+    its type; the one shown again: change its type or clear it), the slot's parameters, steps and targets (Page
+    left/right) on the encoders. Add Device (a Push 3's swap button, Browse): the source (None, Device, Audio);
+    Delete + effect: remove it; Mute + effect: bypass it; Shift + effect: assign its on/off to a macro knob or modulate
+    it; Shift + Left/Right: move it; Shift + touch a knob: assign that parameter to a macro knob or modulate it. */
 class DevicePage : public PushPage
 {
 public:
@@ -214,6 +216,10 @@ public:
     bool isAnimating() const override { return true; }  // Levels in the visualizations
     void update() override;
     bool goBack() override;
+    // The modulators selected: their 4 slots on the lower row
+    bool usesLowerRow() const override;
+    std::array<PushButtonInfo, 8> getLowerRow() override;
+    void lowerRowPressed (int index) override;
 
     void showAddMenu();
     static void showSourceMenu (ShepherdUI& ui, int track);
@@ -251,6 +257,14 @@ private:
     int selected = -1;  // The device whose controls are shown (-1: the macro knobs)
     std::array<bool, 8> touchedWithShift {};  // Touched with Shift held, not turned yet (released: assign it)
     std::map<juce::String, int> builtInPages;  // The page shown of the built-in effects with more than 8 parameters
+    // The modulators (the first slot, "Mod"): the slot shown (lower row), and its pages: its parameters, its steps'
+    // values (8 a page) and its targets (their depths)
+    int modulatorSlot = 0, modulatorPage = 0;
+    int numModulatorPages();
+    juce::String modulatorPageName (int page);  // "parameters", "steps", "targets"
+    juce::StringArray getModulatorControllers();
+    void showModulatorTypeMenu (int slot);
+    std::unique_ptr<juce::Component> modulatorView;  // A ModulatorVisualization, drawn on the display
 };
 
 

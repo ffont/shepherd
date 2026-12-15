@@ -988,6 +988,13 @@ Clip* Sequencer::getClipAt (int trackIndex, int clipIndex)
     return track->getClipAt (clipIndex);
 }
 
+int Sequencer::getTrackMidiOutputChannel (int trackIndex)
+{
+    if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
+        return 1;
+    return tracks->objects[trackIndex]->getMidiOutputChannel();
+}
+
 void Sequencer::setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend)
 {
     const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());

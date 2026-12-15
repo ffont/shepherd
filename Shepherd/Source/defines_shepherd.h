@@ -85,6 +85,10 @@
 #define ACTION_ADDRESS_TRACK_DELETE_PRESET "/track/deletePreset"          // Effect uuid ("" for the instrument), name
 #define ACTION_ADDRESS_TRACK_ADD_EFFECT "/track/addEffect"                    // Type, plugin identifier (plugin); result: effect
 #define ACTION_ADDRESS_TRACK_REMOVE_EFFECT "/track/removeEffect"
+#define ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE "/track/setModulatorType"  // Slot (1 to 4), lfo, envelope, steps or none
+#define ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER "/track/setModulatorParameter"  // Slot, parameter id, value
+#define ACTION_ADDRESS_TRACK_SET_MODULATION "/track/setModulation"        // Slot, controller, depth (-1..1): adds or changes a target
+#define ACTION_ADDRESS_TRACK_REMOVE_MODULATION "/track/removeModulation"  // Slot, controller
 #define ACTION_ADDRESS_TRACK_MOVE_EFFECT "/track/moveEffect"                  // Effect uuid, delta
 #define ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED "/track/setEffectBypassed"
 #define ACTION_ADDRESS_TRACK_SET_MASTER_KNOB "/track/setMasterKnob"           // Knob 0..7, controller ("" for none)

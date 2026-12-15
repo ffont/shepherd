@@ -81,6 +81,7 @@ The track's audio settings. It has no uuid: updates name it by its track's.
 | `parameterPage` | `parameter_page` | |
 | `masterKnobs`, `masterKnobNames`, `masterKnobsSource` | `master_knobs`, ... | The 8 knobs' controllers and names, separated by &#124;. |
 | `audioInput`, `audioRecordMode` | `audio_input`, `audio_record_mode` | Audio tracks. |
+| `modulators` | `modulators` | The modulators by slot (`1` to `4`; empty slots are missing): their type, parameters (the ones set) and targets, JSON: `{"1": {"type": "lfo", "rate": 7, "targets": {"fx:<uuid>:cutoff": 0.4}}}` (`TrackAudio.get_modulators`). |
 
 ### AUDIO_EFFECT
 

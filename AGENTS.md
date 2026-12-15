@@ -107,7 +107,7 @@ STATE (settings)
     TRACK
       CLIP > SEQUENCE_EVENT                   type 0 MIDI, 1 note, 2 automation lane
       CLIP > STEP_ROW_LENGTH                  polymeter: a step sequencer row's length (note, steps)
-      TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, effects
+      TRACK_AUDIO (no uuid) > AUDIO_EFFECT    instrument source, gain/pan/mute/solo, master knobs, modulators, effects
   AUDIO_DEVICE, MIDI_PORTS,                   read-only (not saved or undone): what can be chosen, as JSON
   DEVICE_DEFINITIONS, PLUGINS, RECORDING      properties (Sequencer::setInfoNodeProperty), for the UI and API clients
 ```
@@ -127,6 +127,18 @@ STATE (settings)
   background to the clip's tempo once the tempo stays the same for a moment (as audio clips that follow the tempo,
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
+- Modulators (`Source/Modulators.h`): each track has 4 slots (`1` to `4`), each empty or an LFO, an envelope or steps;
+  their types, parameters and targets (controllers, with a depth -1..1; an effect's on/off is `fx:<uuid>:on`) in the
+  TRACK_AUDIO property `modulators` (JSON, by slot), set with `/track/setModulatorType`,
+  `/track/setModulatorParameter`, `/track/setModulation` and `/track/removeModulation`. They run on the audio thread
+  after the MIDI effects (`TrackAudioEngine::processModulators`, from `processTrackMidi`) and never write the state.
+  Built-in effects read the modulated value (`AudioEffectModule::getParameter`; `getBaseParameter` is their own),
+  CCs are added to the track's MIDI, and plugin parameters are set by the message thread (`applyPluginModulation`, at
+  50 Hz as automation: setting them on the audio thread deadlocks with hosted Audio Units). A plugin parameter's own
+  value is kept in its target (`ModTarget::base`): the UI shows it, and knobs, automation and the plugin's interface
+  change it; the plugins' states are saved with their own values. A modulated on/off sets the effect's `modulatedOn`
+  (`isOff()` is what the audio thread follows). The modulators' parameters are controllers too (`mod:1:rate`; a
+  target's depth `mod:1:target:<n>`).
 - Session recording (`Source/SessionRecorder.h`, owned by `TrackAudioEngine`): armed with `/recording/arm`, it records
   each time the transport plays (not counting in) until it stops, the mix after the master bus (EQ, volume and limiter:
   `/session/setMasterEffect`, the SESSION's `masterEffects`; no metronome or preview) and, with `/recording/setMultitrack`, each track after its gain and pan (not saved if completely silent), to 24-bit stereo WAV files in
@@ -195,12 +207,13 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times (`SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM=<name>[,<pattern>]` with that algorithm), `SHEPHERD_DEBUG_EDIT_CLIP_FX_NOTES=<types>` adds MIDI effects and shows the notes played, `SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1|all` selects a note (all: all, moved).
 - `SHEPHERD_DEBUG_TRACK_PANEL=<track>`: the track panel; `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>|synth`,
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
-  `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
+  `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`), `SHEPHERD_DEBUG_TRACK_MODULATOR=<slot>` (its modulator's card; with
+  `SHEPHERD_DEBUG_PUSH_PAGE=modulators`, which sets some up).
 - `SHEPHERD_DEBUG_MENU=clip|track|scene|tempo|record|assign`: a long-press menu or the tempo popup.
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
-  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
+  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
   that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
   `deviceui` is track 1's device page (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT`); `SHEPHERD_DEBUG_PUSH_UI=demo|demo-drawn`
   gives every plugin the demo page, `SHEPHERD_DEBUG_PUSH_UI_TEST=knobs|lists|menu|text|confirm` presses some of its

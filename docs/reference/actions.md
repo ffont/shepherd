@@ -178,6 +178,10 @@ All take the track first.
 | `/track/setEffectBypassed` | effect uuid, bool | `AudioEffect.set_bypassed` |
 | `/track/setMasterKnob` | knob 0..7, controller (`""` for none) | `Track.set_master_knob` |
 | `/track/setMasterKnobName` | knob 0..7, name (`""` for the parameter's) | `Track.set_master_knob_name` |
+| `/track/setModulatorType` | slot (1 to 4), type (`lfo`, `envelope`, `steps`, or `none` to clear it): another type starts from its defaults and keeps the slot's targets | `Track.set_modulator_type` |
+| `/track/setModulatorParameter` | slot, parameter id, value in its units (see [Modulators](../guides/tracks.md#modulators)) | `Track.set_modulator_parameter` |
+| `/track/setModulation` | slot, controller (`param:`, `fx:` or `cc:`; an effect's on/off: `fx:<uuid>:on`), depth -1..1 (of the parameter's range): adds a target (up to 8 a modulator) or changes its depth | `Track.set_modulation` |
+| `/track/removeModulation` | slot, controller | `Track.remove_modulation` |
 | `/track/resetMasterKnobs` | controllers separated by &#124; (none: the first 8 parameters) | `Track.reset_master_knobs` |
 | `/track/setAudioInput` | `""` (the device's), `none`, `1`, `1-2`... (channels from 1), or `track:<uuid>` (audio tracks: another track, after its effects) | `Track.set_audio_input` |
 | `/track/setAudioRecordMode` | `replace` or `overdub` | `Track.set_audio_record_mode` |

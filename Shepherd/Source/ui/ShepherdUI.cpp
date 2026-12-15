@@ -9,6 +9,7 @@
 #include "../MidiEffects.h"
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
+#include "Modulators.h"
 #include "BundledInstrumentEditor.h"
 #include "push/Push2SimulatorWindow.h"
 #include "PadLayouts.h"
@@ -560,6 +561,13 @@ ShepherdUI::ShepherdUI (Sequencer& sequencerToUse, TrackAudioEngine* audioEngine
             deviceDefinitions->sendValue (device, controller.substring (3).getIntValue(), juce::roundToInt (juce::jlimit (0.0f, 1.0f, value) * 127.0f));
             return true;
         };
+        audioEngine->getExternalControllerValue = [this] (int track, const juce::String& controller)
+        {
+            const auto device = deviceDefinitions->getTrackDeviceName (track);
+            if (device.isEmpty() || ! controller.startsWith ("cc:"))
+                return -1.0f;
+            return (float) deviceDefinitions->getValue (device, controller.substring (3).getIntValue()) / 127.0f;
+        };
     }
     setUpPush();
    #if JUCE_MAC
@@ -589,6 +597,7 @@ ShepherdUI::~ShepherdUI()
         audioEngine->getDefaultMasterControllersForTrack = nullptr;
         audioEngine->getMasterKnobsSignatureForTrack = nullptr;
         audioEngine->setExternalController = nullptr;
+        audioEngine->getExternalControllerValue = nullptr;
     }
     floatingPanels.clear();
     pluginWindows.clear();
@@ -4633,7 +4642,7 @@ juce::Image ShepherdUI::createSnapshot (float scale)
 void ShepherdUI::debugStressStep (juce::Random& random)
 {
     const int track = random.nextInt (8), scene = random.nextInt (4);
-    switch (random.nextInt (16))
+    switch (random.nextInt (17))
     {
         case 0:
             if (random.nextBool())
@@ -4779,6 +4788,36 @@ void ShepherdUI::debugStressStep (juce::Random& random)
             break;
         case 13: selectTrack (track); break;
         case 14: if (random.nextInt (150) == 0) sequencer.performAction (ACTION_ADDRESS_SETTINGS_LOAD_SESSION, { "0" }); break;
+        case 15:
+            if (audioEngine != nullptr)
+            {
+                // Modulators: a slot's type, a target (a parameter of the track) added, changed or removed, or a
+                // modulator's parameter
+                const int slot = random.nextInt (Modulators::numSlots);
+                const auto slotText = juce::String (slot + 1);
+                const int type = audioEngine->getModulatorType (track, slot);
+                const auto groups = TrackControllers::getModulatable (*audioEngine, deviceDefinitions, track);
+                const auto targets = audioEngine->getModulations (track, slot);
+                if (type == Modulators::none || random.nextInt (12) == 0)
+                    audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track,
+                                                     { slotText, random.nextInt (5) == 0 ? juce::String ("none") : Modulators::types()[random.nextInt (Modulators::types().size())] });
+                else if (random.nextInt (3) == 0 && ! targets.empty())
+                    audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { slotText, targets[(size_t) random.nextInt ((int) targets.size())].first });
+                else if (random.nextBool() && ! groups.empty())
+                {
+                    const auto& group = groups[(size_t) random.nextInt ((int) groups.size())].second;
+                    if (! group.isEmpty())
+                        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, group[random.nextInt (group.size())], juce::String (random.nextFloat() * 2.0f - 1.0f, 2) });
+                }
+                else
+                {
+                    const auto specs = Modulators::getParameters (type);
+                    const auto& spec = specs[(size_t) random.nextInt ((int) specs.size())];
+                    audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track,
+                                                     { slotText, spec.id, juce::String (spec.minimum + random.nextFloat() * (spec.maximum - spec.minimum), 2) });
+                }
+            }
+            break;
         default: clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, track, scene); break;
     }
 }
@@ -4910,6 +4949,32 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
         showPushView (PushView::track);
         currentPushPage()->upperRowPressed (1);
     }
+    else if (name.startsWith ("modulators") && audioEngine != nullptr)
+    {
+        // Track 1 with Macro Oscillator, an arpeggiator and a filter: an LFO on the filter's cutoff and Morph, steps on
+        // the filter's resonance and the arpeggiator's on/off; the modulators shown (modulators:<page>[:<slot>], from 1:
+        // the slot's pages)
+        playBundledSynth (*audioEngine, 0);
+        const auto arp = audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { "arpeggiator" }).result.getProperty ("effect", "").toString();
+        const auto uuid = audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { "filter" }).result.getProperty ("effect", "").toString();
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, 0, { "1", "lfo" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, 0, { "1", "fx:" + uuid + ":cutoff", "0.4" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, 0, { "1", "param:3", "-0.3" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, 0, { "1", "rate", "7" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, 0, { "2", "envelope" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, 0, { "3", "steps" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, 0, { "3", "fx:" + uuid + ":resonance", "0.5" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, 0, { "3", "fx:" + arp + ":on", "-1" });
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, 0, { "3", "steps", "12" });
+        selectTrack (0);
+        showPushView (PushView::track);
+        currentPushPage()->upperRowPressed (0);  // Mod, Arpeggiator, Macro Oscillator, Filter
+        const auto parts = juce::StringArray::fromTokens (name, ":", "");
+        if (parts[2].getIntValue() > 1)
+            currentPushPage()->lowerRowPressed (parts[2].getIntValue() - 1);
+        for (int p = 1; p < parts[1].getIntValue(); ++p)
+            currentPushPage()->buttonPressed (Push2::pageRight, false);
+    }
     else if ((name == "track" || name == "device") && audioEngine != nullptr)
     {
         // Track 1 with Macro Oscillator, a filter and a compressor; the filter selected (with
@@ -4939,6 +5004,7 @@ void ShepherdUI::setUpDebugHooks()
     //                                  with SHEPHERD_DEBUG_SNAPSHOT_SCALE (default 1) and quits
     //  SHEPHERD_DEBUG_EDIT_CLIP=<t>,<s>  opens the clip editor (track and scene, from 1)
     //  SHEPHERD_DEBUG_TRACK_PANEL=<t>    opens the track panel (track, from 1)
+    //  SHEPHERD_DEBUG_TRACK_MODULATOR=<m>  with it, opens the card of modulator m (from 1)
     //  SHEPHERD_DEBUG_MIXER=1            opens the mixer
     //  SHEPHERD_DEBUG_PUSH_SIMULATOR=1   opens the Push 2 simulator (macOS); with SHEPHERD_DEBUG_SNAPSHOT, the Push 2
     //                                    display is also saved, next to the snapshot (<name>-push2.png)
@@ -4979,7 +5045,7 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
+    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|modulators[:<page>[:<slot>]]|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
     //                             opens that Push view or panel (as if asked from the Push) after 1.5 s, for snapshots of
     //                             the Push display (device: Track view of track 1 with Macro Oscillator, a filter and a
     //                             compressor, the filter's controls; source: its source menu; trackmenu: its settings;
@@ -5139,8 +5205,9 @@ void ShepherdUI::setUpDebugHooks()
             }
         });
     const auto trackPanel = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_PANEL", {}).getIntValue();
-    if (trackPanel > 0)
-        juce::Timer::callAfterDelay (500, [safe = juce::Component::SafePointer<ShepherdUI> (this), trackPanel]
+    if (trackPanel > 0)  // (after the Push's page, with SHEPHERD_DEBUG_TRACK_MODULATOR: it may set the modulators)
+        juce::Timer::callAfterDelay (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_MODULATOR", {}).isNotEmpty() ? 2000 : 500,
+                                     [safe = juce::Component::SafePointer<ShepherdUI> (this), trackPanel]
         {
             if (safe == nullptr)
                 return;
@@ -5174,6 +5241,10 @@ void ShepherdUI::setUpDebugHooks()
             }
             safe->selectTrack (trackPanel - 1);
             safe->openTrackPanel (trackPanel - 1);
+            // SHEPHERD_DEBUG_TRACK_MODULATOR=<slot> (from 1) opens that modulator's card
+            const int modulator = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_MODULATOR", {}).getIntValue();
+            if (auto* panel = dynamic_cast<TrackPanel*> (safe->sheet.get()); panel != nullptr && modulator > 0)
+                panel->debugOpenModulator (modulator - 1);
         });
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_PUSH_SIMULATOR", {}) == "1")
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ShepherdUI> (this)] { if (safe != nullptr) safe->showPushSimulator (true); });

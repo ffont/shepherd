@@ -118,9 +118,56 @@ public:
         g.drawFittedText (sectionName, area.reduced (12, 0), juce::Justification::centredLeft, 1);
     }
 
-    /** Rotary sliders with the "bipolar" property (e.g. pan) fill their arc from the centre (the middle of the range). */
+    /** Rotary sliders with the "bipolar" property (e.g. pan) fill their arc from the centre (the middle of the range).
+        Modulated ones (properties "modMin", "modMax" and "modCurrent", 0..1, and "modColour") have a thin arc outside
+        with the range the modulators move them in, and a dot where they are now. */
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float rotaryStartAngle,
                            float rotaryEndAngle, juce::Slider& slider) override
+    {
+        drawRotarySliderOnly (g, x, y, width, height, sliderPos, rotaryStartAngle, rotaryEndAngle, slider);
+        const auto& properties = slider.getProperties();
+        if (! properties.contains ("modMin"))
+            return;
+        const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (juce::jmin (10.0f, (float) juce::jmin (width, height) * 0.08f));
+        const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f + 3.5f;
+        auto angle = [&] (float value) { return rotaryStartAngle + juce::jlimit (0.0f, 1.0f, value) * (rotaryEndAngle - rotaryStartAngle); };
+        const auto colour = juce::Colour ((juce::uint32) (juce::int64) properties["modColour"]);
+        juce::Path range;
+        range.addCentredArc (bounds.getCentreX(), bounds.getCentreY(), radius, radius, 0.0f,
+                             angle ((float) properties["modMin"]), juce::jmax (angle ((float) properties["modMin"]) + 0.05f, angle ((float) properties["modMax"])), true);
+        g.setColour (colour.withAlpha (0.85f));
+        g.strokePath (range, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const float current = properties["modCurrent"];
+        if (current >= 0.0f)
+        {
+            g.setColour (juce::Colours::white);
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (bounds.getCentre().getPointOnCircumference (radius, angle (current))));
+        }
+    }
+
+    /** Horizontal sliders with the "bipolar" property (a modulation's depth) fill from the centre. */
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float minSliderPos,
+                           float maxSliderPos, juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        if (! (bool) slider.getProperties()["bipolar"] || style != juce::Slider::LinearHorizontal)
+        {
+            juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style, slider);
+            return;
+        }
+        const float trackWidth = 4.0f, centreY = (float) y + (float) height * 0.5f;
+        const float centreX = (float) x + (float) width * 0.5f;
+        g.setColour (slider.findColour (juce::Slider::backgroundColourId));
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) x, centreY - trackWidth * 0.5f, (float) width, trackWidth), 2.0f);
+        g.setColour (slider.findColour (juce::Slider::trackColourId));
+        g.fillRoundedRectangle (juce::Rectangle<float> (juce::jmin (centreX, sliderPos), centreY - trackWidth * 0.5f, std::abs (sliderPos - centreX), trackWidth), 2.0f);
+        g.setColour (slider.findColour (juce::Slider::backgroundColourId).brighter (0.5f));
+        g.fillRect (juce::Rectangle<float> (centreX - 0.5f, centreY - 5.0f, 1.0f, 10.0f));
+        g.setColour (slider.findColour (juce::Slider::thumbColourId));
+        g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ sliderPos, centreY }));
+    }
+
+    void drawRotarySliderOnly (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float rotaryStartAngle,
+                               float rotaryEndAngle, juce::Slider& slider)
     {
         if (! (bool) slider.getProperties()["bipolar"])
         {

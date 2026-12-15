@@ -7,6 +7,7 @@
 */
 
 #include "../MidiEffects.h"
+#include "../Modulators.h"
 #include "PushPages.h"
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
@@ -766,6 +767,11 @@ std::vector<DevicePage::Slot> DevicePage::getSlots() const
     }
     // The MIDI effects first: they play before the source
     std::stable_partition (slots.begin(), slots.end(), [] (const Slot& slot) { return MidiEffects::isMidiType (slot.type); });
+    // Before them, the modulators (with how many are used)
+    int used = 0;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+        used += ui.audioEngine->getModulatorType (track, slot) != Modulators::none ? 1 : 0;
+    slots.insert (slots.begin(), { used > 0 ? "Mod (" + juce::String (used) + ")" : juce::String ("Mod"), {}, "modulators" });
     return slots;
 }
 
@@ -804,6 +810,8 @@ int DevicePage::numPages()
     auto& engine = *ui.audioEngine;
     const auto slots = getSlots();
     const auto& slot = slots[(size_t) selected];
+    if (slot.type == "modulators")
+        return numModulatorPages();
     if (slot.effectUuid.isEmpty())
     {
         const auto source = TrackControllers::sourceOf (engine, track);
@@ -829,6 +837,8 @@ juce::StringArray DevicePage::getControllers()
         return controllers;  // (the macro knobs: see getMacroKnobs)
     const auto slots = getSlots();
     const auto& slot = slots[(size_t) selected];
+    if (slot.type == "modulators")
+        return getModulatorControllers();
     if (slot.effectUuid.isEmpty())
     {
         const auto source = TrackControllers::sourceOf (engine, track);
@@ -853,6 +863,135 @@ juce::StringArray DevicePage::getControllers()
     }
     controllers.removeRange (8, controllers.size());
     return controllers;
+}
+
+int DevicePage::numModulatorPages()
+{
+    // Its parameters, its steps (8 a page) and its targets
+    const int type = ui.audioEngine->getModulatorType (track, modulatorSlot);
+    if (type == Modulators::none)
+        return 1;
+    const int steps = juce::roundToInt (ui.audioEngine->getModulatorParameter (track, modulatorSlot, "steps"));
+    return 2 + (type == Modulators::steps ? (steps + 7) / 8 : 0);
+}
+
+juce::String DevicePage::modulatorPageName (int page)
+{
+    const int pages = numModulatorPages();
+    return page == 0 ? "parameters" : page == pages - 1 ? "targets (depth)" : pages > 3 ? "steps " + juce::String ((page - 1) * 8 + 1) + "-" + juce::String ((page - 1) * 8 + 8) : juce::String ("steps");
+}
+
+juce::StringArray DevicePage::getModulatorControllers()
+{
+    // The slot's parameters (an LFO: its rate or Hz, by Sync), its steps' values, or its targets' depths
+    juce::StringArray controllers;
+    const int type = ui.audioEngine->getModulatorType (track, modulatorSlot);
+    if (type == Modulators::none)
+        return controllers;
+    const int pages = numModulatorPages();
+    modulatorPage = juce::jlimit (0, pages - 1, modulatorPage);
+    const auto prefix = "mod:" + juce::String (modulatorSlot + 1) + ":";
+    if (modulatorPage == pages - 1)
+    {
+        const int count = (int) ui.audioEngine->getModulations (track, modulatorSlot).size();
+        for (int n = 0; n < count; ++n)
+            controllers.add (prefix + "target:" + juce::String (n));
+        return controllers;
+    }
+    if (modulatorPage > 0)
+    {
+        const int steps = juce::roundToInt (ui.audioEngine->getModulatorParameter (track, modulatorSlot, "steps"));
+        for (int i = (modulatorPage - 1) * 8; i < juce::jmin (steps, modulatorPage * 8); ++i)
+            controllers.add (prefix + "step" + juce::String (i + 1));
+        return controllers;
+    }
+    const bool tempo = ui.audioEngine->getModulatorParameter (track, modulatorSlot, "sync") > 0.5f;
+    for (const auto& spec : Modulators::getParameters (type))
+    {
+        if (type == Modulators::lfo && ((spec.id == "rate" && ! tempo) || (spec.id == "hz" && tempo)))
+            continue;
+        if (type == Modulators::steps && spec.id.startsWith ("step") && spec.id != "steps")
+            continue;
+        controllers.add (prefix + spec.id);
+    }
+    return controllers;
+}
+
+bool DevicePage::usesLowerRow() const
+{
+    const auto slots = getSlots();
+    return juce::isPositiveAndBelow (selected, (int) slots.size()) && slots[(size_t) selected].type == "modulators";
+}
+
+std::array<PushButtonInfo, 8> DevicePage::getLowerRow()
+{
+    // The 4 slots (each in its colour, the one shown highlighted), then Type and Clear
+    std::array<PushButtonInfo, 8> row;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        const int type = ui.audioEngine->getModulatorType (track, slot);
+        const auto colour = TrackAudioEngine::modulatorColour (slot);
+        row[(size_t) slot] = { type == Modulators::none ? "+ " + juce::String (slot + 1) : Modulators::getName (slot, type),
+                               type == Modulators::none ? ShepherdColours::grayDark : colour, false, slot == modulatorSlot };
+        if (type == Modulators::none && slot == modulatorSlot)
+            row[(size_t) slot].colour = ShepherdColours::grayLight;
+    }
+    if (ui.audioEngine->getModulatorType (track, modulatorSlot) != Modulators::none)
+    {
+        row[6] = { "Type", ShepherdColours::white };
+        row[7] = { "Clear", ShepherdColours::grayLight };
+    }
+    return row;
+}
+
+void DevicePage::lowerRowPressed (int index)
+{
+    if (juce::isPositiveAndBelow (index, Modulators::numSlots))
+    {
+        // Another slot: shown (an empty one: its type first); the one shown: its type
+        const bool empty = ui.audioEngine->getModulatorType (track, index) == Modulators::none;
+        if (index != modulatorSlot)
+        {
+            modulatorSlot = index;
+            modulatorPage = 0;
+        }
+        else if (! empty)
+        {
+            showModulatorTypeMenu (index);
+            return;
+        }
+        if (empty)
+            showModulatorTypeMenu (index);
+        return;
+    }
+    if (ui.audioEngine->getModulatorType (track, modulatorSlot) == Modulators::none)
+        return;
+    if (index == 6)
+        showModulatorTypeMenu (modulatorSlot);
+    else if (index == 7)
+    {
+        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (modulatorSlot + 1), "none" });
+        ui.notify ("Cleared modulator " + juce::String (modulatorSlot + 1));
+    }
+}
+
+void DevicePage::showModulatorTypeMenu (int slot)
+{
+    const int current = ui.audioEngine->getModulatorType (track, slot);
+    MenuModel menu;
+    menu.addSectionHeader ("Modulator " + juce::String (slot + 1) + " of track " + juce::String (track + 1));
+    for (int type = 0; type < Modulators::types().size(); ++type)
+        menu.addItem (Modulators::typeName (type), true, type == current, [this, slot, type]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (slot + 1), Modulators::types()[type] });
+            modulatorPage = 0;
+        });
+    if (current != Modulators::none)
+        menu.addItem ("Clear", [this, slot]
+        {
+            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (slot + 1), "none" });
+        });
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
 
 juce::StringArray DevicePage::getAudioInputs() const
@@ -930,6 +1069,8 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getMacroKnobs()
         }
         const auto name = m < 8 ? engine.getMasterKnobName (track, m) : juce::String();
         knobs[knob] = { (name.isNotEmpty() ? name : info.name).toUpperCase().substring (0, 16), info.valueText, colour, info.value, true };
+        if (const auto modulation = engine.getModulationInfo (track, controller); modulation.modulated && modulation.current >= 0.0f)
+            knobs[knob].modulation = { modulation.current };
     }
     return knobs;
 }
@@ -943,10 +1084,12 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
     std::array<PushDisplay::KnobInfo, 8> knobs {};
     const auto controllers = getControllers();
     const auto slot = getSlots()[(size_t) selected];
-    const auto effectPrefix = slot.effectUuid.isNotEmpty() && slot.type != "plugin" ? slot.name + " " : juce::String();
+    const auto effectPrefix = slot.type == "modulators" ? Modulators::getName (modulatorSlot, ui.audioEngine->getModulatorType (track, modulatorSlot)) + " "
+                            : slot.effectUuid.isNotEmpty() && slot.type != "plugin" ? slot.name + " " : juce::String();
     const bool stoneFireBands = slot.type == "stonefirecomp" && controllers.size() == 8;
     const auto* airwindows = airwindowsView (slot.type);
     const auto colour = slot.type == "tape" ? tapeAccent
+                      : slot.type == "modulators" ? TrackAudioEngine::modulatorColour (modulatorSlot)
                       : airwindows != nullptr ? juce::Colour (airwindows->colour) : ShepherdColours::trackColour (track);
     for (int k = 0; k < controllers.size(); ++k)
     {
@@ -960,6 +1103,10 @@ std::array<PushDisplay::KnobInfo, 8> DevicePage::getKnobs()
         const auto knobColour = stoneFireBands ? (k < 4 ? fireAccent : stoneAccent) : colour;
         knobs[(size_t) k] = { label.toUpperCase().substring (0, 14) + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()),
                               info.valueText, knobColour, info.value, ! stoneFireBands };
+        // A modulation's depth: lit from the middle; a modulated parameter: a dot where it is now
+        knobs[(size_t) k].bipolar = controllers[k].contains (":target:");
+        if (const auto modulation = ui.audioEngine->getModulationInfo (track, controllers[k]); modulation.modulated && modulation.current >= 0.0f)
+            knobs[(size_t) k].modulation = { modulation.current };
     }
     return knobs;
 }
@@ -1048,6 +1195,56 @@ void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& 
             ui.notify ("Macro knob " + juce::String (m + 1) + ": " + name);
         });
     }
+    // Modulate with a modulator (a quarter of the range at first: an effect's on/off, all of it), or stop it, or with a
+    // new one (in the first empty slot); a target's depth: remove it
+    if (TrackAudioEngine::canBeModulated (controller))
+    {
+        menu.addSectionHeader ("Modulate " + info.name);
+        const juce::String depth = controller.endsWith (":on") ? "-1" : "0.25";
+        for (int slot = 0; slot < Modulators::numSlots; ++slot)
+        {
+            const int type = ui.audioEngine->getModulatorType (track, slot);
+            if (type == Modulators::none)
+                continue;
+            const auto name = Modulators::getName (slot, type);
+            const auto targets = ui.audioEngine->getModulations (track, slot);
+            const bool modulates = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
+            if (modulates)
+                menu.addItem ("Remove " + name + " modulation", [&ui, track, slot, controller]
+                {
+                    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { juce::String (slot + 1), controller });
+                });
+            else
+                menu.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [&ui, track, slot, name, controller, depth, target = info.name]
+                {
+                    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (slot + 1), controller, depth });
+                    ui.notify (name + " modulates " + target);
+                });
+        }
+        const int empty = ui.audioEngine->getFirstEmptyModulatorSlot (track);
+        for (int type = 0; type < Modulators::types().size() && empty >= 0; ++type)
+            menu.addItem ("Modulate with a new " + Modulators::typeName (type), [&ui, track, empty, type, controller, depth, target = info.name]
+            {
+                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (empty + 1), Modulators::types()[type] });
+                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
+                ui.notify (Modulators::getName (empty, type) + " modulates " + target);
+            });
+    }
+    else if (controller.startsWith ("mod:") && controller.contains (":target:"))
+    {
+        const int slot = Modulators::slotIndex (controller.fromFirstOccurrenceOf ("mod:", false, false).upToFirstOccurrenceOf (":", false, false));
+        const auto targets = ui.audioEngine->getModulations (track, slot);
+        const int n = controller.fromLastOccurrenceOf (":", false, false).getIntValue();
+        if (juce::isPositiveAndBelow (n, (int) targets.size()))
+        {
+            const auto name = Modulators::getName (slot, ui.audioEngine->getModulatorType (track, slot));
+            menu.addSectionHeader (name);
+            menu.addItem ("Remove " + info.name + " from " + name, [&ui, track, slot, target = targets[(size_t) n].first]
+            {
+                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { juce::String (slot + 1), target });
+            });
+        }
+    }
     const int assigned = ui.audioEngine->getMasterKnobOf (track, controller);
     if (assigned >= 0)
     {
@@ -1077,8 +1274,13 @@ std::array<PushButtonInfo, 8> DevicePage::getUpperRow()
     if (offset > 1)
         row[1] = { "Presets", ShepherdColours::white };
     for (size_t i = 0; i < slots.size() && i + offset < 8; ++i)
-        row[i + offset] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : slots[i].effectUuid.isEmpty() ? colour : ShepherdColours::white,
+    {
+        row[i + offset] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : slots[i].type == "modulators" ? ShepherdColours::grayLight
+                                                        : slots[i].effectUuid.isEmpty() ? colour : ShepherdColours::white,
                             false, (int) i == selected };
+        row[i + offset].icon = slots[i].type == "modulators" ? PushButtonInfo::Icon::modulators
+                             : slots[i].effectUuid.isEmpty() ? PushButtonInfo::Icon::source : PushButtonInfo::Icon::none;
+    }
     if (offset == 0 && slots.size() < 8)
         row[slots.size()] = { "+ Add effect", ShepherdColours::grayLight };
     return row;
@@ -1107,6 +1309,12 @@ void DevicePage::upperRowPressed (int index)
     if (! juce::isPositiveAndBelow (index, (int) slots.size()))
         return;
     const auto& slot = slots[(size_t) index];
+    if (slot.effectUuid.isNotEmpty() && ui.push.isButtonPressed (Push2::shift))
+    {
+        // Its on/off: assign it to a macro knob or modulate it
+        showAssignMenu (ui, track, "fx:" + slot.effectUuid + ":on");
+        return;
+    }
     if (slot.effectUuid.isNotEmpty() && ui.push.isButtonPressed (Push2::deleteButton))
     {
         ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_EFFECT, track, { slot.effectUuid });
@@ -1117,6 +1325,11 @@ void DevicePage::upperRowPressed (int index)
     {
         ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { slot.effectUuid, slot.bypassed ? "0" : "1" });
         ui.notify (slot.name + (slot.bypassed ? ": on" : ": off"));
+        return;
+    }
+    if (slot.type == "modulators")
+    {
+        selected = index;  // Its pages (Back: the chain)
         return;
     }
     if (DeviceUIPage::hasPage (ui, track, slot.effectUuid))
@@ -1191,7 +1404,9 @@ bool DevicePage::buttonPressed (int cc, bool shift)
             }
             const auto& slot = slots[(size_t) selected];
             auto& engine = *ui.audioEngine;
-            if (slot.effectUuid.isEmpty())
+            if (slot.type == "modulators")
+                modulatorPage = juce::jlimit (0, numModulatorPages() - 1, modulatorPage + delta);
+            else if (slot.effectUuid.isEmpty())
             {
                 const auto source = TrackControllers::sourceOf (engine, track);
                 if (source == "plugin")
@@ -1340,6 +1555,48 @@ void DevicePage::draw (juce::Graphics& g)
         return;
     }
     const auto& selectedDevice = slots[(size_t) selected];
+    if (selectedDevice.type == "modulators")
+    {
+        // The slot's page, and its shape and value (or how to add targets); an empty slot: how to choose its type
+        const int m = modulatorSlot;
+        const int type = ui.audioEngine->getModulatorType (track, m);
+        if (type == Modulators::none)
+        {
+            text (g, "Modulator " + juce::String (m + 1) + " is empty: press its button below to choose an LFO, an envelope or steps",
+                  { 8.0f, 40.0f, 944.0f, 40.0f }, 16.0f, ShepherdColours::grayLight, juce::Justification::centred);
+            return;
+        }
+        const auto name = Modulators::getName (m, type);
+        const int pages = numModulatorPages();
+        const bool targetsPage = modulatorPage == pages - 1;
+        const auto targets = ui.audioEngine->getModulations (track, m);
+        text (g, name + ": " + modulatorPageName (modulatorPage) + "   (page " + juce::String (modulatorPage + 1) + " of " + juce::String (pages) + ")",
+              { 6.0f, 112.0f, 400.0f, 14.0f }, 12.0f, ShepherdColours::grayLight, juce::Justification::centredLeft);
+        if (targetsPage && targets.empty())
+        {
+            text (g, "No targets: hold Shift and touch a knob of the instrument or an effect, then Modulate with " + name,
+                  { 8.0f, 40.0f, 944.0f, 40.0f }, 16.0f, ShepherdColours::grayLight, juce::Justification::centred);
+            return;
+        }
+        if (modulatorView == nullptr)
+            modulatorView = std::make_unique<ModulatorVisualization> (TrackAudioEngine::modulatorColour (m));
+        auto* view = static_cast<ModulatorVisualization*> (modulatorView.get());
+        view->setAccent (TrackAudioEngine::modulatorColour (m));
+        std::array<float, Modulators::maxParameters> values {};
+        const auto specs = Modulators::getParameters (type);
+        for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+            values[(size_t) i] = ui.audioEngine->getModulatorParameter (track, m, specs[(size_t) i].id);
+        view->setModulator (type, values, type == Modulators::steps ? ui.audioEngine->getModulatorStep (track, m) : -1);
+        view->pushValue (ui.audioEngine->getModulatorOutput (track, m));
+        if (modulatorPage == 0 && getModulatorControllers().size() <= 7)
+        {
+            view->setBounds (846, 34, 108, 72);  // Where the 8th knob would be
+            juce::Graphics::ScopedSaveState state (g);
+            g.setOrigin (view->getPosition());
+            view->paint (g);
+        }
+        return;
+    }
     const auto plugin = selectedDevice.effectUuid.isEmpty() ? ui.audioEngine->getInstrumentSlot (track)
                                                     : selectedDevice.type == "plugin" ? ui.audioEngine->getEffectPluginSlot (track, selectedDevice.effectUuid) : nullptr;
     if (plugin != nullptr && plugin->instance == nullptr && ! plugin->loading)

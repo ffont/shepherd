@@ -8,6 +8,7 @@
 
 #include "TrackAudioEngine.h"
 #include "MidiEffects.h"
+#include "Modulators.h"
 #include "BundledInstruments.h"
 #include <new>
 #include <bitset>
@@ -783,6 +784,48 @@ struct TrackAudioEngine::TrackRender
     // MIDI effects (audio thread): the notes playing after them, stopped when the chain changes
     juce::uint64 midiChainSignature = 0;
     std::array<std::bitset<128>, 16> midiSounding;
+
+    // Modulators (Modulators.h): their types and parameters (set on the message thread), what they play and the notes
+    // held (audio thread), their values and steps (for the UI) and their targets (set holding the lock)
+    std::array<std::atomic<int>, Modulators::numSlots> modulatorType { -1, -1, -1, -1 };
+    std::array<std::array<std::atomic<float>, Modulators::maxParameters>, Modulators::numSlots> modulatorParameters {};
+    std::array<Modulators::Runtime, Modulators::numSlots> modulatorRuntime;
+    std::array<std::atomic<float>, Modulators::numSlots> modulatorOutput {};
+    std::array<std::atomic<int>, Modulators::numSlots> modulatorStep {};
+    std::array<std::bitset<128>, 16> notesHeld;
+    std::vector<std::shared_ptr<ModTarget>> modTargets;
+    juce::String modulatorsText, modulationKeys;  // The property they were made from (message thread)
+};
+
+/** A parameter that modulators move (one per parameter, with the depth of each modulator). */
+struct TrackAudioEngine::ModTarget
+{
+    enum class Kind { builtIn, plugin, cc, onOff };
+    Kind kind = Kind::builtIn;
+    juce::String controller;
+    std::array<std::atomic<float>, Modulators::numSlots> depth {};
+    // An effect's on/off: on when its own state (not bypassed) and the modulation are above the middle
+    // Built-in effects: the module and the parameter's index, range and choices
+    std::shared_ptr<AudioEffectModule> module;
+    int index = 0, numChoices = 0;
+    juce::NormalisableRange<float> range;
+    // Plugins: the plugin and the parameter's index, the offset the modulators give it (audio thread) and the value
+    // written last (message thread: plugins' parameters are set there, see applyPluginModulation)
+    std::shared_ptr<PluginSlot> slot;
+    std::atomic<float> offset { 0.0f };
+    float written = -1.0f;
+    // CCs of the track's device: the number, the device's channel and the value sent last (audio thread)
+    int cc = 0, channel = 1, lastCc = -1;
+    std::atomic<float> base { -1.0f };   // Plugins and CCs: the parameter's own value (0..1; -1: not known yet)
+    std::atomic<float> shown { -1.0f };  // The modulated value (0..1), for the UI
+
+    juce::AudioProcessorParameter* getPluginParameter() const
+    {
+        if (slot == nullptr || slot->instance == nullptr)
+            return nullptr;
+        const auto& parameters = slot->instance->getParameters();
+        return juce::isPositiveAndBelow (index, parameters.size()) ? parameters[index] : nullptr;
+    }
 };
 
 //==============================================================================
@@ -976,13 +1019,19 @@ void TrackAudioEngine::processTrackMidi (int trackIndex, juce::MidiBuffer& midi,
     if (! juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()))
         return;
     auto& track = *renderTracks[(size_t) trackIndex];
+    // The modulators, after the MIDI effects (their notes are what the track plays)
+    struct ModulatorsAfter
+    {
+        TrackAudioEngine& engine; TrackRender& track; juce::MidiBuffer& midi; const MidiEffectContext& context;
+        ~ModulatorsAfter() { engine.processModulators (track, midi, context); }
+    } modulatorsAfter { *this, track, midi, context };
     if (track.useAudio)
         return;
     // The chain changed (an effect added, removed, moved, bypassed): the notes its effects play stop, and they start again
     juce::uint64 signature = 0;
     for (const auto& effect : track.effects)
         if (effect.builtIn != nullptr && effect.builtIn->isMidi())
-            signature = signature * 31 + (juce::uint64) (juce::pointer_sized_uint) effect.builtIn.get() * 2 + (effect.builtIn->bypassed ? 1 : 0);
+            signature = signature * 31 + (juce::uint64) (juce::pointer_sized_uint) effect.builtIn.get() * 2 + (effect.builtIn->isOff() ? 1 : 0);
     if (signature != track.midiChainSignature)
     {
         track.midiChainSignature = signature;
@@ -999,7 +1048,7 @@ void TrackAudioEngine::processTrackMidi (int trackIndex, juce::MidiBuffer& midi,
     if (signature == 0)
         return;  // No MIDI effects: nothing to follow
     for (const auto& effect : track.effects)
-        if (effect.builtIn != nullptr && effect.builtIn->isMidi() && ! effect.builtIn->bypassed)
+        if (effect.builtIn != nullptr && effect.builtIn->isMidi() && ! effect.builtIn->isOff())
             effect.builtIn->processMidi (midi, context);
     for (const auto metadata : midi)
     {
@@ -1106,12 +1155,12 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             {
                 const float rms = juce::jmax (trackBuffer.getRMSLevel (0, 0, numSamples), trackBuffer.getRMSLevel (1, 0, numSamples));
                 effect.builtIn->inputLevelDb.store (juce::Decibels::gainToDecibels (rms, -100.0f));
-                if (! effect.builtIn->bypassed)
+                if (! effect.builtIn->isOff())
                     effect.builtIn->process (trackBuffer, numSamples);
             }
             else if (auto* slot = effect.plugin.get())
             {
-                if (slot->instance == nullptr || slot->bypassed || numSamples > slot->scratch.getNumSamples())
+                if (slot->instance == nullptr || slot->isOff() || numSamples > slot->scratch.getNumSamples())
                     continue;
                 auto scratch = viewOf (slot->scratch, numSamples);
                 scratch.clear();
@@ -2142,6 +2191,11 @@ bool TrackAudioEngine::isPresetModified (int trackIndex, const juce::String& eff
 void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& controller, float value)
 {
     value = juce::jlimit (0.0f, 1.0f, value);
+    if (auto target = findModTarget (trackIndex, controller); target != nullptr && target->kind == ModTarget::Kind::plugin)
+    {
+        target->base = value;  // (the audio thread adds the modulation)
+        return;
+    }
     auto setPluginParameter = [value] (PluginSlot* slot, int index)
     {
         if (slot == nullptr || slot->instance == nullptr)
@@ -2154,6 +2208,22 @@ void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& contr
     {
         setPluginParameter (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
     }
+    else if (controller.startsWith ("mod:"))
+    {
+        const auto parts = juce::StringArray::fromTokens (controller, ":", "");
+        const int m = Modulators::slotIndex (parts[1]);
+        auto render = getRenderTrack (trackIndex);
+        const auto specs = Modulators::getParameters (m >= 0 && render != nullptr ? render->modulatorType[(size_t) m].load() : Modulators::none);
+        for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+            if (specs[(size_t) i].id == parts[2])
+            {
+                const auto& spec = specs[(size_t) i];
+                float v = spec.choices.isEmpty() ? rangeFor (spec).convertFrom0to1 (value) : (float) juce::roundToInt (value * (float) (spec.choices.size() - 1));
+                if (Modulators::isInteger (spec))
+                    v = std::round (v);
+                render->modulatorParameters[(size_t) m][(size_t) i] = v;
+            }
+    }
     else if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
@@ -2163,6 +2233,15 @@ void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& contr
         if (! effect.isValid())
             return;
         const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (id == "on")
+        {
+            // (the audio thread's flag only, as the other lanes: the state keeps the effect's own on/off)
+            if (auto it = builtInEffects.find (effectUuid); it != builtInEffects.end())
+                it->second->bypassed = value < 0.5f;
+            else if (auto slot = getEffectPluginSlot (trackIndex, effectUuid))
+                slot->bypassed = value < 0.5f;
+            return;
+        }
         if (type == "plugin")
         {
             setPluginParameter (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
@@ -2452,6 +2531,7 @@ void TrackAudioEngine::rebuild()
         bool mute = false, solo = false;
         bool sendMidiToDevice = true;
         bool instrumentMpe = false;
+        std::vector<std::shared_ptr<ModTarget>> modTargets;
     };
     std::vector<Config> configs;
     std::map<juce::String, std::shared_ptr<PluginSlot>> usedSlots;
@@ -2529,6 +2609,7 @@ void TrackAudioEngine::rebuild()
             if (entry.builtIn != nullptr || entry.plugin != nullptr)
                 config.effects.push_back (entry);
         }
+        config.modTargets = makeModTargets (t, config.instrument, usedSlots, usedEffects);
         configs.push_back (std::move (config));
     }
 
@@ -2566,6 +2647,7 @@ void TrackAudioEngine::rebuild()
     // Swap (holding the engine lock: the audio thread is not rendering); what is not used anymore is deleted after
     std::vector<std::shared_ptr<TrackRender>> oldRenderTracks;
     std::vector<std::shared_ptr<juce::AudioBuffer<float>>> oldTaps;  // (deleted after, not holding the lock)
+    std::vector<std::shared_ptr<ModTarget>> unmodulated;  // Plugin parameters to set back to their own values (after)
     {
         const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
         for (size_t i = 0; i < configs.size(); ++i)
@@ -2584,6 +2666,39 @@ void TrackAudioEngine::rebuild()
             render.inputTrack = inputTracks[i];
             if (render.tap != taps[i])
                 oldTaps.push_back (std::exchange (render.tap, taps[i]));
+            // The modulation targets: those that stay keep what the audio thread knows of them; the others give the
+            // parameters back their own values
+            for (auto& target : configs[i].modTargets)
+                for (const auto& old : render.modTargets)
+                    if (old->controller == target->controller && old->kind == target->kind && old->slot == target->slot && old->module == target->module)
+                    {
+                        target->written = old->written;
+                        target->lastCc = old->lastCc;
+                        if (target->kind == ModTarget::Kind::plugin)
+                            target->base = old->base.load();
+                        target->shown = old->shown.load();
+                    }
+            for (const auto& old : render.modTargets)
+            {
+                const bool stays = std::any_of (configs[i].modTargets.begin(), configs[i].modTargets.end(), [&old] (const auto& target)
+                    { return target->controller == old->controller && target->slot == old->slot && target->module == old->module; });
+                if (stays)
+                    continue;
+                if (old->kind == ModTarget::Kind::onOff)
+                {
+                    if (old->module != nullptr)
+                        old->module->modulatedOn = -1;
+                    else if (old->slot != nullptr)
+                        old->slot->modulatedOn = -1;
+                }
+                else if (old->kind == ModTarget::Kind::builtIn && old->module != nullptr)
+                    old->module->setModulatedParameter (old->index, std::numeric_limits<float>::quiet_NaN());
+                else if (old->kind == ModTarget::Kind::plugin && old->base >= 0.0f)
+                    unmodulated.push_back (old);
+            }
+            render.modTargets = configs[i].modTargets;
+            render.modulatorsText = getTrackAudioState ((int) i, false).getProperty (TrackAudioIDs::modulators).toString();
+            render.modulationKeys = modulationKeys ((int) i);
             render.gain = configs[i].gain;
             render.pan = configs[i].pan;
             render.mute = configs[i].mute;
@@ -2603,9 +2718,15 @@ void TrackAudioEngine::rebuild()
     masterGain = juce::Decibels::decibelsToGain (getMasterGain(), -80.0f);
     metronomeGain = juce::Decibels::decibelsToGain (getMetronomeVolume(), -60.0f);
     updateMasterEffects();
+    for (const auto& target : unmodulated)
+        if (auto* parameter = target->getPluginParameter())
+            parameter->setValue (target->base);
     renderTracksByUuid = std::move (newByUuid);
     pluginSlots = std::move (usedSlots);
     builtInEffects = std::move (usedEffects);
+    for (size_t i = 0; i < configs.size(); ++i)
+        updateModulatorParameters ((int) i);
+    updateModulationBases();
 
     // MIDI of the tracks that play a plugin does not go to their devices
     for (size_t i = 0; i < configs.size(); ++i)
@@ -2638,9 +2759,12 @@ void TrackAudioEngine::timerCallback()
     if (! pendingCompletions.empty())
         checkPendingCompletions();
     playAutomation();
+    applyPluginModulation();
     updateAudioTakes();
     if (++timerTicks % 5 != 0)
         return;
+    updateModulationBases();
+    syncModulators();
     // Also rebuild if the output devices changed
     juce::StringArray devices;
     for (int t = 0;; ++t)
@@ -2698,6 +2822,12 @@ void TrackAudioEngine::setSource (int trackIndex, const juce::String& source)
     auto audio = getTrackAudioState (trackIndex);
     if (! audio.isValid())
         return;
+    if (audio.getProperty (TrackAudioIDs::source).toString() != source)
+    {
+        // The instrument's and the device's parameters are not there anymore
+        removeModulationsOf (trackIndex, "param:");
+        removeModulationsOf (trackIndex, "cc:");
+    }
     audio.setProperty (TrackAudioIDs::source, source, nullptr);
     rebuild();
 }
@@ -2731,6 +2861,8 @@ void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescript
     audio.removeProperty (TrackAudioIDs::presetModified, nullptr);
     audio.removeProperty (TrackAudioIDs::parameterPage, nullptr);  // The first page of the new plugin
     audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
+    removeModulationsOf (trackIndex, "param:");  // The new plugin's parameters are others
+    removeModulationsOf (trackIndex, "cc:");
     pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
     rebuild();
 }
@@ -2926,6 +3058,16 @@ juce::Array<int> TrackAudioEngine::getShownPluginParameters (int trackIndex, con
     return indices;
 }
 
+juce::String TrackAudioEngine::getEffectName (int trackIndex, const juce::String& effectUuid)
+{
+    const auto effect = getEffectState (trackIndex, effectUuid);
+    const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+    if (type != "plugin")
+        return BuiltInEffects::getName (type);
+    const auto description = descriptionFromXml (effect.getProperty (TrackAudioIDs::pluginDescription).toString());
+    return description ? description->name : juce::String ("Plugin");
+}
+
 TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackIndex, const juce::String& controller)
 {
     ControllerInfo info;
@@ -2952,8 +3094,56 @@ TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackI
         info.valueText = spec.choices.isEmpty() ? juce::String (value, std::abs (spec.maximum - spec.minimum) > 50.0f ? 0 : 2) + spec.suffix
                                                 : spec.choices[juce::jlimit (0, spec.choices.size() - 1, index)];
     };
+    // A modulated plugin parameter: its own value (not the modulated one)
+    auto ownValue = [this, trackIndex, &controller, &info] (PluginSlot* slot, int index)
+    {
+        const auto target = findModTarget (trackIndex, controller);
+        if (! info.valid || target == nullptr || target->base < 0.0f || slot == nullptr || slot->instance == nullptr)
+            return;
+        auto* parameter = slot->instance->getParameters()[index];
+        const auto label = parameter->getLabel();
+        info.value = target->base;
+        info.valueText = parameter->getText (info.value, 30) + (label.isNotEmpty() ? " " + label : juce::String());
+    };
     if (controller.startsWith ("param:"))
+    {
         fromPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+        ownValue (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+    }
+    else if (controller.startsWith ("mod:"))
+    {
+        // A modulator's parameter ("mod:1:rate"), or a target's depth ("mod:1:target:2": -1..1 as 0..1)
+        const auto parts = juce::StringArray::fromTokens (controller, ":", "");
+        const int slot = Modulators::slotIndex (parts[1]);
+        const int type = getModulatorType (trackIndex, slot);
+        if (type == Modulators::none)
+            return info;
+        if (parts[2] == "target")
+        {
+            const auto targets = getModulations (trackIndex, slot);
+            const int n = parts[3].getIntValue();
+            if (! juce::isPositiveAndBelow (n, (int) targets.size()))
+                return info;
+            const float depth = targets[(size_t) n].second;
+            const auto target = getControllerInfo (trackIndex, targets[(size_t) n].first);
+            info.valid = true;
+            info.name = target.valid ? target.name : targets[(size_t) n].first;
+            info.value = (depth + 1.0f) * 0.5f;
+            info.valueText = (depth > 0.0f ? "+" : "") + juce::String (juce::roundToInt (depth * 100.0f)) + " %";
+            return info;
+        }
+        for (const auto& spec : Modulators::getParameters (type))
+            if (spec.id == parts[2])
+            {
+                fromSpec (spec, getModulatorParameter (trackIndex, slot, spec.id));
+                if (Modulators::isInteger (spec))
+                {
+                    info.valueText = juce::String (juce::roundToInt (getModulatorParameter (trackIndex, slot, spec.id)));
+                    info.numSteps = juce::roundToInt (spec.maximum - spec.minimum) + 1;
+                }
+                info.name = Modulators::getName (slot, type) + " " + spec.name;
+            }
+    }
     else if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
@@ -2963,8 +3153,21 @@ TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackI
         if (! effect.isValid())
             return info;
         const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
-        if (type == "plugin")
+        if (id == "on")
+        {
+            // Its on/off (not bypassed)
+            const bool on = ! (bool) effect.getProperty (TrackAudioIDs::bypassed, false);
+            info.valid = true;
+            info.name = getEffectName (trackIndex, effectUuid) + " On";
+            info.value = on ? 1.0f : 0.0f;
+            info.valueText = on ? "On" : "Off";
+            info.numSteps = 2;
+        }
+        else if (type == "plugin")
+        {
             fromPlugin (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
+            ownValue (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
+        }
         else
             for (const auto& spec : BuiltInEffects::getParameters (type))
                 if (spec.id == id)
@@ -2984,6 +3187,13 @@ void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& c
         if (slot == nullptr || slot->instance == nullptr || ! juce::isPositiveAndBelow (index, slot->instance->getParameters().size()))
             return;
         auto* parameter = slot->instance->getParameters()[index];
+        if (auto target = findModTarget (trackIndex, controller); target != nullptr && target->kind == ModTarget::Kind::plugin)
+        {
+            // Modulated: its own value (the audio thread adds the modulation)
+            target->base = value;
+            parameterChangedByUser (trackIndex, controller, value);
+            return;
+        }
         parameter->beginChangeGesture();
         parameter->setValueNotifyingHost (value);
         parameter->endChangeGesture();
@@ -2995,6 +3205,23 @@ void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& c
     };
     if (controller.startsWith ("param:"))
         setPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
+    else if (controller.startsWith ("mod:"))
+    {
+        const auto parts = juce::StringArray::fromTokens (controller, ":", "");
+        const int slot = Modulators::slotIndex (parts[1]);
+        if (parts[2] == "target")
+        {
+            const auto targets = getModulations (trackIndex, slot);
+            const int n = parts[3].getIntValue();
+            if (juce::isPositiveAndBelow (n, (int) targets.size()))
+                setModulation (trackIndex, slot, targets[(size_t) n].first, std::round ((value * 2.0f - 1.0f) * 100.0f) / 100.0f);
+            return;
+        }
+        for (const auto& spec : Modulators::getParameters (getModulatorType (trackIndex, slot)))
+            if (spec.id == parts[2])
+                setModulatorParameter (trackIndex, slot, spec.id, Modulators::isInteger (spec) ? std::round (rangeFor (spec).convertFrom0to1 (value))
+                                                                                              : denormalise (spec));
+    }
     else if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
@@ -3004,7 +3231,14 @@ void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& c
         if (! effect.isValid())
             return;
         const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
-        if (type == "plugin")
+        if (id == "on")
+        {
+            const bool on = value >= 0.5f;
+            if (on == (bool) effect.getProperty (TrackAudioIDs::bypassed, false))
+                setEffectBypassed (trackIndex, effectUuid, ! on);
+            parameterChangedByUser (trackIndex, controller, on ? 1.0f : 0.0f);
+        }
+        else if (type == "plugin")
             setPlugin (getEffectPluginSlot (trackIndex, effectUuid).get(), id.getIntValue());
         else
             for (const auto& spec : BuiltInEffects::getParameters (type))
@@ -3185,6 +3419,7 @@ void TrackAudioEngine::removeEffect (int trackIndex, const juce::String& effectU
     if (! effect.isValid())
         return;
     effect.getParent().removeChild (effect, nullptr);
+    removeModulationsOf (trackIndex, "fx:" + effectUuid + ":");
     rebuild();
 }
 
@@ -3255,6 +3490,15 @@ std::shared_ptr<PluginSlot> TrackAudioEngine::getEffectPluginSlot (int, const ju
 
 void TrackAudioEngine::storePluginStates()
 {
+    // The modulated parameters with their own values while their states are taken (the modulation goes on in the
+    // next timer tick: applyPluginModulation, on this thread too)
+    for (const auto& render : renderTracks)
+        for (auto& target : render->modTargets)
+            if (auto* parameter = target->getPluginParameter(); parameter != nullptr && target->base >= 0.0f)
+            {
+                parameter->setValue (target->base);
+                target->written = parameter->getValue();
+            }
     for (int t = 0;; ++t)
     {
         const auto track = getTrackState (t);
@@ -3317,4 +3561,552 @@ juce::String TrackAudioEngine::getEffectiveAudioInput (int trackIndex) const
         if (device.getProperty (ShepherdIDs::shortName).toString() == deviceName || device.getProperty (ShepherdIDs::name).toString() == deviceName)
             return device.getProperty (ShepherdIDs::audioInputChannels).toString();
     return {};
+}
+
+//==============================================================================
+// Modulators (Modulators.h)
+
+bool TrackAudioEngine::canBeModulated (const juce::String& controller)
+{
+    return controller.startsWith ("param:") || controller.startsWith ("fx:") || controller.startsWith ("cc:");
+}
+
+juce::Colour TrackAudioEngine::modulatorColour (int slot)
+{
+    static const juce::Colour colours[] { juce::Colour (0xff3ec8ff), juce::Colour (0xffc77dff), juce::Colour (0xffffb02e), juce::Colour (0xff5ee08a) };
+    return colours[juce::jlimit (0, Modulators::numSlots - 1, slot)];
+}
+
+juce::var TrackAudioEngine::getModulatorsJson (int trackIndex)
+{
+    const auto text = getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::modulators).toString();
+    if (text.isEmpty())
+        return {};
+    const auto it = modulatorsJsonCache.find (text);
+    if (it != modulatorsJsonCache.end())
+        return it->second;
+    if (modulatorsJsonCache.size() > 64)
+        modulatorsJsonCache.clear();
+    return modulatorsJsonCache[text] = juce::JSON::parse (text);
+}
+
+void TrackAudioEngine::setModulatorsJson (int trackIndex, const juce::var& json)
+{
+    auto audio = getTrackAudioState (trackIndex);
+    if (! audio.isValid())
+        return;
+    const bool empty = ! json.isObject() || json.getDynamicObject()->getProperties().isEmpty();
+    if (empty)
+        audio.removeProperty (TrackAudioIDs::modulators, nullptr);
+    else
+        audio.setProperty (TrackAudioIDs::modulators, juce::JSON::toString (json, true), nullptr);
+}
+
+juce::var TrackAudioEngine::getSlotJson (const juce::var& json, int slot)
+{
+    return juce::isPositiveAndBelow (slot, Modulators::numSlots) ? json[juce::Identifier (Modulators::slotId (slot))] : juce::var();
+}
+
+std::shared_ptr<TrackAudioEngine::TrackRender> TrackAudioEngine::getRenderTrack (int trackIndex) const
+{
+    return juce::isPositiveAndBelow (trackIndex, (int) renderTracks.size()) ? renderTracks[(size_t) trackIndex] : nullptr;
+}
+
+int TrackAudioEngine::getModulatorType (int trackIndex, int slot)
+{
+    return Modulators::typeIndex (getSlotJson (getModulatorsJson (trackIndex), slot)["type"].toString());
+}
+
+int TrackAudioEngine::getFirstEmptyModulatorSlot (int trackIndex)
+{
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+        if (getModulatorType (trackIndex, slot) == Modulators::none)
+            return slot;
+    return -1;
+}
+
+float TrackAudioEngine::getModulatorParameter (int trackIndex, int slot, const juce::String& parameter)
+{
+    const auto values = getSlotJson (getModulatorsJson (trackIndex), slot);
+    const auto value = values[juce::Identifier (parameter)];
+    if (! value.isVoid() && ! value.isObject() && ! value.isString())
+        return (float) value;
+    for (const auto& spec : Modulators::getParameters (Modulators::typeIndex (values["type"].toString())))
+        if (spec.id == parameter)
+            return spec.defaultValue;
+    return 0.0f;
+}
+
+void TrackAudioEngine::updateModulatorParameters (int trackIndex)
+{
+    auto render = getRenderTrack (trackIndex);
+    if (render == nullptr)
+        return;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        const int type = getModulatorType (trackIndex, slot);
+        const auto specs = Modulators::getParameters (type);
+        for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+            render->modulatorParameters[(size_t) slot][(size_t) i] = getModulatorParameter (trackIndex, slot, specs[(size_t) i].id);
+        render->modulatorType[(size_t) slot] = type;  // (after its parameters)
+    }
+}
+
+namespace
+{
+    /** A slot's object in the modulators' JSON (made if missing). */
+    juce::var slotObject (juce::var& json, int slot)
+    {
+        if (! json.isObject())
+            json = new juce::DynamicObject();
+        auto values = json[juce::Identifier (Modulators::slotId (slot))];
+        if (! values.isObject())
+        {
+            values = new juce::DynamicObject();
+            json.getDynamicObject()->setProperty (Modulators::slotId (slot), values);
+        }
+        return values;
+    }
+}
+
+ActionResult TrackAudioEngine::setModulatorType (int trackIndex, int slot, const juce::String& type)
+{
+    if (! juce::isPositiveAndBelow (slot, Modulators::numSlots))
+        return ActionResult::fail ("No modulator slot " + juce::String (slot + 1) + " (1 to " + juce::String (Modulators::numSlots) + ")");
+    const int typeIndex = Modulators::typeIndex (type);
+    if (typeIndex < 0 && type != "none" && type.isNotEmpty())
+        return ActionResult::fail ("Unknown modulator type: " + type + " (lfo, envelope, steps or none)");
+    auto json = getModulatorsJson (trackIndex).clone();
+    if (typeIndex < 0)
+    {
+        // Empty: its targets go back to their own values
+        if (auto* object = json.getDynamicObject())
+            object->removeProperty (Modulators::slotId (slot));
+    }
+    else if (getModulatorType (trackIndex, slot) != typeIndex)
+    {
+        // Another type: its parameters start from their defaults; it keeps its targets
+        const auto targets = getSlotJson (json, slot)["targets"];
+        auto* values = new juce::DynamicObject();
+        values->setProperty ("type", Modulators::types()[typeIndex]);
+        if (targets.isObject())
+            values->setProperty ("targets", targets);
+        if (! json.isObject())
+            json = new juce::DynamicObject();
+        json.getDynamicObject()->setProperty (Modulators::slotId (slot), juce::var (values));
+    }
+    setModulatorsJson (trackIndex, json);
+    updateModulatorParameters (trackIndex);
+    rebuild();
+    return ActionResult::ok();
+}
+
+ActionResult TrackAudioEngine::setModulatorParameter (int trackIndex, int slot, const juce::String& parameter, float value)
+{
+    const int type = getModulatorType (trackIndex, slot);
+    if (type == Modulators::none)
+        return ActionResult::fail ("Modulator slot " + juce::String (slot + 1) + " is empty (set its type first)");
+    const auto specs = Modulators::getParameters (type);
+    const auto spec = std::find_if (specs.begin(), specs.end(), [&parameter] (const auto& s) { return s.id == parameter; });
+    if (spec == specs.end())
+        return ActionResult::fail ("No parameter " + parameter + " in " + Modulators::typeName (type));
+    value = juce::jlimit (spec->minimum, spec->maximum, value);
+    if (! spec->choices.isEmpty() || Modulators::isInteger (*spec))
+        value = (float) juce::roundToInt (value);
+    auto json = getModulatorsJson (trackIndex).clone();
+    slotObject (json, slot).getDynamicObject()->setProperty (parameter, std::round ((double) value * 1000.0) / 1000.0);
+    setModulatorsJson (trackIndex, json);
+    updateModulatorParameters (trackIndex);
+    parameterChangedByUser (trackIndex, "mod:" + Modulators::slotId (slot) + ":" + parameter,
+                            spec->choices.isEmpty() ? rangeFor (*spec).convertTo0to1 (value) : value / (float) juce::jmax (1, spec->choices.size() - 1));
+    return ActionResult::ok();
+}
+
+std::vector<std::pair<juce::String, float>> TrackAudioEngine::getModulations (int trackIndex, int slot)
+{
+    std::vector<std::pair<juce::String, float>> targets;
+    const auto object = getSlotJson (getModulatorsJson (trackIndex), slot)["targets"];
+    if (auto* dynamic = object.getDynamicObject())
+        for (const auto& property : dynamic->getProperties())
+            targets.push_back ({ property.name.toString(), (float) property.value });
+    return targets;
+}
+
+ActionResult TrackAudioEngine::setModulation (int trackIndex, int slot, const juce::String& controller, float depth)
+{
+    if (! juce::isPositiveAndBelow (slot, Modulators::numSlots))
+        return ActionResult::fail ("No modulator slot " + juce::String (slot + 1) + " (1 to " + juce::String (Modulators::numSlots) + ")");
+    const int type = getModulatorType (trackIndex, slot);
+    if (type == Modulators::none)
+        return ActionResult::fail ("Modulator slot " + juce::String (slot + 1) + " is empty (set its type first)");
+    if (! canBeModulated (controller))
+        return ActionResult::fail ("Can't modulate " + controller + " (a parameter of the instrument, an effect or the device: param:, fx: or cc:)");
+    if (! controller.startsWith ("cc:") && ! getControllerInfo (trackIndex, controller).valid)
+        return ActionResult::fail ("The track has no parameter " + controller);
+    depth = juce::jlimit (-1.0f, 1.0f, depth);
+    const auto targets = getModulations (trackIndex, slot);
+    const bool existed = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
+    if (! existed && (int) targets.size() >= Modulators::maxTargets)
+        return ActionResult::fail (Modulators::getName (slot, type) + " has " + juce::String (Modulators::maxTargets) + " targets already");
+    auto json = getModulatorsJson (trackIndex).clone();
+    auto values = slotObject (json, slot);
+    auto targetsObject = values["targets"];
+    if (! targetsObject.isObject())
+    {
+        targetsObject = new juce::DynamicObject();
+        values.getDynamicObject()->setProperty ("targets", targetsObject);
+    }
+    targetsObject.getDynamicObject()->setProperty (controller, std::round ((double) depth * 1000.0) / 1000.0);
+    setModulatorsJson (trackIndex, json);
+    // A new target: the engine finds its parameter; one there: only its depth
+    auto target = existed ? findModTarget (trackIndex, controller) : nullptr;
+    if (target != nullptr)
+        target->depth[(size_t) slot] = depth;
+    else
+        rebuild();
+    return ActionResult::ok();
+}
+
+ActionResult TrackAudioEngine::removeModulation (int trackIndex, int slot, const juce::String& controller)
+{
+    if (! juce::isPositiveAndBelow (slot, Modulators::numSlots))
+        return ActionResult::fail ("No modulator slot " + juce::String (slot + 1) + " (1 to " + juce::String (Modulators::numSlots) + ")");
+    auto json = getModulatorsJson (trackIndex).clone();
+    auto* targets = getSlotJson (json, slot)["targets"].getDynamicObject();
+    if (targets == nullptr || ! targets->hasProperty (controller))
+        return ActionResult::fail ("Modulator " + juce::String (slot + 1) + " does not modulate " + controller);
+    targets->removeProperty (controller);
+    setModulatorsJson (trackIndex, json);
+    rebuild();
+    return ActionResult::ok();
+}
+
+void TrackAudioEngine::removeModulationsOf (int trackIndex, const juce::String& prefix)
+{
+    auto json = getModulatorsJson (trackIndex).clone();
+    bool changed = false;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+        if (auto* targets = getSlotJson (json, slot)["targets"].getDynamicObject())
+            for (int i = targets->getProperties().size(); --i >= 0;)
+                if (const auto name = targets->getProperties().getName (i).toString(); name.startsWith (prefix))
+                {
+                    targets->removeProperty (name);
+                    changed = true;
+                }
+    if (changed)
+        setModulatorsJson (trackIndex, json);
+}
+
+std::shared_ptr<TrackAudioEngine::ModTarget> TrackAudioEngine::findModTarget (int trackIndex, const juce::String& controller) const
+{
+    if (auto render = getRenderTrack (trackIndex))
+        for (const auto& target : render->modTargets)
+            if (target->controller == controller)
+                return target;
+    return nullptr;
+}
+
+float TrackAudioEngine::getModulatorOutput (int trackIndex, int slot)
+{
+    auto render = getRenderTrack (trackIndex);
+    return render != nullptr && juce::isPositiveAndBelow (slot, Modulators::numSlots) ? render->modulatorOutput[(size_t) slot].load() : 0.0f;
+}
+
+int TrackAudioEngine::getModulatorStep (int trackIndex, int slot)
+{
+    auto render = getRenderTrack (trackIndex);
+    return render != nullptr && juce::isPositiveAndBelow (slot, Modulators::numSlots) ? render->modulatorStep[(size_t) slot].load() : 0;
+}
+
+TrackAudioEngine::ModulationInfo TrackAudioEngine::getModulationInfo (int trackIndex, const juce::String& controller)
+{
+    ModulationInfo info;
+    float low = 0.0f, high = 0.0f;
+    int count = 0;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        const int type = getModulatorType (trackIndex, slot);
+        if (type == Modulators::none)
+            continue;
+        for (const auto& [target, depth] : getModulations (trackIndex, slot))
+        {
+            if (target != controller || depth == 0.0f)
+                continue;
+            std::array<float, Modulators::maxParameters> p {};
+            p[Modulators::lfoPolarity] = getModulatorParameter (trackIndex, slot, "polarity");
+            p[Modulators::stepsPolarity] = p[Modulators::lfoPolarity];
+            const auto range = Modulators::outputRange (Modulators::isUnipolar (type, p));
+            low += juce::jmin (depth * range.getStart(), depth * range.getEnd());
+            high += juce::jmax (depth * range.getStart(), depth * range.getEnd());
+            info.colour = count++ == 0 ? modulatorColour (slot) : juce::Colours::white;
+        }
+    }
+    if (count == 0)
+        return info;
+    float base = -1.0f;
+    const auto target = findModTarget (trackIndex, controller);
+    if (target != nullptr && target->kind != ModTarget::Kind::onOff && target->base >= 0.0f)
+        base = target->base;
+    else if (controller.startsWith ("cc:"))
+        base = getExternalControllerValue != nullptr ? getExternalControllerValue (trackIndex, controller) : -1.0f;
+    else
+        base = getControllerInfo (trackIndex, controller).value;
+    if (base < 0.0f)
+        return info;
+    info.modulated = true;
+    info.base = base;
+    info.minimum = juce::jlimit (0.0f, 1.0f, base + low);
+    info.maximum = juce::jlimit (0.0f, 1.0f, base + high);
+    info.current = target != nullptr ? target->shown.load() : -1.0f;
+    return info;
+}
+
+std::vector<std::shared_ptr<TrackAudioEngine::ModTarget>> TrackAudioEngine::makeModTargets (int trackIndex, const std::shared_ptr<PluginSlot>& instrument,
+    const std::map<juce::String, std::shared_ptr<PluginSlot>>& slots, const std::map<juce::String, std::shared_ptr<AudioEffectModule>>& effects)
+{
+    std::vector<std::shared_ptr<ModTarget>> targets;
+    const auto trackState = getTrackState (trackIndex);
+    const auto source = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        if (getModulatorType (trackIndex, slot) == Modulators::none)
+            continue;
+        for (const auto& [controller, depth] : getModulations (trackIndex, slot))
+        {
+            auto existing = std::find_if (targets.begin(), targets.end(), [&controller] (const auto& t) { return t->controller == controller; });
+            if (existing != targets.end())
+            {
+                (*existing)->depth[(size_t) slot] = depth;
+                continue;
+            }
+            auto target = std::make_shared<ModTarget>();
+            target->controller = controller;
+            target->depth[(size_t) slot] = depth;
+            if (controller.startsWith ("param:"))
+            {
+                if (instrument == nullptr)
+                    continue;
+                target->kind = ModTarget::Kind::plugin;
+                target->slot = instrument;
+                target->index = controller.substring (6).getIntValue();
+            }
+            else if (controller.startsWith ("fx:"))
+            {
+                const auto rest = controller.substring (3);
+                const auto effectUuid = rest.upToFirstOccurrenceOf (":", false, false);
+                const auto id = rest.fromFirstOccurrenceOf (":", false, false);
+                const auto effect = getEffectState (trackIndex, effectUuid);
+                const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+                const auto pluginIt = slots.find (effectUuid);
+                const auto moduleIt = effects.find (effectUuid);
+                if (id == "on")
+                {
+                    // Its on/off (a plugin's or a built-in effect's)
+                    target->kind = ModTarget::Kind::onOff;
+                    if (type == "plugin" && pluginIt != slots.end())
+                        target->slot = pluginIt->second;
+                    else if (type != "plugin" && moduleIt != effects.end())
+                        target->module = moduleIt->second;
+                    else
+                        continue;
+                }
+                else if (type == "plugin")
+                {
+                    if (pluginIt == slots.end())
+                        continue;
+                    target->kind = ModTarget::Kind::plugin;
+                    target->slot = pluginIt->second;
+                    target->index = id.getIntValue();
+                }
+                else
+                {
+                    if (moduleIt == effects.end())
+                        continue;
+                    const auto specs = BuiltInEffects::getParameters (type);
+                    const auto spec = std::find_if (specs.begin(), specs.end(), [&id] (const auto& s) { return s.id == id; });
+                    if (spec == specs.end())
+                        continue;
+                    target->kind = ModTarget::Kind::builtIn;
+                    target->module = moduleIt->second;
+                    target->index = (int) std::distance (specs.begin(), spec);
+                    target->range = rangeFor (*spec);
+                    target->numChoices = spec->choices.size();
+                }
+            }
+            else if (controller.startsWith ("cc:"))
+            {
+                if (source != "device")
+                    continue;
+                target->kind = ModTarget::Kind::cc;
+                target->cc = juce::jlimit (0, 127, controller.substring (3).getIntValue());
+                target->channel = juce::jlimit (1, 16, sequencer.getTrackMidiOutputChannel (trackIndex));
+                if (getExternalControllerValue != nullptr)
+                    target->base = getExternalControllerValue (trackIndex, controller);
+            }
+            else
+                continue;
+            targets.push_back (target);
+        }
+    }
+    return targets;
+}
+
+juce::String TrackAudioEngine::modulationKeys (int trackIndex)
+{
+    juce::String keys;
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        keys << slot << getModulatorType (trackIndex, slot) << ":";
+        for (const auto& target : getModulations (trackIndex, slot))
+            keys << target.first << ",";
+        keys << "|";
+    }
+    return keys;
+}
+
+void TrackAudioEngine::syncModulators()
+{
+    for (int t = 0; t < (int) renderTracks.size(); ++t)
+    {
+        auto& render = *renderTracks[(size_t) t];
+        const auto text = getTrackAudioState (t, false).getProperty (TrackAudioIDs::modulators).toString();
+        if (text == render.modulatorsText)
+            continue;
+        render.modulatorsText = text;
+        updateModulatorParameters (t);
+        if (modulationKeys (t) != render.modulationKeys)
+        {
+            needsRebuild = true;
+            continue;
+        }
+        for (int slot = 0; slot < Modulators::numSlots; ++slot)
+            for (const auto& [controller, depth] : getModulations (t, slot))
+                if (auto target = findModTarget (t, controller))
+                    target->depth[(size_t) slot] = depth;
+    }
+}
+
+void TrackAudioEngine::applyPluginModulation()
+{
+    // The plugins' modulated parameters (their offsets come from the audio thread), at the timer's rate as automation
+    for (const auto& render : renderTracks)
+        for (auto& target : render->modTargets)
+        {
+            auto* parameter = target->kind == ModTarget::Kind::plugin ? target->getPluginParameter() : nullptr;
+            if (parameter == nullptr)
+                continue;
+            // Changed by someone else (its own UI, a preset): that is its own value now
+            const float current = parameter->getValue();
+            if (target->written < 0.0f || std::abs (current - target->written) > 1.0e-5f)
+                target->base = current;
+            const float value = juce::jlimit (0.0f, 1.0f, target->base.load() + target->offset.load());
+            if (std::abs (value - current) > 1.0e-5f)
+                parameter->setValue (value);
+            target->written = parameter->getValue();  // (as the plugin keeps it: it may round it)
+            target->shown = value;
+        }
+}
+
+void TrackAudioEngine::updateModulationBases()
+{
+    // The CCs' own values (their knobs may have moved them)
+    if (getExternalControllerValue == nullptr)
+        return;
+    for (int t = 0; t < (int) renderTracks.size(); ++t)
+        for (auto& target : renderTracks[(size_t) t]->modTargets)
+            if (target->kind == ModTarget::Kind::cc)
+                if (const float value = getExternalControllerValue (t, target->controller); value >= 0.0f)
+                    target->base = value;
+}
+
+void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& midi, const MidiEffectContext& context)
+{
+    // Audio thread: the notes (after the MIDI effects), the modulators' values, then their targets
+    Modulators::NoteInput notes;
+    bool heldBefore = false;
+    for (const auto& channel : track.notesHeld)
+        heldBefore = heldBefore || channel.any();
+    for (const auto metadata : midi)
+    {
+        const auto message = metadata.getMessage();
+        if (! message.isNoteOnOrOff() || ! juce::isPositiveAndBelow (message.getChannel() - 1, 16))
+            continue;
+        track.notesHeld[(size_t) message.getChannel() - 1][(size_t) message.getNoteNumber()] = message.isNoteOn();
+        notes.noteOn = notes.noteOn || message.isNoteOn();
+    }
+    for (const auto& channel : track.notesHeld)
+        notes.held = notes.held || channel.any();
+    notes.firstNoteOn = notes.noteOn && ! heldBefore;
+
+    std::array<float, Modulators::numSlots> values {};
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        const int type = track.modulatorType[(size_t) slot].load();
+        if (type == Modulators::none)
+        {
+            track.modulatorOutput[(size_t) slot] = 0.0f;
+            continue;
+        }
+        std::array<float, Modulators::maxParameters> parameters {};
+        for (int i = 0; i < Modulators::maxParameters; ++i)
+            parameters[(size_t) i] = track.modulatorParameters[(size_t) slot][(size_t) i].load();
+        auto& runtime = track.modulatorRuntime[(size_t) slot];
+        values[(size_t) slot] = Modulators::advance (type, runtime, parameters, context, currentSampleRate, notes);
+        track.modulatorOutput[(size_t) slot] = values[(size_t) slot];
+        track.modulatorStep[(size_t) slot] = runtime.step;
+    }
+
+    for (auto& target : track.modTargets)
+    {
+        float offset = 0.0f;
+        for (int slot = 0; slot < Modulators::numSlots; ++slot)
+            offset += target->depth[(size_t) slot].load() * values[(size_t) slot];
+        switch (target->kind)
+        {
+            case ModTarget::Kind::builtIn:
+            {
+                const float base = target->module->getBaseParameter (target->index);
+                const float normalised = target->numChoices > 1 ? base / (float) (target->numChoices - 1)
+                                                                : target->range.convertTo0to1 (juce::jlimit (target->range.start, target->range.end, base));
+                const float value = juce::jlimit (0.0f, 1.0f, normalised + offset);
+                target->module->setModulatedParameter (target->index, target->numChoices > 1 ? (float) juce::roundToInt (value * (float) (target->numChoices - 1))
+                                                                                             : target->range.convertFrom0to1 (value));
+                target->shown = value;
+                break;
+            }
+            case ModTarget::Kind::plugin:
+                // Set on the message thread (setting a plugin's parameter here can wait for it: hosted Audio Units
+                // take a lock that their parameter notifications on the message thread hold)
+                target->offset = offset;
+                break;
+            case ModTarget::Kind::onOff:
+            {
+                // On while its own state (on: 1) and the modulation are above the middle
+                const bool bypassed = target->module != nullptr ? target->module->bypassed.load() : target->slot->bypassed.load();
+                const float value = juce::jlimit (0.0f, 1.0f, (bypassed ? 0.0f : 1.0f) + offset);
+                const int on = value >= 0.5f ? 1 : 0;
+                if (target->module != nullptr)
+                    target->module->modulatedOn = on;
+                else
+                    target->slot->modulatedOn = on;
+                target->shown = value;
+                break;
+            }
+            case ModTarget::Kind::cc:
+            {
+                const float base = target->base.load();
+                if (base < 0.0f)
+                    break;
+                const float value = juce::jlimit (0.0f, 1.0f, base + offset);
+                const int cc = juce::roundToInt (value * 127.0f);
+                if (cc != target->lastCc)
+                {
+                    midi.addEvent (juce::MidiMessage::controllerEvent (target->channel, target->cc, cc), 0);
+                    target->lastCc = cc;
+                }
+                target->shown = value;
+                break;
+            }
+        }
+    }
 }

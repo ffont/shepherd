@@ -9,6 +9,7 @@
 #include "../MidiEffects.h"
 #include "BundledInstrumentEditor.h"
 #include "TrackPanel.h"
+#include "Modulators.h"
 #include "FxVisualizations.h"
 #include "TrackControllers.h"
 
@@ -373,6 +374,84 @@ namespace
 }
 
 //==============================================================================
+// A modulator slot (the column on the left of the panel): its type and number, and its shape (empty: "+"). Open: lit;
+// with no targets: dimmer.
+
+class TrackPanel::ModulatorSlotButton : public juce::Component,
+                                        private juce::Timer
+{
+public:
+    explicit ModulatorSlotButton (int slotToUse) : slot (slotToUse) {}
+
+    std::function<void()> onTap, onMenu;  // onMenu: long press or right click
+    void set (int typeToUse, const std::array<float, Modulators::maxParameters>& valuesToUse, bool openToUse, int targetsToUse)
+    {
+        if (typeToUse == type && valuesToUse == values && openToUse == open && targetsToUse == targets)
+            return;
+        type = typeToUse;
+        values = valuesToUse;
+        open = openToUse;
+        targets = targetsToUse;
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto colour = TrackAudioEngine::modulatorColour (slot);
+        auto bounds = getLocalBounds().toFloat().reduced (2.0f);
+        g.setColour (open ? colour.withAlpha (0.25f) : ShepherdColours::panel);
+        g.fillRoundedRectangle (bounds, 6.0f);
+        g.setColour (open ? colour : type == Modulators::none ? ShepherdColours::control : colour.withAlpha (targets > 0 ? 0.6f : 0.3f));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, open ? 2.0f : 1.0f);
+        auto inner = bounds.reduced (6.0f, 5.0f);
+        auto top = inner.removeFromTop (14.0f);
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        g.setColour (type == Modulators::none ? ShepherdColours::dimText : ShepherdColours::white);
+        g.drawText (type == Modulators::none ? juce::String (slot + 1) : Modulators::shortTypeName (type) + " " + juce::String (slot + 1),
+                    top, juce::Justification::centredLeft, false);
+        inner.removeFromTop (3.0f);
+        if (type == Modulators::none)
+        {
+            g.setColour (ShepherdColours::dimText);
+            g.setFont (juce::Font (juce::FontOptions (22.0f)));
+            g.drawText ("+", inner, juce::Justification::centred, false);
+            return;
+        }
+        ModulatorDrawing::drawShape (g, inner, type, values, targets > 0 || open ? colour : colour.withAlpha (0.5f), 1.5f);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        longPressed = false;
+        if (e.mods.isPopupMenu())
+        {
+            longPressed = true;
+            if (onMenu) onMenu();
+            return;
+        }
+        startTimer ((int) (LedButton::longPressSeconds * 1000.0));
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        if (! longPressed && e.mouseWasClicked() && onTap)
+            onTap();
+    }
+
+private:
+    void timerCallback() override
+    {
+        stopTimer();
+        longPressed = true;
+        if (onMenu) onMenu();
+    }
+
+    int slot = 0, type = Modulators::none, targets = 0;
+    std::array<float, Modulators::maxParameters> values {};
+    bool open = false, longPressed = false;
+};
+
+//==============================================================================
 // TrackPanel
 
 TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse, int trackIndex, DeviceDefinitions* deviceDefinitionsToUse)
@@ -407,6 +486,15 @@ TrackPanel::TrackPanel (Sequencer& sequencerToUse, TrackAudioEngine& engineToUse
     outputStrip = std::make_unique<ChannelStrip> (engine, track, false);
     addAndMakeVisible (*outputStrip);
 
+    // The modulator slots (left)
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        auto* button = modulatorSlots.add (new ModulatorSlotButton (slot));
+        button->onTap = [this, slot] { modulatorSlotTapped (slot); };
+        button->onMenu = [this, slot] { showModulatorSlotMenu (slot, modulatorSlots[slot]); };
+        addAndMakeVisible (button);
+    }
+
     rebuildCards();
 }
 
@@ -414,8 +502,18 @@ TrackPanel::~TrackPanel()
 {
     cards.clear();
     retiredCards.clear();
+    modulatorSlots.clear();
     outputStrip.reset();
     setLookAndFeel (nullptr);
+}
+
+std::vector<juce::ValueTree> TrackPanel::getAudioNodes() const
+{
+    const auto audio = ShepherdModel::getTracks (sequencer.getState())[(size_t) juce::jmax (0, track)].getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+    std::vector<juce::ValueTree> nodes { audio };
+    for (const auto& child : audio)
+        nodes.push_back (child);
+    return nodes;
 }
 
 juce::String TrackPanel::getStructureSignature() const
@@ -441,6 +539,15 @@ juce::String TrackPanel::getStructureSignature() const
         const auto view = deviceDefinitions->getView (device);
         signature << "|" << deviceDefinitions->forDevice (device).name << "/" << view.section << "/" << view.page << "/" << (int) deviceDefinitions->getAll().size();
     }
+    // The modulators: the one open, their types and targets, and whether LFOs follow the tempo (rate or Hz)
+    signature << "|m" << getOpenModulator();
+    for (int slot = 0; slot < Modulators::numSlots; ++slot)
+    {
+        signature << ";" << engine.getModulatorType (track, slot);
+        for (const auto& target : engine.getModulations (track, slot))
+            signature << "," << target.first;
+        signature << (engine.getModulatorParameter (track, slot, "sync") > 0.5f ? "t" : "h");
+    }
     for (const auto& effect : audio)
     {
         const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
@@ -460,10 +567,13 @@ void TrackPanel::rebuildCards()
     for (auto* card : cards)
         card->setVisible (false);
     retiredCards.swapWith (cards);
+    assignableSliders.clear();
+    modulatedButtons.clear();
     const auto colour = ShepherdColours::trackColour (track);
     const auto trackState = ShepherdModel::getTracks (sequencer.getState())[(size_t) juce::jmax (0, track)];
     const auto trackUuid = trackState.getProperty (ShepherdIDs::uuid).toString();
     const auto audio = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+    builtFrom = getAudioNodes();
     const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
     const bool usePlugin = source == "plugin", useAudio = source == "audio", useNone = source == "none";
     juce::Component::SafePointer<TrackPanel> safe (this);
@@ -903,6 +1013,10 @@ void TrackPanel::rebuildCards()
         auto* right = card->add (makeButton (">", [this, uuid] { engine.performTrackAction (ACTION_ADDRESS_TRACK_MOVE_EFFECT, track, { uuid, "1" }); }));
         auto* bypass = card->add (makeButton (bypassed ? "Off" : "On", [this, uuid, bypassed] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED, track, { uuid, bypassed ? "0" : "1" }); }));
         bypass->setLed (bypassed ? ShepherdColours::control : colour.darker (0.2f));
+        // Its on/off can be assigned to a master knob or modulated (long press): then lit by its state now
+        bypass->onLongPress = [this, uuid, safe = juce::Component::SafePointer<LedButton> (bypass)] { if (safe != nullptr) showAssignMenu ("fx:" + uuid + ":on", safe); };
+        bypass->onRightClick = bypass->onLongPress;
+        modulatedButtons.push_back ({ bypass, "fx:" + uuid + ":on", colour, ! bypassed });
         auto* remove = card->add (makeButton ("X", [this, uuid, slot]
         {
             if (slot != nullptr && closePluginEditor)
@@ -1232,6 +1346,8 @@ void TrackPanel::rebuildCards()
         cards.add (addBar ("+ AUDIO EFFECT", false));
     }
 
+    addModulatorCard (colour);
+
     for (auto* card : cards)
         cardsHolder.addAndMakeVisible (card);
     layoutCards();
@@ -1321,7 +1437,9 @@ void TrackPanel::refreshPluginParameterKnobs (const std::vector<std::pair<juce::
         auto* parameter = all[(int) slider->getProperties().getWithDefault ("index", -1)];
         if (parameter == nullptr || slider->isMouseButtonDown())
             continue;
-        const double value = parameter->getValue();
+        // Modulated: its own value (refreshModulation), not the one modulated
+        const auto base = slider->getProperties()["modBase"];
+        const double value = base.isVoid() ? (double) parameter->getValue() : (double) base;
         if (std::abs (value - slider->getValue()) > 1.0e-5)
             slider->setValue (value, juce::dontSendNotification);
     }
@@ -1356,6 +1474,8 @@ void TrackPanel::makeAssignable (juce::Slider& slider, const juce::String& contr
     if (assignable == nullptr)
         return;
     assignable->controller = controller;
+    if (TrackAudioEngine::canBeModulated (controller))
+        assignableSliders.push_back (&slider);
     assignable->onAssign = [this, safe = juce::Component::SafePointer<juce::Slider> (&slider), controller]
     {
         if (safe != nullptr)
@@ -1394,6 +1514,43 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
             engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (current), "" });
             rebuildCards();
         });
+    }
+    // Modulate with a modulator (a quarter of the range at first: an effect's on/off, all of it), or stop it; or with a
+    // new one, in the first empty slot
+    if (TrackAudioEngine::canBeModulated (controller))
+    {
+        menu.addSectionHeader ("Modulate " + (info.name.isNotEmpty() ? info.name : controller));
+        const juce::String depth = controller.endsWith (":on") ? "-1" : "0.25";
+        for (int slot = 0; slot < Modulators::numSlots; ++slot)
+        {
+            const int type = engine.getModulatorType (track, slot);
+            if (type == Modulators::none)
+                continue;
+            const auto name = Modulators::getName (slot, type);
+            const auto targets = engine.getModulations (track, slot);
+            const bool modulates = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
+            if (modulates)
+                menu.addItem ("Remove " + name + " modulation", [this, slot, controller]
+                {
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { juce::String (slot + 1), controller });
+                });
+            else
+                menu.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [this, slot, controller, depth]
+                {
+                    setOpenModulator (slot);
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (slot + 1), controller, depth });
+                });
+        }
+        const int empty = engine.getFirstEmptyModulatorSlot (track);
+        for (int type = 0; type < Modulators::types().size() && empty >= 0; ++type)
+            menu.addItem ("Modulate with a new " + Modulators::typeName (type), [this, empty, type, controller, depth]
+            {
+                if (engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (empty + 1), Modulators::types()[type] }).isOk())
+                {
+                    setOpenModulator (empty);
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
+                }
+            });
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
@@ -1435,6 +1592,366 @@ void TrackPanel::renameControl (const juce::String& deviceName, const juce::Stri
     }), true);
 }
 
+int TrackPanel::getOpenModulator() const
+{
+    const auto uuid = ShepherdModel::getTracks (sequencer.getState())[(size_t) juce::jmax (0, track)].getProperty (ShepherdIDs::uuid).toString();
+    const auto it = openModulators.find (uuid);
+    return it != openModulators.end() ? it->second : -1;
+}
+
+void TrackPanel::setOpenModulator (int slot)
+{
+    const auto uuid = ShepherdModel::getTracks (sequencer.getState())[(size_t) juce::jmax (0, track)].getProperty (ShepherdIDs::uuid).toString();
+    openModulators[uuid] = slot;
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TrackPanel> (this)] { if (safe != nullptr) safe->update(); });
+}
+
+void TrackPanel::showModulatorTypeMenu (int slot, juce::Component* target, std::function<void (int)> onType)
+{
+    const int current = engine.getModulatorType (track, slot);
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (lookAndFeel.get());
+    menu.addSectionHeader ("Modulator " + juce::String (slot + 1));
+    for (int type = 0; type < Modulators::types().size(); ++type)
+        menu.addItem (Modulators::typeName (type), true, type == current, [onType, type] { onType (type); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+}
+
+void TrackPanel::modulatorSlotTapped (int slot)
+{
+    // Empty: choose its type (then open); otherwise open or close its card
+    if (engine.getModulatorType (track, slot) == Modulators::none)
+    {
+        showModulatorTypeMenu (slot, modulatorSlots[slot], [this, slot] (int type)
+        {
+            if (engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (slot + 1), Modulators::types()[type] }).isOk())
+                setOpenModulator (slot);
+        });
+        return;
+    }
+    setOpenModulator (getOpenModulator() == slot ? -1 : slot);
+}
+
+void TrackPanel::showModulatorSlotMenu (int slot, juce::Component* target)
+{
+    // Its type, or clear it (its targets go back to their own values)
+    const int current = engine.getModulatorType (track, slot);
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (lookAndFeel.get());
+    menu.addSectionHeader (Modulators::getName (slot, current));
+    for (int type = 0; type < Modulators::types().size(); ++type)
+        menu.addItem (Modulators::typeName (type), true, type == current, [this, slot, type]
+        {
+            if (engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (slot + 1), Modulators::types()[type] }).isOk())
+                setOpenModulator (slot);
+        });
+    if (current != Modulators::none)
+    {
+        menu.addSeparator();
+        menu.addItem ("Clear slot", [this, slot]
+        {
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (slot + 1), "none" });
+            if (getOpenModulator() == slot)
+                setOpenModulator (-1);
+        });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+}
+
+void TrackPanel::addModulatorCard (juce::Colour colour)
+{
+    // The slot open: its type (header), its shape and value, its parameters and its targets (each with its depth).
+    // First in the row, next to the slots.
+    const int m = getOpenModulator();
+    const int type = juce::isPositiveAndBelow (m, Modulators::numSlots) ? engine.getModulatorType (track, m) : Modulators::none;
+    if (type == Modulators::none)
+        return;
+    const auto slotText = juce::String (m + 1);
+    const auto modColour = TrackAudioEngine::modulatorColour (m);
+    const bool isSteps = type == Modulators::steps;
+    auto* card = new Card (Modulators::getName (m, type).toUpperCase(), modColour, isSteps ? 760 : 680);
+    cards.insert (0, card);
+    card->onTitleTap = [this] { setOpenModulator (-1); };
+
+    // Its type, and close
+    std::vector<LedButton*> typeButtons;
+    for (int t = 0; t < Modulators::types().size(); ++t)
+    {
+        auto* button = card->add (makeButton (Modulators::shortTypeName (t), [this, slotText, t]
+        {
+            juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), slotText, t]
+            {
+                if (safe != nullptr)
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { slotText, Modulators::types()[t] });
+            });
+        }));
+        button->setLed (t == type ? modColour.darker (0.2f) : ShepherdColours::control);
+        button->setLabelColour (t == type ? ShepherdColours::black : ShepherdColours::white);
+        typeButtons.push_back (button);
+    }
+    auto* clear = card->add (makeButton ("Clear", [this, m, slotText]
+    {
+        juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), m, slotText]
+        {
+            if (safe == nullptr)
+                return;
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { slotText, "none" });
+            setOpenModulator (-1);
+        });
+    }));
+    auto* visualization = card->add (std::make_unique<ModulatorVisualization> (modColour));
+    if (isSteps)
+    {
+        // A drag on the steps sets them
+        visualization->setInterceptsMouseClicks (true, false);
+        visualization->onStep = [this, slotText] (int step, float value)
+        {
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track, { slotText, "step" + juce::String (step + 1), juce::String (value) });
+        };
+    }
+
+    // Its parameters: lists for choices, knobs for the others (LFOs: the rate or the Hz, by "sync"; steps: their values
+    // are drawn)
+    const auto specs = Modulators::getParameters (type);
+    const bool tempo = engine.getModulatorParameter (track, m, "sync") > 0.5f;
+    std::vector<std::pair<juce::Component*, juce::Label*>> controls;
+    std::vector<std::function<void()>> refreshers;
+    for (const auto& spec : specs)
+    {
+        if (type == Modulators::lfo && ((spec.id == "rate" && ! tempo) || (spec.id == "hz" && tempo)))
+            continue;
+        if (isSteps && spec.id.startsWith ("step") && spec.id != "steps")
+            continue;
+        const auto controller = "mod:" + slotText + ":" + spec.id;
+        const float value = engine.getModulatorParameter (track, m, spec.id);
+        if (! spec.choices.isEmpty())
+        {
+            auto* box = card->add (std::make_unique<juce::ComboBox>());
+            box->addItemList (spec.choices, 1);
+            box->setSelectedId (juce::roundToInt (value) + 1, juce::dontSendNotification);
+            box->onChange = [this, box, slotText, specId = spec.id]
+            {
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track, { slotText, specId, juce::String (box->getSelectedId() - 1) });
+            };
+            refreshers.push_back ([this, box, m, specId = spec.id]
+            {
+                if (! box->isPopupActive())
+                    box->setSelectedId (juce::roundToInt (engine.getModulatorParameter (track, m, specId)) + 1, juce::dontSendNotification);
+            });
+            controls.push_back ({ box, card->add (makeLabel (spec.name + knobSuffix (controller), 12.0f)) });
+        }
+        else
+        {
+            auto* slider = card->add (std::make_unique<AssignableSlider>());
+            makeAssignable (*slider, controller);
+            slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
+            slider->setColour (juce::Slider::rotarySliderFillColourId, modColour);
+            slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
+            slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
+            slider->setRange (spec.minimum, spec.maximum, Modulators::isInteger (spec) ? 1.0 : 0.0);
+            if (spec.isSkewed())
+                slider->setSkewFactorFromMidPoint (spec.centre);
+            slider->setDoubleClickReturnValue (true, spec.defaultValue);
+            slider->setNumDecimalPlacesToDisplay (Modulators::isInteger (spec) || spec.maximum - spec.minimum > 50.0f ? 0 : 2);
+            slider->setTextValueSuffix (spec.suffix);
+            slider->setValue (value, juce::dontSendNotification);
+            slider->onValueChange = [this, slider, slotText, specId = spec.id]
+            {
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, track, { slotText, specId, juce::String (slider->getValue(), 4) });
+            };
+            refreshers.push_back ([this, slider, m, specId = spec.id]
+            {
+                if (! slider->isMouseButtonDown())
+                    slider->setValue (engine.getModulatorParameter (track, m, specId), juce::dontSendNotification);
+            });
+            controls.push_back ({ slider, card->add (makeLabel (spec.name + knobSuffix (controller), 12.0f)) });
+        }
+        controls.back().second->setJustificationType (juce::Justification::centred);
+    }
+
+    // Its targets: the parameter, its depth (-100..100 % of its range) and X
+    auto* targetsLabel = card->add (makeLabel ("Targets (long press a knob: Modulate with)", 12.0f));
+    struct TargetRow { juce::Label* name; juce::Slider* depth; LedButton* remove; };
+    std::vector<TargetRow> rows;
+    const auto targets = engine.getModulations (track, m);
+    for (int t = 0; t < (int) targets.size(); ++t)
+    {
+        const auto controller = targets[(size_t) t].first;
+        const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
+        TargetRow row;
+        row.name = card->add (makeLabel (info.valid ? info.name : controller, 12.0f, ShepherdColours::white));
+        row.depth = card->add (std::make_unique<juce::Slider> (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
+        row.depth->setRange (-1.0, 1.0);
+        row.depth->getProperties().set ("bipolar", true);
+        row.depth->setDoubleClickReturnValue (true, 0.25);
+        row.depth->setTextBoxStyle (juce::Slider::TextBoxRight, true, 46, 16);
+        row.depth->setColour (juce::Slider::trackColourId, modColour);
+        row.depth->setColour (juce::Slider::backgroundColourId, ShepherdColours::control);
+        row.depth->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        row.depth->textFromValueFunction = [] (double v) { return (v > 0.0 ? "+" : "") + juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+        row.depth->valueFromTextFunction = [] (const juce::String& text) { return text.retainCharacters ("-0123456789.").getDoubleValue() / 100.0; };
+        row.depth->setValue (targets[(size_t) t].second, juce::dontSendNotification);
+        row.depth->onValueChange = [this, slider = row.depth, slotText, controller]
+        {
+            // (0 would remove it: the X does)
+            const double depth = std::abs (slider->getValue()) < 0.005 ? (slider->getValue() < 0.0 ? -0.01 : 0.01) : slider->getValue();
+            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, controller, juce::String (depth, 3) });
+        };
+        refreshers.push_back ([this, slider = row.depth, m, t]
+        {
+            const auto now = engine.getModulations (track, m);
+            if (! slider->isMouseButtonDown() && juce::isPositiveAndBelow (t, (int) now.size()))
+                slider->setValue (now[(size_t) t].second, juce::dontSendNotification);
+        });
+        row.remove = card->add (makeButton ("X", [this, slotText, controller]
+        {
+            juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), slotText, controller]
+            {
+                if (safe != nullptr)
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { slotText, controller });
+            });
+        }));
+        rows.push_back (row);
+    }
+    auto* addTarget = card->add (makeButton ("+ Target", nullptr));
+    addTarget->onTap = [this, m, safe = juce::Component::SafePointer<LedButton> (addTarget)] { if (safe != nullptr) showAddModulationMenu (m, safe); };
+    addTarget->setEnabled ((int) targets.size() < Modulators::maxTargets);
+
+    card->layout = [typeButtons, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps] (juce::Rectangle<int> b, juce::Rectangle<int> header)
+    {
+        // The type and Clear at the right of the title
+        clear->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
+        header.removeFromRight (8);
+        for (int i = (int) typeButtons.size(); --i >= 0;)
+            typeButtons[(size_t) i]->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
+        // Left: the shape and the parameters (4 columns); right: the targets
+        auto right = b.removeFromRight (260);
+        b.removeFromRight (10);
+        visualization->setBounds (b.removeFromTop (juce::jmin (isSteps ? 110 : 70, b.getHeight() / (isSteps ? 2 : 3))));
+        b.removeFromTop (6);
+        const int columns = isSteps ? 5 : 4, rowsCount = ((int) controls.size() + columns - 1) / columns;
+        const int cellWidth = b.getWidth() / columns, cellHeight = rowsCount > 0 ? juce::jmin (b.getHeight() / rowsCount, 110) : 0;
+        for (int i = 0; i < (int) controls.size(); ++i)
+        {
+            auto cell = juce::Rectangle<int> (b.getX() + (i % columns) * cellWidth, b.getY() + (i / columns) * cellHeight, cellWidth, cellHeight).reduced (3, 0);
+            controls[(size_t) i].second->setBounds (cell.removeFromBottom (16));
+            auto* control = controls[(size_t) i].first;
+            if (dynamic_cast<juce::ComboBox*> (control) != nullptr)
+                control->setBounds (cell.removeFromBottom (30).withTrimmedBottom (4));  // Above its name
+            else
+                control->setBounds (cell);
+        }
+        targetsLabel->setBounds (right.removeFromTop (18));
+        const int rowHeight = juce::jlimit (18, 26, (right.getHeight() - 30) / juce::jmax (1, Modulators::maxTargets));
+        for (const auto& row : rows)
+        {
+            auto line = right.removeFromTop (rowHeight);
+            row.remove->setBounds (line.removeFromRight (26).reduced (1));
+            row.depth->setBounds (line.removeFromRight (130));
+            row.name->setBounds (line);
+        }
+        right.removeFromTop (4);
+        addTarget->setBounds (right.removeFromTop (26).removeFromLeft (100));
+    };
+    card->refresh = [this, m, type, visualization, refreshers]
+    {
+        std::array<float, Modulators::maxParameters> values {};
+        const auto specs = Modulators::getParameters (type);
+        for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+            values[(size_t) i] = engine.getModulatorParameter (track, m, specs[(size_t) i].id);
+        if (! visualization->isMouseButtonDown())
+            visualization->setModulator (type, values, type == Modulators::steps ? engine.getModulatorStep (track, m) : -1);
+        visualization->pushValue (engine.getModulatorOutput (track, m));
+        for (const auto& refresh : refreshers)
+            refresh();
+    };
+}
+
+void TrackPanel::showAddModulationMenu (int slot, juce::Component* target)
+{
+    // The track's parameters, by the instrument or device and each effect (those modulated already: ticked)
+    const auto targets = engine.getModulations (track, slot);
+    const auto slotText = juce::String (slot + 1);
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (lookAndFeel.get());
+    menu.addSectionHeader ("Modulate with " + Modulators::getName (slot, engine.getModulatorType (track, slot)));
+    for (const auto& [group, controllers] : TrackControllers::getModulatable (engine, deviceDefinitions, track))
+    {
+        juce::PopupMenu sub;
+        for (const auto& controller : controllers)
+        {
+            const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
+            if (! info.valid)
+                continue;
+            const bool modulated = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
+            sub.addItem (controller.endsWith (":on") ? juce::String ("On/off") : info.name, ! modulated, modulated, [this, slotText, controller]
+            {
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, controller, controller.endsWith (":on") ? "-1" : "0.25" });
+            });
+        }
+        if (sub.getNumItems() > 0)
+            menu.addSubMenu (group, sub);
+    }
+    if (menu.getNumItems() <= 1)
+        menu.addItem ("No parameters (add an instrument or effects)", false, false, nullptr);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+}
+
+void TrackPanel::refreshModulation()
+{
+    // The slots: their types, shapes, targets and the one open
+    const int open = getOpenModulator();
+    for (int slot = 0; slot < modulatorSlots.size(); ++slot)
+    {
+        const int type = engine.getModulatorType (track, slot);
+        std::array<float, Modulators::maxParameters> values {};
+        const auto specs = Modulators::getParameters (type);
+        for (int i = 0; i < (int) specs.size() && i < Modulators::maxParameters; ++i)
+            values[(size_t) i] = engine.getModulatorParameter (track, slot, specs[(size_t) i].id);
+        modulatorSlots[slot]->set (type, values, slot == open && type != Modulators::none, (int) engine.getModulations (track, slot).size());
+    }
+    // The effects' On buttons: modulated, lit by their state now (in the modulator's colour)
+    for (const auto& item : modulatedButtons)
+    {
+        if (item.button == nullptr)
+            continue;
+        const auto info = engine.getModulationInfo (track, item.controller);
+        const bool on = info.modulated && info.current >= 0.0f ? info.current >= 0.5f : item.on;
+        item.button->setLed (on ? (info.modulated ? info.colour.darker (0.2f) : item.colour.darker (0.2f)) : ShepherdColours::control);
+    }
+    // Modulated knobs: the range their modulators move them in and their value now (their look and feel draws them)
+    for (auto& safe : assignableSliders)
+    {
+        auto* slider = dynamic_cast<AssignableSlider*> (safe.getComponent());
+        if (slider == nullptr)
+            continue;
+        auto& properties = slider->getProperties();
+        const auto info = engine.getModulationInfo (track, slider->controller);
+        if (! info.modulated)
+        {
+            if (properties.contains ("modMin"))
+            {
+                for (const auto* name : { "modMin", "modMax", "modCurrent", "modColour", "modBase" })
+                    properties.remove (name);
+                slider->repaint();
+            }
+            continue;
+        }
+        const juce::var current = info.current;
+        if (properties["modMin"] == juce::var (info.minimum) && properties["modMax"] == juce::var (info.maximum) && properties["modCurrent"] == current)
+            continue;
+        properties.set ("modMin", info.minimum);
+        properties.set ("modMax", info.maximum);
+        properties.set ("modCurrent", current);
+        properties.set ("modColour", (juce::int64) info.colour.getARGB());
+        if (slider->controller.startsWith ("param:") || slider->getProperties().contains ("index"))
+            properties.set ("modBase", info.base);
+        slider->repaint();
+    }
+}
+
 void TrackPanel::layoutCards()
 {
     const int height = viewport.getHeight() - (viewport.getHorizontalScrollBar().isVisible() ? 8 : 0);
@@ -1449,8 +1966,9 @@ void TrackPanel::layoutCards()
 
 void TrackPanel::update()
 {
-    if (getStructureSignature() != structureSignature)
+    if (getStructureSignature() != structureSignature || getAudioNodes() != builtFrom)
         rebuildCards();
+    refreshModulation();
     for (auto* card : cards)
         if (card->refresh)
             card->refresh();
@@ -1483,6 +2001,13 @@ void TrackPanel::resized()
     // Output (the track's mixer strip), always visible on the right
     outputStrip->setBounds (b.removeFromRight (outputWidth));
     b.removeFromRight (6);
+
+    // The modulator slots, on the left
+    auto column = b.removeFromLeft (modulatorColumnWidth);
+    b.removeFromLeft (6);
+    const int slotHeight = juce::jmin (78, column.getHeight() / Modulators::numSlots);
+    for (auto* slot : modulatorSlots)
+        slot->setBounds (column.removeFromTop (slotHeight));
 
     viewport.setBounds (b);
     layoutCards();

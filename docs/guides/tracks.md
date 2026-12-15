@@ -98,6 +98,8 @@ Parameters are named by a *controller* text and set with a value from 0 to 1 (th
 | --- | --- |
 | `'param:<index>'` | A parameter of the instrument plugin, by its index. |
 | `'fx:<effect uuid>:<index or id>'` | A parameter of an effect (see below). |
+| `'fx:<effect uuid>:on'` | An effect's on/off (below 0.5: off). |
+| `'mod:<slot>:<parameter id>'` | A parameter of a modulator (see below); a target's depth: `'mod:<slot>:target:<n>'`. |
 | `'cc:<number>'` | A control change sent to the track's output device. |
 
 ```python
@@ -118,6 +120,49 @@ track.reset_master_knobs()                         # The first 8 parameters agai
 track.reset_master_knobs(['param:4', 'param:5'])
 track.audio.get_master_knobs()                     # ['param:4', 'param:5', '', ...]
 ```
+
+## Modulators
+
+Each track has 4 modulator slots (1 to 4), each empty or a modulator that moves the track's parameters while it plays:
+
+- **LFO**: a shape (sine, triangle, saw up and down, square, random) at a rate that follows the tempo or in Hz, free
+  (on the beat) or restarted by each note (or one cycle from each note), with a fade in and a polarity.
+- **Envelope**: attack, decay, sustain and release, started by the track's notes.
+- **Steps**: a sequence of 1 to 16 values (0 to 100 %), a step at each rate (on the beat, or from each note), with a
+  glide to the next one.
+
+Each moves up to 8 parameters, by a depth from -1 to 1 of the parameter's range, around the parameter's own value. Their
+parameters are set in their own units:
+
+```python
+track.set_modulator_type(1, 'lfo')
+cutoff = 'fx:{}:cutoff'.format(track.audio.effects[0].uuid)
+track.set_modulation(1, cutoff, 0.4)               # Adds a target (or changes its depth)
+track.set_modulator_parameter(1, 'rate', 7)        # 1/8 (see set_modulator_parameter)
+track.set_modulator_parameter(1, 'shape', 1)       # Triangle
+track.set_modulator_type(2, 'steps')
+track.set_modulator_parameter(2, 'steps', 4)
+track.set_modulator_parameter(2, 'step3', 0)
+track.set_modulation(2, 'param:3', -0.25)
+track.set_modulation(2, 'fx:{}:on'.format(track.audio.effects[1].uuid), -1)  # Off on the high steps
+track.audio.get_modulations(1)                     # {'fx:...:cutoff': 0.4}
+track.remove_modulation(2, 'param:3')
+track.set_modulator_type(2, 'none')                # Clears the slot
+```
+
+The modulation is not saved in the parameters: a parameter keeps its own value (set as usual, by its knob, automation
+or the plugin's own interface), and the modulators move it from there. An effect's on/off (`fx:<uuid>:on`) is on while
+its own state (on: 1, off: 0) plus the modulation is 0.5 or more. A `cc:` target sends the modulated control changes to
+the track's device. The modulators' parameters can be assigned to the 8 knobs and automated (`mod:<slot>:<parameter>`,
+e.g. `mod:1:rate`; a target's depth is `mod:<slot>:target:<n>`).
+
+In the app, the track panel has the 4 slots on its left, each drawn as its modulator's shape: a tap on an empty one
+chooses its type, on another opens its card (its type, shape and value, its parameters and its targets; the steps are
+drawn on the shape), and a long press changes its type or clears it. A long press (or right click) on a parameter's
+knob, or on an effect's On button, has *Modulate with* each modulator, or with a new one. Modulated knobs show the range
+they move in, and a dot where they are now. On the Push: hold Shift and touch a knob (in the Device view), or hold
+Shift and press an effect's button (its on/off), for *Modulate with*; the **Mod** button, first in the chain, has the 4
+slots on the lower row, and the slot's parameters, steps and targets' depths on the encoders (Page left and right).
 
 ## Effects
 

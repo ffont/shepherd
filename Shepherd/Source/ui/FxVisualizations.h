@@ -37,6 +37,7 @@
 #include <JuceHeader.h>
 #include "ShepherdModel.h"
 #include "TrackAudioEngine.h"
+#include "Modulators.h"
 
 
 /** Base of the visualizations: background, grid and the "effect on" look. */
@@ -851,4 +852,172 @@ private:
     juce::String type;
     juce::NamedValueSet values;
     float inputLevel = -100.0f;
+};
+
+
+/** A modulator (Modulators.h): on the left its shape (an LFO's cycle, or the envelope), on the right its value over
+    the last seconds (pushed by the panel at 30 Hz). */
+namespace ModulatorDrawing
+{
+    /** The shape of a modulator (its type and parameters, Modulators::getParameters order) in an area: two cycles
+        of an LFO, an envelope's stages, or the steps (as bars, the one playing brighter: step >= 0). */
+    inline void drawShape (juce::Graphics& g, juce::Rectangle<float> area, int type, const std::array<float, Modulators::maxParameters>& values,
+                           juce::Colour colour, float thickness = 1.8f, int step = -1)
+    {
+        const bool bipolar = ! Modulators::isUnipolar (type, values);
+        auto yOf = [bipolar] (juce::Rectangle<float> r, float v)
+        {
+            const float normalised = bipolar ? (v + 1.0f) * 0.5f : v;
+            return r.getBottom() - juce::jlimit (0.0f, 1.0f, normalised) * r.getHeight();
+        };
+        if (type == Modulators::steps)
+        {
+            const int count = juce::jlimit (1, Modulators::maxSteps, juce::roundToInt (values[(size_t) Modulators::stepsCount]));
+            const float width = area.getWidth() / (float) count, zero = yOf (area, 0.0f);
+            for (int i = 0; i < count; ++i)
+            {
+                const float y = yOf (area, Modulators::stepValue (values, i));
+                auto bar = juce::Rectangle<float> (area.getX() + width * (float) i, juce::jmin (y, zero), width, juce::jmax (1.5f, std::abs (zero - y)));
+                g.setColour (i == step ? colour.brighter (0.6f) : colour.withAlpha (step >= 0 ? 0.6f : 0.85f));
+                g.fillRect (bar.reduced (width > 6.0f ? 1.0f : 0.5f, 0.0f));
+            }
+            return;
+        }
+        juce::Path shape;
+        if (type == Modulators::lfo)
+        {
+            const int shapeType = juce::roundToInt (values[(size_t) Modulators::lfoShape]);
+            const double phaseOffset = values[(size_t) Modulators::lfoPhase] / 360.0;
+            juce::Random random (7);
+            float held = 0.0f;
+            for (int i = 0; i <= 64; ++i)
+            {
+                const double phase = std::fmod (i / 64.0 * 2.0 + phaseOffset, 1.0);  // Two cycles
+                if (i % 8 == 0)
+                    held = random.nextFloat() * 2.0f - 1.0f;
+                float v = Modulators::lfoShapeValue (shapeType, phase, held);
+                if (! bipolar)
+                    v = (v + 1.0f) * 0.5f;
+                const juce::Point<float> point (area.getX() + area.getWidth() * (float) i / 64.0f, yOf (area, v));
+                i == 0 ? shape.startNewSubPath (point) : shape.lineTo (point);
+            }
+        }
+        else if (type == Modulators::envelope)
+        {
+            // Attack, decay, sustain (a fixed part) and release, their widths by their times
+            const float a = values[(size_t) Modulators::envAttack], d = values[(size_t) Modulators::envDecay];
+            const float s = values[(size_t) Modulators::envSustain] * 0.01f, r = values[(size_t) Modulators::envRelease];
+            const float total = a + d + r, hold = total * 0.25f + 1.0f;
+            auto x = [&] (float t) { return area.getX() + area.getWidth() * t / (total + hold); };
+            shape.startNewSubPath (x (0.0f), yOf (area, 0.0f));
+            shape.lineTo (x (a), yOf (area, 1.0f));
+            for (int i = 1; i <= 16; ++i)
+                shape.lineTo (x (a + d * (float) i / 16.0f), yOf (area, s + (1.0f - s) * std::exp (-5.0f * (float) i / 16.0f)));
+            shape.lineTo (x (a + d + hold), yOf (area, s));
+            for (int i = 1; i <= 16; ++i)
+                shape.lineTo (x (a + d + hold + r * (float) i / 16.0f), yOf (area, s * std::exp (-5.0f * (float) i / 16.0f)));
+        }
+        g.setColour (colour);
+        g.strokePath (shape, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+
+class ModulatorVisualization : public FxVisualization
+{
+public:
+    explicit ModulatorVisualization (juce::Colour accentColour) : FxVisualization (accentColour) {}
+    void setAccent (juce::Colour colour) { if (colour != accent) { accent = colour; repaint(); } }
+
+    /** The modulator's type and parameters (Modulators::getParameters order), and the step playing (steps). */
+    void setModulator (int typeToUse, const std::array<float, Modulators::maxParameters>& parameters, int stepToUse = -1)
+    {
+        if (typeToUse == type && parameters == values && stepToUse == step)
+            return;
+        type = typeToUse;
+        values = parameters;
+        step = stepToUse;
+        repaint();
+    }
+
+    void pushValue (float value)
+    {
+        history[(size_t) position] = value;
+        position = (position + 1) % (int) history.size();
+        filled = juce::jmin (filled + 1, (int) history.size());
+        repaint();
+    }
+
+    /** Steps: where the shape is drawn (to edit the steps there, see StepsEditor). */
+    juce::Rectangle<float> getShapeArea() const
+    {
+        auto area = plotArea();
+        return area.removeFromLeft (juce::jmin (area.getHeight() * (type == Modulators::steps ? 3.0f : 1.6f), area.getWidth() * (type == Modulators::steps ? 0.6f : 0.35f)));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawBackground (g);
+        auto area = plotArea();
+        const auto shapeArea = getShapeArea();
+        area.removeFromLeft (shapeArea.getWidth() + 8.0f);
+        const bool bipolar = ! Modulators::isUnipolar (type, values);
+        // y of a value (bipolar: -1..1, otherwise 0..1)
+        auto yOf = [bipolar] (juce::Rectangle<float> r, float v)
+        {
+            const float normalised = bipolar ? (v + 1.0f) * 0.5f : v;
+            return r.getBottom() - juce::jlimit (0.0f, 1.0f, normalised) * r.getHeight();
+        };
+        for (auto r : { shapeArea, area })
+        {
+            g.setColour (gridColour());
+            g.drawHorizontalLine (juce::roundToInt (yOf (r, 0.0f)), r.getX(), r.getRight());
+        }
+        ModulatorDrawing::drawShape (g, shapeArea, type, values, curveColour(), 1.8f, step);
+
+        // The value over the last seconds, the newest on the right
+        if (filled > 1)
+        {
+            juce::Path trace;
+            const int size = (int) history.size();
+            for (int i = 0; i < filled; ++i)
+            {
+                const float v = history[(size_t) ((position - filled + i + size) % size)];
+                const juce::Point<float> point (area.getRight() - area.getWidth() * (float) (filled - 1 - i) / (float) (size - 1), yOf (area, v));
+                i == 0 ? trace.startNewSubPath (point) : trace.lineTo (point);
+            }
+            g.setColour (curveColour().withAlpha (0.9f));
+            g.strokePath (trace, juce::PathStrokeType (1.5f));
+            const float last = history[(size_t) ((position - 1 + size) % size)];
+            g.setColour (juce::Colours::white);
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ area.getRight() - 1.0f, yOf (area, last) }));
+        }
+    }
+
+    // Steps: a drag on them sets their values (onStep: the step and its value, 0..100)
+    std::function<void (int, float)> onStep;
+    void mouseDown (const juce::MouseEvent& e) override { editStep (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { editStep (e); }
+
+private:
+    void editStep (const juce::MouseEvent& e)
+    {
+        const auto area = getShapeArea();
+        if (type != Modulators::steps || onStep == nullptr || area.getWidth() <= 0.0f)
+            return;
+        const int count = juce::jlimit (1, Modulators::maxSteps, juce::roundToInt (values[(size_t) Modulators::stepsCount]));
+        const int index = (int) ((e.position.x - area.getX()) / area.getWidth() * (float) count);
+        if (! juce::isPositiveAndBelow (index, count))
+            return;
+        const float value = juce::jlimit (0.0f, 100.0f, std::round ((area.getBottom() - e.position.y) / area.getHeight() * 100.0f));
+        if (std::abs (values[(size_t) (Modulators::stepsFirstValue + index)] - value) < 0.5f)
+            return;
+        values[(size_t) (Modulators::stepsFirstValue + index)] = value;
+        repaint();
+        onStep (index, value);
+    }
+
+    int type = Modulators::lfo, step = -1;
+    std::array<float, Modulators::maxParameters> values {};
+    std::array<float, 90> history {};  // 3 seconds at 30 Hz
+    int position = 0, filled = 0;
 };

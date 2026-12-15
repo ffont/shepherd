@@ -6,6 +6,11 @@
     The track panel, sliding up from the bottom when a track is selected
     (tap on its button). From left to right:
 
+    - The modulators: a column of 4 slots on the left, each empty or an
+      LFO, an envelope or a step sequence (Modulators.h), drawn as its shape.
+      A tap on an empty slot chooses its type, on another opens its card (or
+      closes it): its type, shape, parameters (steps: drawn on the shape) and
+      targets. Long press on a slot: change its type, or clear it.
     - The source: the external device the track plays (its MIDI output and
       the audio inputs where its audio comes in, its device definition (the
       device's, chosen in Setup > Hardware devices), and knobs for the MIDI CCs of a page of its
@@ -23,8 +28,9 @@
     - The output: the track's strip of the mixer without its name (pan, mute,
       solo, volume fader and level meter), always visible on the right.
 
-    The knobs of the parameters (of plugins and effects) can be
-    assigned to the 8 knobs at the top (right click or long press on one).
+    The knobs of the parameters (of plugins, effects and modulators) and the
+    effects' On buttons can be assigned to the 8 knobs at the top, and
+    modulated (right click or long press on one).
 
     And a floating panel (for plugin UIs and the audio settings).
 
@@ -101,6 +107,8 @@ public:
     void update() override;
     /** Debug: the master knob menu of a parameter knob (by its order in the panel), as a right click on it. */
     void debugShowAssignMenu (int index);
+    /** Debug: opens a modulator slot's card. */
+    void debugOpenModulator (int slot) { setOpenModulator (slot); }
     void paint (juce::Graphics& g) override;
     void resized() override;
 
@@ -110,6 +118,25 @@ private:
     void rebuildCards();
     /** The effects that can be added (MIDI or audio), as a menu next to the target. */
     void showAddEffectMenu (bool midi, juce::Component* target);
+    /** The track's modulators (Modulators.h): the card of the slot open (its type, shape, parameters and targets),
+        first in the row; and the slots' column (left), its menus. */
+    void addModulatorCard (juce::Colour colour);
+    void showAddModulationMenu (int slot, juce::Component* target);
+    void modulatorSlotTapped (int slot);
+    void showModulatorSlotMenu (int slot, juce::Component* target);
+    /** A menu of the modulator types; onType gets the type chosen. */
+    void showModulatorTypeMenu (int slot, juce::Component* target, std::function<void (int)> onType);
+    int getOpenModulator() const;  // The slot whose card is shown (-1: none)
+    void setOpenModulator (int slot);
+    /** The knobs' modulation arcs (and modulated plugin knobs at their own values), at 30 Hz. */
+    void refreshModulation();
+    static inline std::map<juce::String, int> openModulators;  // The slot open, by track uuid (while the app runs)
+    class ModulatorSlotButton;
+    juce::OwnedArray<ModulatorSlotButton> modulatorSlots;
+    static constexpr int modulatorColumnWidth = 58;
+    std::vector<juce::Component::SafePointer<juce::Slider>> assignableSliders;  // The knobs that can be modulated
+    struct ModulatedButton { juce::Component::SafePointer<LedButton> button; juce::String controller; juce::Colour colour; bool on; };
+    std::vector<ModulatedButton> modulatedButtons;  // The effects' On buttons (lit by their state with the modulation)
     /** The cards collapsed (see rebuildCards), while the app runs. */
     static inline std::set<juce::String> collapsedPanels;
     juce::String getStructureSignature() const;
@@ -138,6 +165,8 @@ private:
     DeviceDefinitions* deviceDefinitions = nullptr;
     int track = 0;
     juce::String structureSignature;
+    std::vector<juce::ValueTree> builtFrom;  // The TRACK_AUDIO and effects the cards read (undo replaces them: rebuilt)
+    std::vector<juce::ValueTree> getAudioNodes() const;
     std::map<juce::String, int> eqSelectedBands;  // The band shown by each EQ card (by effect uuid)
 
     LedButton closeButton { "Close" };

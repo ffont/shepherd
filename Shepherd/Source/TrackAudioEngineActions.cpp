@@ -14,6 +14,7 @@
 
 #include "TrackAudioEngine.h"
 #include "MidiEffects.h"
+#include "Modulators.h"
 #if SHEPHERD_SPECTRAL_STRETCH
 #include "SpectralStretch.h"
 #endif
@@ -195,7 +196,9 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         ACTION_ADDRESS_TRACK_ADD_EFFECT,
         ACTION_ADDRESS_TRACK_REMOVE_EFFECT, ACTION_ADDRESS_TRACK_MOVE_EFFECT, ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED,
         ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS,
-        ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE };
+        ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE,
+        ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER, ACTION_ADDRESS_TRACK_SET_MODULATION,
+        ACTION_ADDRESS_TRACK_REMOVE_MODULATION };
     if (! trackActions.contains (action))
         return std::nullopt;
 
@@ -220,6 +223,40 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     };
     const auto trackUuid = parameters[0];
 
+    // Modulators: their slot, 1 to 4
+    const int modulatorSlot = parameters[1].getIntValue() - 1;
+    auto badSlot = [&parameters]() -> std::optional<ActionResult>
+    {
+        if (Modulators::slotIndex (parameters[1]) < 0)
+            return ActionResult::fail ("No modulator slot " + parameters[1] + " (1 to " + juce::String (Modulators::numSlots) + ")");
+        return std::nullopt;
+    };
+    if (action == ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE)
+    {
+        if (auto error = need (2, "the slot (1 to 4) and the type (lfo, envelope, steps or none)")) return error;
+        if (auto error = badSlot()) return error;
+        return setModulatorType (track, modulatorSlot, parameters[2]);
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_MODULATOR_PARAMETER)
+    {
+        if (parameters.size() < 4 || ! isNumber (parameters[3]))
+            return ActionResult::fail ("Missing the slot (1 to 4), the parameter and its value");
+        if (auto error = badSlot()) return error;
+        return setModulatorParameter (track, modulatorSlot, parameters[2], parameters[3].getFloatValue());
+    }
+    if (action == ACTION_ADDRESS_TRACK_SET_MODULATION)
+    {
+        if (parameters.size() < 4 || ! isNumber (parameters[3]))
+            return ActionResult::fail ("Missing the slot (1 to 4), the parameter (a controller) and the depth (-1..1)");
+        if (auto error = badSlot()) return error;
+        return setModulation (track, modulatorSlot, parameters[2], parameters[3].getFloatValue());
+    }
+    if (action == ACTION_ADDRESS_TRACK_REMOVE_MODULATION)
+    {
+        if (auto error = need (2, "the slot (1 to 4) and the parameter (a controller)")) return error;
+        if (auto error = badSlot()) return error;
+        return removeModulation (track, modulatorSlot, parameters[2]);
+    }
     if (action == ACTION_ADDRESS_TRACK_SET_SOURCE)
     {
         if (auto error = need (1, "the source")) return error;

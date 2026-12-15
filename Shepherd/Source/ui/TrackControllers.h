@@ -5,7 +5,8 @@
 
     The parameters of a track by their controller strings: the ones of
     TrackAudioEngine (see parameterChangedByUser: "param:<index>",
-    "fx:<effect uuid>:<index or id>") and the MIDI CCs of the
+    "fx:<effect uuid>:<index or id>", an effect's on/off "fx:<effect uuid>:on",
+    the modulators' "mod:<slot>:<parameter id>") and the MIDI CCs of the
     track's external device ("cc:<number>", named by its device definition).
     Used by the 8 knobs at the top (the master knobs: a parameter assigned to
     each) and the track panel (to assign them).
@@ -127,6 +128,48 @@ namespace TrackControllers
                     signature << "|" << effect.getProperty (TrackAudioIDs::uuid).toString();
         }
         return signature;
+    }
+
+    /** The parameters modulators can move, in groups (the source's, then each effect's, with its on/off), for a
+        menu. Plugins: the parameters shown in the panel (their page). */
+    inline std::vector<std::pair<juce::String, juce::StringArray>> getModulatable (TrackAudioEngine& engine, DeviceDefinitions* definitions, int track)
+    {
+        std::vector<std::pair<juce::String, juce::StringArray>> groups;
+        const auto source = sourceOf (engine, track);
+        if (source == "device")
+            groups.push_back ({ "Device", getDefaults (engine, definitions, track, 128) });
+        else if (source == "plugin")
+        {
+            juce::StringArray controllers;
+            for (auto index : engine.getShownInstrumentParameters (track))
+                controllers.add ("param:" + juce::String (index));
+            if (auto slot = engine.getInstrumentSlot (track); slot != nullptr && slot->instance != nullptr)
+                groups.push_back ({ slot->description.name, controllers });
+        }
+        for (const auto& effect : engine.getTrackAudioState (track, false))
+        {
+            if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT))
+                continue;
+            const auto uuid = effect.getProperty (TrackAudioIDs::uuid).toString();
+            const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+            juce::StringArray controllers;
+            juce::String name = BuiltInEffects::getName (type);
+            if (type == "plugin")
+            {
+                const auto slot = engine.getEffectPluginSlot (track, uuid);
+                if (slot == nullptr || slot->instance == nullptr)
+                    continue;
+                name = slot->description.name;
+                for (auto index : engine.getShownPluginParameters (track, uuid))
+                    controllers.add ("fx:" + uuid + ":" + juce::String (index));
+            }
+            else
+                for (const auto& spec : BuiltInEffects::getParameters (type))
+                    controllers.add ("fx:" + uuid + ":" + spec.id);
+            controllers.add ("fx:" + uuid + ":on");  // Its on/off
+            groups.push_back ({ name, controllers });
+        }
+        return groups;
     }
 
     /** Starts the track's master knobs again (the first 8 parameters) if its instrument changed. */

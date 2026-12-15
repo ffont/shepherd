@@ -73,6 +73,7 @@ parameters_data = {
     'masterknobnames': (str, "master_knob_names"),  # "|"-separated ("": the parameter's name)
     'masterknobs': (str, "master_knobs"),  # The parameters of the 8 knobs at the top, "|"-separated
     'masterknobssource': (str, "master_knobs_source"),
+    'modulators': (str, "modulators"),  # The track's modulators (JSON, see TrackAudio.get_modulators)
     'mastergain': (float, "master_gain"),  # Session: dB
     'mastereffects': (str, "master_effects"),  # Session: JSON, the master EQ and limiter (see Session.master_effect)
     'meter': (int, "meter"),
@@ -836,6 +837,34 @@ class Track(BaseShepherdClass):
         values = [effect_type] if plugin is None else ['plugin', _plugin_identifier(plugin)]
         return self._element_from_result(self._track_action('/track/addEffect', values, wait=wait), 'effect')
 
+    def set_modulator_type(self, slot, modulator_type, wait=True):
+        """Sets the type of one of the track's 4 modulator slots (1 to 4): 'lfo', 'envelope', 'steps', or 'none' to
+        clear it (its targets go back to their own values). Another type starts from its defaults and keeps the
+        slot's targets."""
+        return self._track_action('/track/setModulatorType', [slot, modulator_type], wait=wait)
+
+    def set_modulator_parameter(self, slot, parameter, value, wait=True):
+        """Sets a parameter of the modulator in a slot (1 to 4; set its type first), in its own units.
+        LFO: 'shape' (0 sine, 1 triangle, 2 saw up, 3 saw down, 4 square, 5 random), 'sync' (0 Hz, 1 tempo),
+        'rate' (with tempo: 0 8 bars, 1 4 bars, 2 2 bars, 3 1 bar, 4 1/2, 5 1/4, 6 1/4T, 7 1/8, 8 1/8T, 9 1/16, 10 1/16T,
+        11 1/32), 'hz' (0.02..20), 'phase' (0..360 degrees), 'mode' (0 free, 1 restarts at each note, 2 one shot),
+        'fade' (0..4000 ms, in after each note) and 'polarity' (0 bipolar, 1 unipolar).
+        Envelope (started by the track's notes): 'attack', 'decay', 'release' (ms), 'sustain' (0..100 %) and
+        'mode' (0 retrigger, 1 legato).
+        Steps: 'steps' (1..16), 'rate' (as an LFO's), 'mode' (0 free: on the beat, 1 from each note), 'glide'
+        (0..100 % of a step), 'polarity' (0 bipolar, 1 unipolar) and the values 'step1'..'step16' (0..100 %)."""
+        return self._track_action('/track/setModulatorParameter', [slot, parameter, value], wait=wait)
+
+    def set_modulation(self, slot, controller, depth, wait=True):
+        """Makes the modulator in a slot (1 to 4) move a parameter (a controller, see set_parameter; an effect's
+        on/off: 'fx:<uuid>:on'), by depth (-1..1 of the parameter's range), or changes its depth. A modulator has up
+        to 8 targets."""
+        return self._track_action('/track/setModulation', [slot, controller, depth], wait=wait)
+
+    def remove_modulation(self, slot, controller, wait=True):
+        """Stops the modulator in a slot moving a parameter (it goes back to its own value)."""
+        return self._track_action('/track/removeModulation', [slot, controller], wait=wait)
+
     def set_master_knob(self, knob, controller, wait=True):
         """Assigns a parameter (a controller, see set_parameter; '' for none) to one of the 8 knobs at the top (0..7)."""
         return self._track_action('/track/setMasterKnob', [knob, controller or ''], wait=wait)
@@ -1374,6 +1403,7 @@ class TrackAudio(BaseShepherdClass):
     master_knob_names: str
     master_knobs: str
     master_knobs_source: str
+    modulators: str
     mute: bool
     preset_modified: bool
     user_preset: str
@@ -1406,6 +1436,21 @@ class TrackAudio(BaseShepherdClass):
     def get_master_knobs(self) -> List[str]:
         """The parameters assigned to the 8 knobs at the top ("" for a knob without one)."""
         return getattr(self, 'master_knobs', '').split('|') if getattr(self, 'master_knobs', '') else []
+
+    def get_modulators(self) -> dict:
+        """The track's modulators by slot ('1' to '4'; empty slots are missing): their type, the parameters set (the
+        others have their defaults) and their targets: {'1': {'type': 'lfo', 'rate': 7, 'targets':
+        {'fx:<uuid>:cutoff': 0.4}}}. See Track.set_modulator_type."""
+        text = getattr(self, 'modulators', '')
+        return json.loads(text) if text else {}
+
+    def get_modulator_type(self, slot) -> str:
+        """The type of a slot (1 to 4): 'lfo', 'envelope', 'steps', or 'none'."""
+        return self.get_modulators().get(str(slot), {}).get('type', 'none')
+
+    def get_modulations(self, slot) -> dict:
+        """The targets (controllers) of the modulator in a slot (1 to 4) and their depths (-1..1)."""
+        return self.get_modulators().get(str(slot), {}).get('targets', {})
 
 
 class AudioEffect(BaseShepherdClass):

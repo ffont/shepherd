@@ -56,6 +56,7 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (masterKnobNames)    // Their names, if renamed ("|"-separated; "": the parameter's)
     DECLARE_TRACK_AUDIO_ID (masterKnobsSource)  // What they started from (see TrackControllers::getSourceSignature)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
+    DECLARE_TRACK_AUDIO_ID (modulators)         // The track's modulators (Modulators.h), JSON: see TrackAudioEngine::setModulatorType
     DECLARE_TRACK_AUDIO_ID (masterEffects)      // The master bus's EQ and limiter (SESSION, JSON: see TrackAudioEngine::setMasterEffect)
     DECLARE_TRACK_AUDIO_ID (preset)             // Built-in effects: the preset chosen last (index)
     DECLARE_TRACK_AUDIO_ID (userPreset)         // The instrument (TRACK_AUDIO) or effect: the user preset chosen last (its name)
@@ -108,6 +109,7 @@ struct BuiltInEffects
 class AudioEffectModule
 {
 public:
+    AudioEffectModule() { for (auto& value : modulated) value.store (std::numeric_limits<float>::quiet_NaN()); }
     virtual ~AudioEffectModule() = default;
     virtual void prepare (double sampleRate, int maximumBlockSize) = 0;
     virtual void process (juce::AudioBuffer<float>& buffer, int numSamples) = 0;
@@ -116,15 +118,26 @@ public:
     virtual bool isMidi() const { return false; }
     virtual void processMidi (juce::MidiBuffer&, const MidiEffectContext&) {}
 
-    /** Parameter values (set on the message thread). */
+    /** Parameter values (set on the message thread). getParameter is the value with its modulation (Modulators.h),
+        if it has one; getBaseParameter its own. */
     void setParameter (int index, float value) { if (juce::isPositiveAndBelow (index, (int) parameters.size())) parameters[(size_t) index].store (value); }
-    float getParameter (int index) const { return parameters[(size_t) index].load(); }
+    float getParameter (int index) const
+    {
+        const float value = modulated[(size_t) index].load();
+        return std::isnan (value) ? parameters[(size_t) index].load() : value;
+    }
+    float getBaseParameter (int index) const { return parameters[(size_t) index].load(); }
+    /** The modulated value of a parameter (audio thread; NaN: none). */
+    void setModulatedParameter (int index, float value) { if (juce::isPositiveAndBelow (index, (int) modulated.size())) modulated[(size_t) index].store (value); }
 
     std::atomic<bool> bypassed { false };
+    std::atomic<int> modulatedOn { -1 };  // Its on/off moved by a modulator (audio thread; -1: none)
+    bool isOff() const { const int on = modulatedOn.load(); return on >= 0 ? on == 0 : bypassed.load(); }
     std::atomic<float> inputLevelDb { -100.0f };  // RMS level at the input of the effect (last block), for the UI
 
 protected:
     std::array<std::atomic<float>, 16> parameters {};
+    std::array<std::atomic<float>, 16> modulated;
 };
 
 
@@ -138,6 +151,8 @@ struct PluginSlot
     juce::AudioBuffer<float> scratch;  // As many channels as the plugin uses
     juce::MidiBuffer emptyMidi;
     std::atomic<bool> bypassed { false };  // Effect plugins without a bypass parameter
+    std::atomic<int> modulatedOn { -1 };  // Its on/off moved by a modulator (audio thread; -1: none)
+    bool isOff() const { const int on = modulatedOn.load(); return on >= 0 ? on == 0 : bypassed.load(); }
 };
 
 
@@ -235,8 +250,42 @@ public:
         int numSteps = 0;  // > 1: discrete (choices or steps)
     };
     ControllerInfo getControllerInfo (int trackIndex, const juce::String& controller);
+    /** An effect's name: its type's, or its plugin's. */
+    juce::String getEffectName (int trackIndex, const juce::String& effectUuid);
     /** Sets a parameter by its controller (0..1), as its knob in the track panel does (automation recording included). */
     void setControllerValue (int trackIndex, const juce::String& controller, float normalisedValue);
+
+    /** The track's modulators (Modulators.h): 4 slots (0..3 here, "1" to "4" in actions and controllers), each
+        empty or an LFO, an envelope or steps (Modulators::Type). Their types, parameters (in their own ranges, e.g. Hz)
+        and targets are kept in the TRACK_AUDIO property "modulators", JSON: {"1": {"type": "lfo", "rate": 5,
+        "targets": {"fx:<uuid>:cutoff": 0.4, "param:3": -0.2}}, "3": {...}} (missing values: the defaults). A
+        target's depth is -1..1 of the parameter's range. Changing a slot's type keeps its targets; "none" empties it. */
+    ActionResult setModulatorType (int trackIndex, int slot, const juce::String& type);
+    int getModulatorType (int trackIndex, int slot);
+    int getFirstEmptyModulatorSlot (int trackIndex);  // -1 if all 4 are used
+    ActionResult setModulatorParameter (int trackIndex, int slot, const juce::String& parameter, float value);
+    float getModulatorParameter (int trackIndex, int slot, const juce::String& parameter);
+    ActionResult setModulation (int trackIndex, int slot, const juce::String& controller, float depth);
+    ActionResult removeModulation (int trackIndex, int slot, const juce::String& controller);
+    /** A modulator's targets (controllers) and their depths, in the order they were added. */
+    std::vector<std::pair<juce::String, float>> getModulations (int trackIndex, int slot);
+    /** How a parameter is modulated, for its knob (0..1): the range the modulators move it in and its value now. */
+    struct ModulationInfo
+    {
+        bool modulated = false;
+        float base = 0.0f;  // The parameter's own value
+        float minimum = 0.0f, maximum = 0.0f, current = -1.0f;  // current: -1 while not known yet
+        juce::Colour colour;
+    };
+    ModulationInfo getModulationInfo (int trackIndex, const juce::String& controller);
+    /** A modulator's value now (-1..1, or 0..1 unipolar) and, for steps, the step playing; for their pictures. */
+    float getModulatorOutput (int trackIndex, int slot);
+    int getModulatorStep (int trackIndex, int slot);
+    /** Whether a parameter can be modulated: a parameter of the track's instrument plugin or its effects (or an
+        effect's on/off, "fx:<uuid>:on"), or a CC of its device (not the modulators' own). */
+    static bool canBeModulated (const juce::String& controller);
+    /** The colour of each slot (the knobs' arcs). */
+    static juce::Colour modulatorColour (int slot);
 
     /** The 8 knobs at the top (master knobs): the parameter assigned to each (a controller; "" if none). A parameter is
         assigned to one knob at most (assigning it moves it). Assigning one clears the knob's name. */
@@ -339,9 +388,29 @@ public:
     std::function<juce::StringArray (int)> getDefaultMasterControllersForTrack;
     std::function<juce::String (int)> getMasterKnobsSignatureForTrack;
     std::function<bool (int, const juce::String&, float)> setExternalController;
+    std::function<float (int, const juce::String&)> getExternalControllerValue;  // A CC's value (0..1; -1: unknown)
 
 private:
     struct TrackRender;
+    struct ModTarget;
+    // Modulators (see setModulatorType)
+    juce::var getModulatorsJson (int trackIndex);
+    void setModulatorsJson (int trackIndex, const juce::var& json);
+    std::shared_ptr<TrackRender> getRenderTrack (int trackIndex) const;
+    void updateModulatorParameters (int trackIndex);  // The audio thread's copies, from the state
+    void removeModulationsOf (int trackIndex, const juce::String& prefix);  // Targets that start with it
+    void processModulators (TrackRender& track, juce::MidiBuffer& midi, const MidiEffectContext& context);
+    std::vector<std::shared_ptr<ModTarget>> makeModTargets (int trackIndex, const std::shared_ptr<PluginSlot>& instrument,
+                                                            const std::map<juce::String, std::shared_ptr<PluginSlot>>& slots,
+                                                            const std::map<juce::String, std::shared_ptr<AudioEffectModule>>& effects);
+    void updateModulationBases();  // Timer: the CCs' values
+    void applyPluginModulation();  // Timer: the plugins' modulated parameters
+    void syncModulators();  // Timer: the property changed elsewhere (undo): parameters and depths, or a rebuild
+    juce::String modulationKeys (int trackIndex);  // The types and targets, to know if they changed
+    juce::var getSlotJson (const juce::var& json, int slot);
+    std::shared_ptr<ModTarget> findModTarget (int trackIndex, const juce::String& controller) const;
+    std::map<juce::String, juce::var> modulatorsJsonCache;  // Parsed, by their JSON
+
 
     /** The actions of the engine (TrackAudioEngineActions.cpp), registered with the Sequencer. */
     std::optional<ActionResult> performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished);

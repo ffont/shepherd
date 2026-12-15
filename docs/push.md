@@ -192,8 +192,9 @@ Shift + a scene button opens scene settings in Session view. The display shows t
 
 ## Instruments and effects
 
-Press a track button to open **Track** view. The encoders control its macro knobs. The upper row shows the
-MIDI effects (they play first), the instrument and the effects, followed by **+ Add effect**, whose list starts
+Press a track button to open **Track** view. The encoders control its macro knobs. The upper row shows **Mod**
+(the modulators, marked with a wave), the MIDI effects (they play first), the instrument (marked with a keyboard) and
+the effects, followed by **+ Add effect**, whose list starts
 with the MIDI effects (arpeggiator, harmonizer, chord, scale, note echo, velocity, randomizer). On the main Track page, Page left and right cycle through macro and parameter pages. Audio tracks start on the input and recording page.
 
 <img src="push/track.png" width="720"/>
@@ -212,7 +213,8 @@ one or two upper-row button slots depending on the labels.
 | Shift + Left / Right | Moves the selected effect |
 | Delete + effect button | Removes the effect |
 | Mute + effect button | Toggles bypass |
-| Shift + touch an encoder | Assigns the parameter to a macro knob or renames its macro |
+| Shift + effect button | Assigns the effect's on/off to a macro knob; Modulate with a modulator |
+| Shift + touch an encoder | Assigns the parameter to a macro knob or renames its macro; Modulate with a modulator |
 | Add Device (Push 3 swap button) | Opens the source menu |
 
 **Shift + track button** opens track settings for naming, colour, monitoring and source. **Source** offers
@@ -221,6 +223,23 @@ Choose a configured MIDI output under Ext Device, or a bundled instrument or plu
 Back from the source selector or the name editor returns to track settings.
 
 <img src="push/source.png" width="720"/>
+
+### Modulators
+
+Each track has 4 modulator slots, each empty or an LFO, an envelope (started by the track's notes) or steps (a
+sequence of 1 to 16 values), that move its parameters while it plays. Press **Mod**, first in the chain: the lower row
+has the 4 slots (in their colours; an empty one is **+**). Press an empty slot to choose its type; press another to
+show it; press the one shown again, or **Type**, to change its type, and **Clear** to empty it. The encoders have the
+slot's pages (Page left / right): its parameters (an LFO's shape, rate, phase, mode, fade and polarity; the envelope's
+attack, decay, sustain, release and mode; the steps' number, rate, mode, glide and polarity), with its shape and value,
+then the steps' values (8 a page), then its targets: an encoder for each one's depth (lit from the middle: negative
+depths move it down). Shift + touch a depth's encoder to remove that target.
+
+To modulate a parameter, hold Shift, touch its encoder and choose **Modulate with** a modulator, or with a new one (in
+the first empty slot); or **Remove** it. Hold Shift and press an effect's button to modulate its on/off (it is off
+while the modulation takes it below the middle). Modulated parameters show a dot where they are now.
+
+<img src="push/modulators.png" width="720"/>
 
 ### Device pages
 

@@ -289,6 +289,8 @@ public:
     bool setHardwareDeviceDefinitions (const juce::var& definitions, const std::map<juce::String, juce::String>& renamedShortNames = {});
     /** Whether a track's MIDI goes to its output hardware device (message thread). */
     void setTrackSendsMidiToOutputDevice (int trackIndex, bool shouldSend);
+    /** The MIDI channel of a track's output device (1 if it has none). */
+    int getTrackMidiOutputChannel (int trackIndex);
     /** Audio tracks (whose source is "audio"): their clips record their audio input, not MIDI (message thread). */
     void setTrackIsAudio (int trackIndex, bool isAudio);
     /** Whether a track monitors its input (audio thread too). */

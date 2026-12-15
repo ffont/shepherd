@@ -34,6 +34,8 @@ struct PushButtonInfo
     juce::Colour colour = ShepherdColours::black;  // Black: off (and no label drawn)
     bool pulse = false;
     bool highlighted = false;  // Drawn inverted on the display (selected)
+    enum class Icon { none, source, modulators };
+    Icon icon = Icon::none;    // Drawn left of the label (upper row): the source (a keyboard), the modulators (a wave)
 };
 
 class PushPage
@@ -122,7 +124,38 @@ namespace PushDrawing
         g.fillRect (area);
         g.setColour (button.highlighted ? ShepherdColours::black : ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText (button.label, area, juce::Justification::centred, true);
+        if (button.icon == PushButtonInfo::Icon::none)
+        {
+            g.drawText (button.label, area, juce::Justification::centred, true);
+            return;
+        }
+        // The icon left of the label, both centred
+        const float textWidth = juce::jmin (area.getWidth() - 22.0f, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), button.label));
+        auto content = area.withSizeKeepingCentre (textWidth + 18.0f, area.getHeight());
+        auto icon = content.removeFromLeft (14.0f).withSizeKeepingCentre (14.0f, 9.0f);
+        content.removeFromLeft (4.0f);
+        if (button.icon == PushButtonInfo::Icon::source)
+        {
+            // A keyboard: three white keys, two black ones
+            g.drawRect (icon, 1.0f);
+            for (int k = 1; k < 3; ++k)
+                g.fillRect (icon.getX() + icon.getWidth() * (float) k / 3.0f - 0.5f, icon.getY(), 1.0f, icon.getHeight());
+            for (int k = 1; k < 3; ++k)
+                g.fillRect (icon.getX() + icon.getWidth() * (float) k / 3.0f - 1.5f, icon.getY(), 3.0f, icon.getHeight() * 0.6f);
+        }
+        else
+        {
+            // A wave
+            juce::Path wave;
+            for (int i = 0; i <= 16; ++i)
+            {
+                const juce::Point<float> point (icon.getX() + icon.getWidth() * (float) i / 16.0f,
+                                                icon.getCentreY() - std::sin ((float) i / 16.0f * juce::MathConstants<float>::twoPi) * icon.getHeight() * 0.5f);
+                i == 0 ? wave.startNewSubPath (point) : wave.lineTo (point);
+            }
+            g.strokePath (wave, juce::PathStrokeType (1.3f));
+        }
+        g.drawText (button.label, content, juce::Justification::centredLeft, true);
     }
     inline juce::Rectangle<float> upperLabelArea (int index) { return part (index, 0.0f, upperRowHeight); }
 
