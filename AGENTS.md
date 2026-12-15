@@ -71,6 +71,7 @@ open build/Shepherd_artefacts/Debug/Shepherd.app
 
 ./build_ios.sh --simulator --install                      # iPad simulator (booted)
 TEAM_ID=<team id> ./build_ios.sh --device --install       # Connected iPad (BUILD_DIR sets the build folder)
+TEAM_ID=<team id> ./ota_ios.sh                            # Over the air, through Tailscale (see its header)
 ```
 
 CMake options: `SHEPHERD_HEADLESS` (off; Linux: start without a window, the Push as the UI, as `--headless` or
