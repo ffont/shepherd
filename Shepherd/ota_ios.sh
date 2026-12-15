@@ -67,7 +67,8 @@ value() { /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST" 2>/dev/null || true; }
 IDENTIFIER=$(value CFBundleIdentifier)
 VERSION=$(value CFBundleShortVersionString)
 rm -rf "$TEMPORARY"
-COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD)$([[ -n "$(git -C "$SCRIPT_DIR" status --porcelain)" ]] && echo +)
+COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD)
+[[ -z "$(git -C "$SCRIPT_DIR" status --porcelain)" ]] || COMMIT+="+"  # Uncommitted changes
 
 # Names with the time in them, so the iPad never installs a build it has cached
 SERVE="$FOLDER/serve"
