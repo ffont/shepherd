@@ -456,13 +456,25 @@ namespace
 PushListPage::PushListPage (MenuModel menu, std::function<void()> onCancel)
     : title (menu.getTitle()), cancel (std::move (onCancel))
 {
+    // The items, and the headers after the first (the title) as dividers that the cursor skips
+    bool titleSeen = false;
     for (auto& item : menu.items)
-        if (item.kind == MenuModel::Item::Kind::item)
+    {
+        const bool header = item.kind == MenuModel::Item::Kind::header;
+        if (header && ! std::exchange (titleSeen, true))
+            continue;
+        if (item.kind == MenuModel::Item::Kind::item || header)
+        {
+            if (header)
+                item.enabled = false;
             entries.push_back (std::move (item));
+        }
+    }
     primaryColumnSlots = selectorColumnSlots (entries);
     const auto selected = std::find_if (entries.begin(), entries.end(), [] (const auto& item) { return item.checked; });
     if (selected != entries.end())
         row = (int) std::distance (entries.begin(), selected);
+    row = nextRow (row, 0);
 }
 
 std::array<PushButtonInfo, 8> PushListPage::getUpperRow()
@@ -530,8 +542,21 @@ bool PushListPage::jogIncrement (int increment)
     if (choosingChild)
         choice = juce::jlimit (0, (int) entries[(size_t) row].submenu.size() - 1, choice + increment);
     else
-        row = juce::jlimit (0, (int) entries.size() - 1, row + increment);
+        row = nextRow (row, increment);
     return true;
+}
+
+int PushListPage::nextRow (int from, int increment) const
+{
+    // Moved by an increment, past the dividers (headers)
+    auto isHeader = [this] (int i) { return entries[(size_t) i].kind == MenuModel::Item::Kind::header; };
+    const int direction = increment < 0 ? -1 : 1;
+    int target = juce::jlimit (0, (int) entries.size() - 1, from + increment);
+    while (juce::isPositiveAndBelow (target, (int) entries.size()) && isHeader (target))
+        target += direction;
+    if (! juce::isPositiveAndBelow (target, (int) entries.size()))
+        for (target = from; juce::isPositiveAndBelow (target, (int) entries.size()) && isHeader (target); target -= direction) {}
+    return juce::jlimit (0, juce::jmax (0, (int) entries.size() - 1), target);
 }
 
 bool PushListPage::buttonPressed (int cc, bool)
@@ -563,6 +588,15 @@ void PushListPage::draw (juce::Graphics& g)
             {
                 g.setColour (active ? juce::Colour (0xff333333) : juce::Colour (0xff181818));
                 g.fillRect (area);
+            }
+            if (item.kind == MenuModel::Item::Kind::header)
+            {
+                // A divider: its title, dim, over a line
+                g.setColour (ShepherdColours::grayDark);
+                g.fillRect (area.withTop (area.getBottom() - 1.0f));
+                text (g, item.label.toUpperCase(), area.reduced (selectorTextInset, 0.0f), selectorFontSize - 2.0f, ShepherdColours::grayLight,
+                      juce::Justification::centredLeft);
+                continue;
             }
             text (g, selectorLabel (item), area.reduced (selectorTextInset, 0.0f), selectorFontSize,
                   ! item.enabled ? ShepherdColours::grayDark : item.checked ? ShepherdColours::green : ShepherdColours::white,
@@ -1207,7 +1241,8 @@ bool DevicePage::getButtonColour (int cc, juce::Colour& colour)
 void DevicePage::showAddMenu()
 {
     MenuModel menu;
-    menu.addSectionHeader ("Add a MIDI effect to track " + juce::String (track + 1));
+    menu.addSectionHeader ("Add an effect to track " + juce::String (track + 1));
+    menu.addSectionHeader ("MIDI effects");
     for (const auto& type : MidiEffects::getTypes())
         menu.addItem (BuiltInEffects::getName (type), [this, type]
         {
@@ -1217,7 +1252,7 @@ void DevicePage::showAddMenu()
                 if (slots[(size_t) i].effectUuid == uuid)
                     selected = i;
         });
-    menu.addSectionHeader ("Add an audio effect");
+    menu.addSectionHeader ("Audio effects");
     for (const auto& type : BuiltInEffects::getTypes())
         menu.addItem (BuiltInEffects::getName (type), [this, type]
         {

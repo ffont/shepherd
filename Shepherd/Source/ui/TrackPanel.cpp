@@ -1130,29 +1130,42 @@ void TrackPanel::rebuildCards()
         addEffectsViewport->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
         struct EffectList : juce::Component
         {
-            LedButton* add (std::unique_ptr<LedButton> button)
+            LedButton* add (std::unique_ptr<LedButton> button) { return static_cast<LedButton*> (addComponent (button.release())); }
+            juce::Component* add (std::unique_ptr<juce::Label> label) { return addComponent (label.release()); }
+            juce::Component* addComponent (juce::Component* component)
             {
-                auto* raw = children.add (button.release());
-                addAndMakeVisible (raw);
-                return raw;
+                children.add (component);
+                addAndMakeVisible (component);
+                return component;
             }
-            juce::OwnedArray<LedButton> children;
+            juce::OwnedArray<juce::Component> children;
         };
         auto* list = new EffectList;
         addEffectsViewport->setViewedComponent (list, true);
-        std::vector<LedButton*> buttons;
+        std::vector<juce::Component*> buttons;  // And the dividers (labels)
+        auto divider = [list, &buttons] (const juce::String& text)
+        {
+            auto label = std::make_unique<juce::Label> (juce::String(), text);
+            label->setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+            label->setColour (juce::Label::textColourId, ShepherdColours::dimText);
+            label->setInterceptsMouseClicks (false, false);
+            buttons.push_back (list->add (std::move (label)));
+        };
         // The MIDI effects first (they play before the instrument), then the audio effects
-        auto types = MidiEffects::getTypes();
-        types.addArray (BuiltInEffects::getTypes());
-        for (const auto& type : types)
-            buttons.push_back (list->add (makeButton (BuiltInEffects::getName (type), [this, type]
-            {
-                juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]
+        const std::pair<const char*, juce::StringArray> groups[] { { "MIDI EFFECTS", MidiEffects::getTypes() }, { "AUDIO EFFECTS", BuiltInEffects::getTypes() } };
+        for (const auto& [title, group] : groups)
+        {
+            divider (title);
+            for (const auto& type : group)
+                buttons.push_back (list->add (makeButton (BuiltInEffects::getName (type), [this, type]
                 {
-                    if (safe != nullptr)
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
-                });
-            })));
+                    juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]
+                    {
+                        if (safe != nullptr)
+                            engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
+                    });
+                })));
+        }
         auto* pluginButton = list->add (makeButton ("Plugin...", {}));
         pluginButton->onTap = [this, pluginButton]
         {
@@ -1174,14 +1187,22 @@ void TrackPanel::rebuildCards()
         buttons.push_back (pluginButton);
         card->layout = [view = addEffectsViewport, list, buttons] (juce::Rectangle<int> body, juce::Rectangle<int>)
         {
-            constexpr int height = 36, gap = 4;
-            const int contentHeight = (height + gap) * (int) buttons.size() - gap;
+            // Buttons, and the dividers (labels) lower
+            constexpr int height = 36, dividerHeight = 22, gap = 4;
+            auto heightOf = [] (juce::Component* c) { return dynamic_cast<juce::Label*> (c) != nullptr ? dividerHeight : height; };
+            int contentHeight = -gap;
+            for (auto* c : buttons)
+                contentHeight += heightOf (c) + gap;
             view->setBounds (body);
             const int width = juce::jmax (0, body.getWidth() - (contentHeight > body.getHeight() ? view->getScrollBarThickness() + 3 : 0));
             list->setSize (width, contentHeight);
             view->setSingleStepSizes (0, height + gap);
-            for (size_t i = 0; i < buttons.size(); ++i)
-                buttons[i]->setBounds (0, (int) i * (height + gap), width, height);
+            int y = 0;
+            for (auto* c : buttons)
+            {
+                c->setBounds (0, y, width, heightOf (c));
+                y += heightOf (c) + gap;
+            }
         };
     }
 

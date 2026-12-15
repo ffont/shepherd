@@ -64,7 +64,6 @@ that has never been set may be missing from its node (pyshepherd then has no att
 | `outputHardwareDeviceName` | `output_hardware_device_name` | The short name of its output device. |
 | `inputMonitoring` | `input_monitoring` | |
 | `keyboardLayout` | `keyboard_layout` | `keys`, `4x4` or `grid`. |
-| `fixedVelocity` | `fixed_velocity` | |
 
 ### TRACK_AUDIO
 

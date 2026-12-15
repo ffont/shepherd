@@ -156,7 +156,6 @@ All take the track first.
 | `/track/setActiveUiNotesMonitoringTrack` | | `Track.set_active_ui_notes_monitoring` |
 | `/track/setOutputHardwareDevice` | device short name (`""` for none) | `Track.set_output_hardware_device` |
 | `/track/setKeyboardLayout` | `keys`, `4x4`, `grid` or `""` | `Track.set_keyboard_layout` |
-| `/track/setFixedVelocity` | bool | `Track.set_fixed_velocity` |
 | `/track/setSource` | `none`, `device`, `plugin`, `synth` or `audio` | `Track.set_source` |
 | `/track/setInstrument` | plugin identifier; *long* | `Track.set_instrument` |
 | `/track/setInstrumentMpe` | bool | `Track.set_instrument_mpe` |

@@ -740,10 +740,6 @@ class Track(BaseShepherdClass):
         """The keyboard layout the track uses: 'keys' (piano), '4x4' (pads), 'grid', or '' (the last one used)."""
         return self._send_msg_to_app('/track/setKeyboardLayout', [self.uuid, layout or ''], wait=wait)
 
-    def set_fixed_velocity(self, enabled, wait=True):
-        """Every note of the track (its input and its clips) at velocity 127."""
-        return self._send_msg_to_app('/track/setFixedVelocity', [self.uuid, 1 if enabled else 0], wait=wait)
-
     # The track's audio (its instrument, mixer, parameters and effects: see Track.audio)
 
     def _track_action(self, address, values, wait=True):

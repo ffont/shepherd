@@ -177,8 +177,9 @@ track.add_effect('harmonizer')                       # Thirds of C major, by def
 | `randomizer` | `chance` (of playing each note), `pitchChance`, `range` (semitones), `velocity` (random amount) |
 
 The arpeggiator and the note echo follow the tempo (the playhead's position while the transport plays). In the clip
-editor, **FX notes** shows what the track's MIDI effects play from the clip, outlined over its notes (the random
-effects show one of their results).
+editor, **FX notes** shows the notes the track plays while the clip plays (after its MIDI effects), outlined over the
+clip's notes where they played, fading out after a few seconds. A Velocity effect with its minimum and maximum at 127
+plays every note at 127 (what the old track option "fixed velocity" did; sessions that had it get one).
 
 All ten Airwindows effects are available when Shepherd is built with `SHEPHERD_AIRWINDOWS`.
 The eight additions come from the [Airwindows Starter Kit 2022](https://www.airwindows.com/airwindows-starter-kit-2022/).
@@ -197,7 +198,6 @@ A built-in effect's values are properties of the `AudioEffect`, named by their i
 track.set_name('Bass')
 track.set_input_monitoring(True)       # The inputs play the track's instrument
 track.set_keyboard_layout('4x4')       # The on-screen keyboard: 'keys', '4x4', 'grid'
-track.set_fixed_velocity(True)         # All its notes at velocity 127
 track.set_audio_input('1-2')           # Audio tracks: the input they record ('' for the device's, 'none', '1', '1-2',
                                        # or another track: session.tracks[0], after its effects)
 track.set_audio_record_mode('overdub') # Or 'replace'

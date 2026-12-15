@@ -3705,17 +3705,6 @@ void ShepherdUI::showTrackMenu (int track)
                 notify ("Track " + juce::String (track + 1) + " keyboard: " + label);
             });
         menu.addSubMenu ("Keyboard layout", layouts);
-        if (! actingFromPush)
-        {
-            // Every note of the track (its input and its clips) at velocity 127
-            const bool fixed = tracks[(size_t) track].getProperty (ShepherdIDs::fixedVelocity, false);
-            menu.addItem ("Fixed velocity (127)", true, fixed, [this, track, fixed]
-            {
-                if (! trackAction (ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY, track, { fixed ? "0" : "1" }).isOk())  // Saved with the session
-                    return;
-                notify ("Track " + juce::String (track + 1) + (fixed ? ": velocity as played" : ": fixed velocity (127)"));
-            });
-        }
     }
     showMenu (menu, trackButtons[(size_t) track].getBounds());
 }
@@ -4908,6 +4897,14 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
         };
         (*tryOpening)();
     }
+    else if (name == "addeffect" && audioEngine != nullptr)
+    {
+        // Track 1 with Macro Oscillator, and its + Add effect list
+        playBundledSynth (*audioEngine, 0);
+        selectTrack (0);
+        showPushView (PushView::track);
+        currentPushPage()->upperRowPressed (1);
+    }
     else if ((name == "track" || name == "device") && audioEngine != nullptr)
     {
         // Track 1 with Macro Oscillator, a filter and a compressor; the filter selected (with
@@ -4977,7 +4974,7 @@ void ShepherdUI::setUpDebugHooks()
             if (safe != nullptr)
                 safe->showDefinitionEditor (definitionDevice);
         });
-    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
+    // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
     //                             opens that Push view or panel (as if asked from the Push) after 1.5 s, for snapshots of
     //                             the Push display (device: Track view of track 1 with Macro Oscillator, a filter and a
     //                             compressor, the filter's controls; source: its source menu; trackmenu: its settings;

@@ -160,8 +160,9 @@ public:
 
 private:
     juce::String title;
-    std::vector<MenuModel::Item> entries;
+    std::vector<MenuModel::Item> entries;  // Headers after the first: dividers
     int row = 0, choice = 0;
+    int nextRow (int from, int increment) const;
     int primaryColumnSlots = 1, childColumnSlots = 1;
     bool choosingChild = false;
     std::function<void()> cancel;

@@ -153,7 +153,9 @@ public:
         }
     }
     /** Debug: shows the notes the track's MIDI effects play. */
-    void debugShowEffectNotes() { setGeneratorShown (false); showEffectNotes = true; effectNotesSignature.clear(); update(); }
+    void debugShowEffectNotes() { setGeneratorShown (false); setEffectNotesShown (true); }
+    void setEffectNotesShown (bool shown);
+    ~ClipEditor() override { sequencer.watchPlayedNotes (-1, -1); }
     /** Debug: the step sequencer view. */
     void debugStepsMode()
     {
@@ -622,15 +624,17 @@ private:
     LedButton freezeButton { "Freeze", Icon::freeze };  // In the window in place of "Delete note" (which the Push 2 keeps)
     LedButton gridButton { "Grid" }, closeButton { "Close" }, expressionButton { "Expression" }, lanesButton { "Lanes" };
     LedButton viewButton { "View" }, stepRowsButton { "Rows" };
-    // The notes the track's MIDI effects play from the clip (outlined over its notes; see MidiEffects::renderOffline)
+    // The notes the track plays (after its MIDI effects) while the clip plays, where they played in the clip, outlined
+    // over its notes and fading out (see Sequencer::watchPlayedNotes)
     LedButton effectNotesButton { "FX notes" };
     bool showEffectNotes = false;
-    struct EffectNote { int note = 0; double start = 0.0, length = 0.0; float velocity = 0.0f; };
+    struct EffectNote { int note = 0; double start = 0.0, length = -1.0; float velocity = 0.0f; double time = 0.0; };  // length -1: playing
     std::vector<EffectNote> effectNotes;
-    juce::String effectNotesSignature;
-    /** The track's MIDI effects that are on, as (type, parameter values). */
-    std::vector<std::pair<juce::String, std::vector<float>>> midiEffectChain() const;
-    /** Computes the effect notes again if the clip or the effects changed. */
+    CallbackTimer effectNotesTimer;
+    static constexpr double effectNotesSeconds = 3.0;  // How long they take to fade out
+    /** Whether the track has MIDI effects that are on. */
+    bool trackHasMidiEffects() const;
+    /** Takes the notes played, and forgets the ones faded out. */
     void updateEffectNotes();  // Piano roll / step sequencer; the step sequencer's rows
     LedButton polymeterButton { "Polymeter" }, maxLengthButton { "Max\nlength" };  // Step sequencer: polymeter
     LedButton expandButton { "Expand", Icon::expand };

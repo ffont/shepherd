@@ -189,7 +189,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
   is how to check UI changes (and to take the screenshots in `docs/app`, at scale 2).
 - `SHEPHERD_DEBUG_PAGE=setup`, `SHEPHERD_DEBUG_MIXER=1`, `SHEPHERD_DEBUG_KEYBOARD=keys|4x4|16x8`: open those.
 - `SHEPHERD_DEBUG_EDIT_CLIP=<track>,<scene>` (from 1): the clip editor; `SHEPHERD_DEBUG_EDIT_CLIP_STEPS=1` in step
-  view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times (`SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM=<name>[,<pattern>]` with that algorithm), `SHEPHERD_DEBUG_EDIT_CLIP_FX_NOTES=<types>` adds MIDI effects and shows their notes, `SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1|all` selects a note (all: all, moved).
+  view, `SHEPHERD_DEBUG_EDIT_CLIP_GENERATOR=<n>` generates n times (`SHEPHERD_DEBUG_EDIT_CLIP_ALGORITHM=<name>[,<pattern>]` with that algorithm), `SHEPHERD_DEBUG_EDIT_CLIP_FX_NOTES=<types>` adds MIDI effects and shows the notes played, `SHEPHERD_DEBUG_EDIT_CLIP_NOTE=1|all` selects a note (all: all, moved).
 - `SHEPHERD_DEBUG_TRACK_PANEL=<track>`: the track panel; `SHEPHERD_DEBUG_TRACK_INSTRUMENT=<plugin name>|synth`,
   `SHEPHERD_DEBUG_TRACK_EFFECTS=filter,delay,plugin:<name>`, `SHEPHERD_DEBUG_PLUGIN_UI=1` (sized with
   `SHEPHERD_DEBUG_PLUGIN_UI_SIZE=<w>x<h>`).
@@ -197,7 +197,7 @@ Run the app binary (`.../Shepherd.app/Contents/MacOS/Shepherd`) with:
 - `SHEPHERD_DEBUG_SCENES=<n>[,<first>]`: n scenes (scenes 1 and 2 with lengths), shown from scene `<first>`.
 - `SHEPHERD_DEBUG_DEFINITION_EDITOR=<device>`: the device definition editor; `SHEPHERD_DEBUG_ABOUT=1`: the About panel.
 - `SHEPHERD_DEBUG_PUSH_SIMULATOR=1`: the Push 2 simulator; `SHEPHERD_DEBUG_PUSH_TEST=1` presses some of its buttons.
-  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
+  `SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|addeffect|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]` opens
   that page of the Push (for snapshots of its display); `SHEPHERD_DEBUG_PUSH_MIDI=1` prints the Push's MIDI.
   `deviceui` is track 1's device page (with `SHEPHERD_DEBUG_TRACK_INSTRUMENT`); `SHEPHERD_DEBUG_PUSH_UI=demo|demo-drawn`
   gives every plugin the demo page, `SHEPHERD_DEBUG_PUSH_UI_TEST=knobs|lists|menu|text|confirm` presses some of its

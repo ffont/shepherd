@@ -67,7 +67,6 @@
 #define ACTION_ADDRESS_TRACK_SET_HARDWARE_DEVICE "/track/setOutputHardwareDevice"
 #define ACTION_ADDRESS_TRACK_SET_NAME "/track/setName"
 #define ACTION_ADDRESS_TRACK_SET_KEYBOARD_LAYOUT "/track/setKeyboardLayout"
-#define ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY "/track/setFixedVelocity"
 // The track's audio (handled by the audio engine, see TrackAudioEngine::performAction)
 #define ACTION_ADDRESS_TRACK_SET_SOURCE "/track/setSource"                    // none, device, plugin or audio
 #define ACTION_ADDRESS_TRACK_SET_INSTRUMENT "/track/setInstrument"            // Plugin identifier; long

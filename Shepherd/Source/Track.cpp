@@ -21,7 +21,6 @@ Track::Track(const juce::ValueTree& _state,
     lastMidiNoteOnMessages.ensureStorageAllocated(MIDI_BUFFER_MIN_BYTES);
     lastSliceMidiBuffer.ensureSize(MIDI_BUFFER_MIN_BYTES);
     incomingMidiBuffer.ensureSize(MIDI_BUFFER_MIN_BYTES);
-    fixedVelocityScratch.ensureSize(MIDI_BUFFER_MIN_BYTES);
     
     getPlayheadParentSlice = playheadParentSliceGetter;
     getGlobalSettings = globalSettingsGetter;
@@ -42,7 +41,6 @@ void Track::bindState()
     name.referTo(state, ShepherdIDs::name, nullptr, ShepherdDefaults::emptyString);
     
     inputMonitoring.referTo(state, ShepherdIDs::inputMonitoring, nullptr, ShepherdDefaults::inputMonitoring);
-    fixedVelocity.referTo(state, ShepherdIDs::fixedVelocity, nullptr, false);
     hardwareDeviceName.referTo(state, ShepherdIDs::outputHardwareDeviceName, nullptr, ShepherdDefaults::emptyString);
 }
 
@@ -138,7 +136,6 @@ void Track::processInputMessagesFromInputHardwareDevice(HardwareDevice* inputDev
     // change CC values if CC input is relative, etc...). Without an output device (a track playing its bundled instrument or
     // plugin only), on channel 1.
     inputDevice->processAndRenderIncomingMessagesIntoBuffer(incomingMidiBuffer, getOutputHardwareDevice());
-    applyFixedVelocity(incomingMidiBuffer);  // Also what is recorded
     
     // store the lastMidiNoteOnMessages as this is needed when processing slice in Clip to account for notes that should be recorded with timestamp "0"
     for (auto metadata: incomingMidiBuffer){
@@ -181,23 +178,6 @@ void Track::clipsProcessSlice()
     for (auto clip: clips->objects){
         clip->processSlice(audio ? noMidi : incomingMidiBuffer, &lastSliceMidiBuffer, audio ? noNoteOnMessages : lastMidiNoteOnMessages);
     }
-    applyFixedVelocity(lastSliceMidiBuffer);  // The clips' notes (the input's already are)
-}
-
-void Track::applyFixedVelocity(juce::MidiBuffer& buffer)
-{
-    if (!fixedVelocity.get() || buffer.isEmpty()){
-        return;
-    }
-    fixedVelocityScratch.clear();
-    for (const auto metadata: buffer){
-        auto msg = metadata.getMessage();
-        if (msg.isNoteOn()){
-            msg.setVelocity(1.0f);
-        }
-        fixedVelocityScratch.addEvent(msg, metadata.samplePosition);
-    }
-    buffer.swapWith(fixedVelocityScratch);
 }
 
 void Track::clipsPrepareSlice()

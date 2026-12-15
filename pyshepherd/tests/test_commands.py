@@ -177,7 +177,6 @@ CLIP_SCENE_SESSION_COMMANDS = [
     (lambda app: app.session.scene_set_length(1, 16), '/scene/setLength:1;16'),
     (lambda app: app.session.tracks[0].set_name('Bass'), '/track/setName:{};Bass'.format(T1)),
     (lambda app: app.session.tracks[0].set_keyboard_layout('4x4'), '/track/setKeyboardLayout:{};4x4'.format(T1)),
-    (lambda app: app.session.tracks[0].set_fixed_velocity(True), '/track/setFixedVelocity:{};1'.format(T1)),
 ]
 
 

@@ -20,6 +20,7 @@
 #include "Clip.h"
 #include "Track.h"
 #include "ActionResult.h"
+#include "common/Fifo.h"
 #if USE_WS_SERVER
 #include "WebSocketCrypto.h"  // Before server_ws.hpp (instead of OpenSSL)
 #include "server_ws.hpp"
@@ -233,7 +234,18 @@ public:
     /** Audio thread: processes a track's MIDI of the slice with its MIDI effects (set by TrackAudioEngine; called after
         the clips and the input played, before the MIDI goes to the output devices and the instruments). */
     std::function<void (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context)> processMidiEffects;
+
+    /** The notes a clip's track plays (after its MIDI effects) while the clip plays, at their position in the clip (for
+        the clip editor, which shows them; see watchPlayedNotes). */
+    struct PlayedNote { int note = 0; float velocity = 0.0f; double beat = 0.0; bool on = false; };
+    /** Message thread: the clip whose track's notes are reported (-1: none). */
+    void watchPlayedNotes (int trackIndex, int clipIndex) { watchedClip = clipIndex; watchedTrack = trackIndex; }
+    /** Message thread: the next note reported (false if none). */
+    bool pullPlayedNote (PlayedNote& note) { return playedNotes.pull (note); }
 private:
+    std::atomic<int> watchedTrack { -1 }, watchedClip { -1 };
+    Fifo<PlayedNote, 1024> playedNotes;
+    void reportPlayedNotes (int trackIndex, const juce::MidiBuffer& midi, int numSamples);  // Audio thread
     double freeRunningBeat = 0.0;  // The beats of the MIDI effects while the transport is stopped (audio thread)
 public:
     /** For the audio engine of the native app (audio thread, holding the engine lock): the clip that the track with

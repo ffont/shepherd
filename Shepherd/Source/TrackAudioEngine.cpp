@@ -2365,6 +2365,24 @@ void TrackAudioEngine::rebuild()
                 }
         audio.setProperty (TrackAudioIDs::source, source, nullptr);
     }
+    // Sessions with the old track option "fixed velocity": a Velocity effect (127) instead
+    for (int t = 0;; ++t)
+    {
+        auto track = getTrackState (t);
+        if (! track.isValid())
+            break;
+        if (! track.hasProperty (ShepherdIDs::fixedVelocity))
+            continue;
+        const bool fixed = track.getProperty (ShepherdIDs::fixedVelocity);
+        track.removeProperty (ShepherdIDs::fixedVelocity, nullptr);
+        if (! fixed)
+            continue;
+        getTrackAudioState (t);  // Created if needed
+        const auto uuid = addEffect (t, "velocity");  // (It rebuilds: the rest of this one finds it)
+        setEffectParameter (t, uuid, "minimum", 127.0f);
+        setEffectParameter (t, uuid, "maximum", 127.0f);
+        return;
+    }
     struct Config
     {
         juce::String uuid;

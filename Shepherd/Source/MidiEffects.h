@@ -27,9 +27,6 @@
     each note, so the note offs match the notes on even if the settings change.
     Their parameters are atomics (in their units), set on the message thread.
 
-    renderOffline runs a chain over a clip's notes (for the clip editor, which
-    shows what the effects play).
-
   ==============================================================================
 */
 
@@ -601,65 +598,5 @@ namespace MidiEffects
         if (type == "velocity") return std::make_unique<Velocity>();
         if (type == "randomizer") return std::make_unique<Randomizer>();
         return {};
-    }
-
-    /** A note of renderOffline's result. */
-    struct RenderedNote { int note = 0; double start = 0.0, length = 0.0; float velocity = 0.0f; };
-
-    /** The notes a chain of MIDI effects (effectType and parameter values, in order) plays from notes (note, start,
-        length and velocity, in beats) over a length of beats (a cycle of the clip, the notes that go past it cut).
-        The random effects give one of their results. */
-    inline std::vector<RenderedNote> renderOffline (const std::vector<std::pair<juce::String, std::vector<float>>>& chain,
-                                                    const std::vector<RenderedNote>& notes, double length, double bpm = 120.0)
-    {
-        std::vector<std::unique_ptr<AudioEffectModule>> modules;
-        for (const auto& [type, values] : chain)
-            if (auto module = create (type))
-            {
-                for (int i = 0; i < (int) values.size(); ++i)
-                    module->setParameter (i, values[(size_t) i]);
-                modules.push_back (std::move (module));
-            }
-        std::vector<RenderedNote> result;
-        std::array<std::pair<double, float>, 128> playing;  // Start (-1: not playing) and velocity
-        playing.fill ({ -1.0, 0.0f });
-        const double sliceBeats = 1.0 / 64.0;
-        const int samplesPerSlice = juce::jmax (1, (int) (sliceBeats * 60.0 / bpm * 48000.0));
-        juce::MidiBuffer buffer;
-        buffer.ensureSize (8192);
-        for (double beat = 0.0; beat < length - 1.0e-9; beat += sliceBeats)
-        {
-            buffer.clear();
-            const double end = beat + sliceBeats;
-            auto position = [&] (double t) { return juce::jlimit (0, samplesPerSlice - 1, (int) ((t - beat) / sliceBeats * samplesPerSlice)); };
-            for (const auto& n : notes)
-            {
-                const double off = juce::jmin (n.start + n.length, length - 1.0e-6);
-                if (off >= beat && off < end)
-                    buffer.addEvent (juce::MidiMessage::noteOff (1, n.note), position (off));
-            }
-            for (const auto& n : notes)
-                if (n.start >= beat && n.start < end)
-                    buffer.addEvent (juce::MidiMessage::noteOn (1, n.note, n.velocity), position (n.start));
-            const MidiEffectContext context { beat, sliceBeats, samplesPerSlice, true };
-            for (auto& module : modules)
-                module->processMidi (buffer, context);
-            for (const auto metadata : buffer)
-            {
-                const auto message = metadata.getMessage();
-                if (! message.isNoteOnOrOff())
-                    continue;
-                const double t = beat + (double) metadata.samplePosition / samplesPerSlice * sliceBeats;
-                auto& [start, velocity] = playing[(size_t) message.getNoteNumber()];
-                if (start >= 0.0)
-                    result.push_back ({ message.getNoteNumber(), start, juce::jmax (sliceBeats, t - start), velocity });
-                start = message.isNoteOn() ? t : -1.0;
-                velocity = message.getFloatVelocity();
-            }
-        }
-        for (int n = 0; n < 128; ++n)
-            if (playing[(size_t) n].first >= 0.0)
-                result.push_back ({ n, playing[(size_t) n].first, length - playing[(size_t) n].first, playing[(size_t) n].second });
-        return result;
     }
 }

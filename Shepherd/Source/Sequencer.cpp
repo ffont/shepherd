@@ -838,6 +838,26 @@ juce::MidiBuffer* Sequencer::getTrackLastSliceMidiBuffer (int trackIndex)
     return tracks->objects[trackIndex]->getLastSliceMidiBuffer();
 }
 
+void Sequencer::reportPlayedNotes (int trackIndex, const juce::MidiBuffer& midi, int numSamples)
+{
+    auto* track = tracks->objects[trackIndex];
+    const int clipIndex = watchedClip.load();
+    auto* clip = track->getPlayingClip();
+    if (clip == nullptr || !juce::isPositiveAndBelow(clipIndex, track->getNumberOfClips()) || track->getClipAt(clipIndex) != clip)
+        return;
+    juce::Range<double> slice;
+    double length = 0.0;
+    if (!clip->getLastSliceInClip(slice, length) || length <= 0.0)
+        return;
+    for (const auto metadata: midi){
+        const auto message = metadata.getMessage();
+        if (!message.isNoteOnOrOff())
+            continue;
+        const double beat = std::fmod(slice.getStart() + (double)metadata.samplePosition / juce::jmax(1, numSamples) * slice.getLength(), length);
+        playedNotes.push({ message.getNoteNumber(), message.getFloatVelocity(), beat, message.isNoteOn() });
+    }
+}
+
 Clip* Sequencer::getTrackPlayingClip (int trackIndex)
 {
     if (tracks == nullptr || ! juce::isPositiveAndBelow (trackIndex, tracks->objects.size()))
@@ -1913,9 +1933,12 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
         const bool playing = musicalContext->playheadIsPlaying();
         const MidiEffectContext context { playing ? musicalContext->getPlayheadPositionInBeats() : freeRunningBeat, sliceLengthInBeats, sliceNumSamples, playing };
         freeRunningBeat = playing ? 0.0 : freeRunningBeat + sliceLengthInBeats;
-        if (processMidiEffects)
-            for (int t = 0; t < tracks->objects.size(); t++)
+        for (int t = 0; t < tracks->objects.size(); t++){
+            if (processMidiEffects)
                 processMidiEffects(t, *tracks->objects[t]->getLastSliceMidiBuffer(), context);
+            if (t == watchedTrack.load())
+                reportPlayedNotes(t, *tracks->objects[t]->getLastSliceMidiBuffer(), sliceNumSamples);
+        }
     }
     
     // 8) -------------------------------------------------------------------------------------------------
@@ -2625,11 +2648,6 @@ ActionResult Sequencer::processMessageFromController (const juce::String action,
             }
             if (layout.isEmpty()) track->state.removeProperty(ShepherdIDs::keyboardLayout, nullptr);
             else track->state.setProperty(ShepherdIDs::keyboardLayout, layout, nullptr);
-        } else if (action == ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY){
-            // Every note of the track (its input and its clips) at velocity 127
-            if (parameters.size() < 2 || (parameters[1] != "0" && parameters[1] != "1")) return ActionResult::fail("Missing 0 or 1");
-            if (parameters[1] == "1") track->state.setProperty(ShepherdIDs::fixedVelocity, true, nullptr);
-            else track->state.removeProperty(ShepherdIDs::fixedVelocity, nullptr);
         } else {
             return ActionResult::fail("Unknown action: " + action);
         }

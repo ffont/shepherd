@@ -460,7 +460,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                           &viewButton, &stepRowsButton, &polymeterButton })
         addAndMakeVisible (button);
     addChildComponent (effectNotesButton);
-    effectNotesButton.onTap = [this] { showEffectNotes = ! showEffectNotes; effectNotesSignature.clear(); update(); };
+    effectNotesButton.onTap = [this] { setEffectNotesShown (! showEffectNotes); };
     addChildComponent (maxLengthButton);
     addChildComponent (loadAudioButton);
     addChildComponent (followTempoButton);
@@ -960,6 +960,8 @@ void ClipEditor::setClip (int trackIndex, int sceneIndex)
         applyPendingAudioValues (true);
     track = trackIndex;
     scene = sceneIndex;
+    if (changed && showEffectNotes)
+        setEffectNotesShown (true);  // The new clip's
     if (changed || ! lastState.isValid())
     {
         pushPanel = PushPanel::none;
@@ -1730,54 +1732,60 @@ void ClipEditor::generatorChanged (bool fromKnob)
     autoApplyTimer.startTimer (400);
 }
 
-std::vector<std::pair<juce::String, std::vector<float>>> ClipEditor::midiEffectChain() const
+bool ClipEditor::trackHasMidiEffects() const
 {
-    std::vector<std::pair<juce::String, std::vector<float>>> chain;
     const auto tracks = ShepherdModel::getTracks (sequencer.getState());
     if (! juce::isPositiveAndBelow (track, (int) tracks.size()))
-        return chain;
+        return false;
     for (const auto& effect : tracks[(size_t) track].getChildWithName (TrackAudioIDs::TRACK_AUDIO))
+        if (effect.hasType (TrackAudioIDs::AUDIO_EFFECT) && MidiEffects::isMidiType (effect.getProperty (TrackAudioIDs::effectType).toString())
+            && ! (bool) effect.getProperty (TrackAudioIDs::bypassed, false))
+            return true;
+    return false;
+}
+
+void ClipEditor::setEffectNotesShown (bool shown)
+{
+    showEffectNotes = shown;
+    effectNotes.clear();
+    sequencer.watchPlayedNotes (shown ? track : -1, shown ? scene : -1);
+    Sequencer::PlayedNote note;
+    while (sequencer.pullPlayedNote (note)) {}  // (Of another clip)
+    if (shown)
     {
-        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
-        if (! effect.hasType (TrackAudioIDs::AUDIO_EFFECT) || ! MidiEffects::isMidiType (type) || (bool) effect.getProperty (TrackAudioIDs::bypassed, false))
-            continue;
-        std::vector<float> values;
-        for (const auto& spec : MidiEffects::getParameters (type))
-            values.push_back (effect.getProperty (spec.id, spec.defaultValue));
-        chain.push_back ({ type, values });
+        effectNotesTimer.callback = [this] { updateEffectNotes(); };
+        effectNotesTimer.startTimerHz (30);
     }
-    return chain;
+    else
+        effectNotesTimer.stopTimer();
+    update();
 }
 
 void ClipEditor::updateEffectNotes()
 {
-    if (! showEffectNotes || audioMode())
-        return;
-    // Again only if the effects or the notes changed (the random effects keep one of their results until then)
-    const auto chain = midiEffectChain();
-    const auto notes = ClipInfo::getNoteEvents (clipState());
-    const double length = clipInfo().length;
-    juce::String signature (length);
-    for (const auto& [type, values] : chain)
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    Sequencer::PlayedNote played;
+    bool changed = false;
+    while (sequencer.pullPlayedNote (played))
     {
-        signature << "|" << type;
-        for (float value : values)
-            signature << "," << value;
+        changed = true;
+        // A note off ends the note playing (the last one of that pitch); a note on starts one
+        for (auto it = effectNotes.rbegin(); it != effectNotes.rend(); ++it)
+            if (it->note == played.note && it->length < 0.0)
+            {
+                it->length = played.beat >= it->start ? played.beat - it->start : length() - it->start;  // (Wrapped: to the end)
+                it->time = now;
+                break;
+            }
+        if (played.on)
+            effectNotes.push_back ({ played.note, played.beat, -1.0, played.velocity, now });
     }
-    std::vector<MidiEffects::RenderedNote> input;
-    for (const auto& note : notes)
-    {
-        signature << "|" << note.midiNote << "@" << note.timestamp << "+" << note.duration << "v" << note.velocity;
-        input.push_back ({ note.midiNote, note.timestamp, note.duration, note.velocity });
-    }
-    if (signature == effectNotesSignature)
-        return;
-    effectNotesSignature = signature;
-    effectNotes.clear();
-    if (chain.empty() || length <= 0.0)
-        return;
-    for (const auto& note : MidiEffects::renderOffline (chain, input, length))
-        effectNotes.push_back ({ note.note, note.start, note.length, note.velocity });
+    // Forget the ones faded out (and the notes left playing for longer than that)
+    const auto size = effectNotes.size();
+    effectNotes.erase (std::remove_if (effectNotes.begin(), effectNotes.end(), [now] (const EffectNote& n) { return now - n.time > effectNotesSeconds * (n.length < 0.0 ? 4.0 : 1.0); }),
+                       effectNotes.end());
+    if (changed || size != effectNotes.size() || ! effectNotes.empty())
+        roll.repaint();
 }
 
 void ClipEditor::generateTonal()
@@ -2157,7 +2165,7 @@ void ClipEditor::update()
              { &polymeterButton, ! audio && steps }, { &maxLengthButton, ! audio && steps && info.polymeter },
              { &viewButton, ! audio }, { &quantizeButton, ! audio }, { &doubleButton, ! audio && ! info.polymeter }, { &undoButton, ! audio },
              { &freezeButton, ! audio }, { &generateButton, ! audio }, { &lanesButton, ! audio }, { &loadAudioButton, audio }, { &freesoundButton, audio },
-             { &bpmMultiplierButton, ! audio }, { &effectNotesButton, ! audio && ! midiEffectChain().empty() },
+             { &bpmMultiplierButton, ! audio }, { &effectNotesButton, ! audio && trackHasMidiEffects() },
              { &roll, ! audio }, { &audioView, audio } })
     {
         if (component->isVisible() != visible)
@@ -2175,7 +2183,6 @@ void ClipEditor::update()
         shownLane.clear();
     effectNotesButton.setLabel (juce::String ("FX notes\n") + (showEffectNotes ? "On" : "Off"));
     effectNotesButton.setLed (showEffectNotes ? colour.darker (0.3f) : ShepherdColours::control);
-    updateEffectNotes();
     lanesButton.setLabel ("Lanes\n" + (lane.has_value() ? ClipExpression::controllerName (lane->controller) : juce::String ("Off")));
     lanesButton.setLed (lane.has_value() ? colour.darker (0.3f) : ShepherdColours::control);
     automateButton.setLed (padView != PadView::notes ? colour : ShepherdColours::grayDark);
@@ -3366,8 +3373,8 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             const bool outside = note.timestamp >= rowEnd;  // Not played (polymeter: past its row's length)
             auto noteColour = outside ? ShepherdColours::grayDark : colour;
             noteColour = noteColour.withAlpha (0.45f + 0.55f * note.velocity);
-            if (owner.showEffectNotes && ! owner.effectNotes.empty())
-                noteColour = noteColour.withMultipliedAlpha (0.4f);
+            if (owner.showEffectNotes)
+                noteColour = noteColour.withMultipliedAlpha (0.5f);
             g.setColour (note.chance < 1.0f ? noteColour.withMultipliedAlpha (0.5f) : noteColour);
             g.fillRoundedRectangle (bounds, 3.0f);
             if (note.chance < 1.0f)
@@ -3388,20 +3395,24 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             }
             drawExpression (g, note, false);
         }
-        // What the track's MIDI effects play (outlined, over the notes, which are dimmed)
+        // What the track played (after its MIDI effects), outlined over the notes, fading out
         if (owner.showEffectNotes)
         {
-            owner.updateEffectNotes();
+            const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+            const double playhead = info.length > 0.0 ? std::fmod (info.playhead, info.length) : 0.0;
             for (const auto& note : owner.effectNotes)
             {
                 if (steps && (note.note < stepsBase || note.note >= stepsBase + stepsRows))
                     continue;
+                // Playing: up to the playhead (or the clip's end, if it went round)
+                const double end = note.length >= 0.0 ? note.start + note.length : (playhead >= note.start ? playhead : info.length);
+                const float fade = note.length >= 0.0 ? (float) juce::jlimit (0.0, 1.0, 1.0 - (now - note.time) / effectNotesSeconds) : 1.0f;
                 const auto bounds = juce::Rectangle<float>::leftTopRightBottom (xForBeat (note.start), yForNote (note.note) + 1.0f,
-                                                                                juce::jmax (xForBeat (note.start) + 3.0f, xForBeat (note.start + note.length) - 1.0f),
+                                                                                juce::jmax (xForBeat (note.start) + 3.0f, xForBeat (end) - 1.0f),
                                                                                 yForNote (note.note) + rowHeight() - 1.0f);
-                g.setColour (ShepherdColours::white.withAlpha (0.06f + 0.1f * note.velocity));
+                g.setColour (ShepherdColours::white.withAlpha (fade * (0.1f + 0.15f * note.velocity)));
                 g.fillRoundedRectangle (bounds, 3.0f);
-                g.setColour (ShepherdColours::white.withAlpha (0.35f + 0.4f * note.velocity));
+                g.setColour (ShepherdColours::white.withAlpha (fade * (0.45f + 0.45f * note.velocity)));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 3.0f, 1.2f);
             }
         }

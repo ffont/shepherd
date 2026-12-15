@@ -139,11 +139,13 @@ def create_session(app):
     if chorus is not None and not chorus['is_instrument']:
         pad.add_effect('plugin', plugin_identifier=chorus['identifier'])
 
-    # Track 4: drums on the TR-8S, with a fixed velocity
+    # Track 4: drums on the TR-8S, every note at velocity 127 (a Velocity MIDI effect)
     drums.set_name('Drums')
     drums.set_output_hardware_device('TR-8S')
     drums.set_keyboard_layout('4x4')
-    drums.set_fixed_velocity(True)
+    velocity = drums.add_effect('velocity')
+    velocity.set_parameter('minimum', 1.0)
+    velocity.set_parameter('maximum', 1.0)
 
     # Track 5: an audio track that records the first two inputs (overdubbing)
     vocals.set_name('Vocals')
