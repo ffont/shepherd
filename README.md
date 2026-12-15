@@ -270,6 +270,8 @@ its own license:
   It uses [libm](Shepherd/3rdParty/ca72/CA72LibmLicense.txt) (MIT).
 - [Mutable Instruments Plaits](https://github.com/pichenettes/eurorack), [stmlib](https://github.com/pichenettes/stmlib), and the [PlaitsVST](https://github.com/masseyis/plaits-vst) desktop DSP wrapper ([MIT](Shepherd/3rdParty/plaits/PlaitsLicense.txt)), for Macro Oscillator, Macro Drums and FM Six.
 - [TinySoundFont](https://github.com/schellingb/TinySoundFont) ([MIT](Shepherd/3rdParty/tinysoundfont/TinySoundFontLicense.txt)), for SoundFont Player.
+- SoundFonts from [FreePats](https://freepats.zenvoid.org) ([CC0](Shepherd/Resources/SoundFonts/README.txt)): Upright
+  Piano KW, Finger Bass YR and Spanish Classical Guitar, the SoundFont Player's bundled presets.
 - [Synthux Academy pstretch](https://github.com/shakfu/sk-engines/tree/main/src/engine/pstretch) ([MIT](Shepherd/3rdParty/pstretch/SpectralStretchLicense.txt)), the FFT used by Spectral Stretch.
 - [Airwindows](https://github.com/airwindows/airwindows) ([MIT license](Shepherd/3rdParty/airwindows/AirwindowsLicense.txt)), for the built-in Airwindows effects. Copyright (c) 2018 Chris Johnson.
 - [JUCE](https://juce.com) (v9), dual licensed under the AGPLv3 and the commercial JUCE licence (Starter, Indie or

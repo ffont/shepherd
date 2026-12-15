@@ -4,6 +4,7 @@
 #if SHEPHERD_PLAITS
 #include "../3rdParty/plaits/voice.h"
 #include "../3rdParty/plaits/plaits/dsp/fm/lfo.h"
+#include "../3rdParty/plaits/plaits/resources.h"
 #endif
 #if SHEPHERD_SOUNDFONT
 #define TSF_IMPLEMENTATION
@@ -162,54 +163,88 @@ namespace
     };
 
    #if SHEPHERD_PLAITS
+    /** FM Six: a 6-operator FM synth (Plaits' DX7 engine) whose parameters are a whole DX7 voice, plus brightness and
+        contour (Plaits' macros: 50% plays the voice as written) and level. Its presets are Shepherd's own voices, then
+        the 96 DX7 voices that come with Plaits. */
     class FmSix final : public Instrument
     {
     public:
+        // Parameter indices: the voice, the LFO, the pitch envelope, then 21 for each operator (1 to 6, as DX7s
+        // number them: op[6 - n] of the patch)
+        enum { algorithmParameter, feedbackParameter, brightnessParameter, contourParameter, levelParameter, transposeParameter,
+               syncParameter, lfoParameter, pitchEnvelopeParameter = lfoParameter + 7, firstOperatorParameter = pitchEnvelopeParameter + 8,
+               numParameters = firstOperatorParameter + 6 * 21 };
+        // Within an operator's: mode, coarse, fine, detune, level, velocity, amp mod, rate scaling, 4 rates, 4 levels,
+        // break point, left and right depths, left and right curves
+        enum { opMode, opCoarse, opFine, opDetune, opLevel, opVelocity, opAmpMod, opRateScaling, opRates, opLevels = opRates + 4,
+               opBreakPoint = opLevels + 4, opLeftDepth, opRightDepth, opLeftCurve, opRightCurve };
+        static constexpr int operatorParameter (int n) { return firstOperatorParameter + 21 * (n - 1); }
+
         FmSix() : Instrument (fmSix)
         {
-            juce::StringArray labels;
+            juce::StringArray algorithmsList;
             for (int i = 1; i <= 32; ++i)
-                labels.add (juce::String (i));
-            addHostedParameter (std::make_unique<juce::AudioParameterChoice> (
-                juce::ParameterID { "algorithm", 1 }, "Algorithm", labels, 4));
-            knob ("brightness", "Brightness", 0.53f);
-            knob ("envelope", "Contour", 0.46f);
-            knob ("feedback", "Feedback", 0.23f);
+                algorithmsList.add (juce::String (i));
+            choice ("algorithm", "Algorithm", algorithmsList, 4);
+            integer ("feedback", "Feedback", 0, 7, 6);
+            knob ("brightness", "Brightness", 0.5f);
+            knob ("envelope", "Contour", 0.5f);
             knob ("level", "Level", 0.62f);
-            // The operators' depth and envelope (DX7 rates and levels, 0..99, as times and a level)
-            knob ("modDepth", "Mod Depth", 77.0f / 99.0f);
-            knob ("attack", "Attack", timeForRate (95));
-            knob ("decay", "Decay", timeForRate (55));
-            knob ("sustain", "Sustain", 52.0f / 99.0f);
-            knob ("release", "Release", timeForRate (59));
-            // The operators (1 to 6, as DX7s number them: op[6 - n] of the patch): frequency ratio, fine, detune, level
+            integer ("transpose", "Transpose", -24, 24, 0, [] (int v, int) { return (v > 0 ? "+" : "") + juce::String (v) + " st"; });
+            choice ("sync", "Osc Sync", { "Off", "On" }, 1);
+            integer ("lfoRate", "LFO Rate", 0, 99, 35);
+            integer ("lfoDelay", "LFO Delay", 0, 99, 0);
+            integer ("lfoPitch", "Pitch Mod Depth", 0, 99, 0);
+            integer ("lfoAmp", "Amp Mod Depth", 0, 99, 0);
+            choice ("lfoSync", "LFO Key Sync", { "Off", "On" }, 1);
+            choice ("lfoWave", "LFO Wave", { "Triangle", "Saw down", "Saw up", "Square", "Sine", "S&H" }, 4);
+            integer ("lfoPitchSensitivity", "Pitch Mod Sens", 0, 7, 3);
+            for (int i = 1; i <= 4; ++i)
+                integer ("pitchRate" + juce::String (i), "Pitch Rate " + juce::String (i), 0, 99, 99);
+            for (int i = 1; i <= 4; ++i)
+                integer ("pitchLevel" + juce::String (i), "Pitch Level " + juce::String (i), 0, 99, 50,
+                         [] (int v, int) { return (v > 50 ? "+" : "") + juce::String (v - 50); });
             juce::StringArray ratios { "0.5" };
             for (int i = 1; i < 32; ++i)
                 ratios.add (juce::String (i));
+            const juce::StringArray curves { "-Lin", "-Exp", "+Exp", "+Lin" };
             for (int n = 1; n <= 6; ++n)
             {
-                const auto op = juce::String (n);
-                choice ("ratio" + op, "Op " + op + " Ratio", ratios, 1);
-                addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "fine" + op, 1 }, "Op " + op + " Fine",
-                    juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, juce::AudioParameterFloatAttributes().withStringFromValueFunction (
-                        [] (float v, int) { return "+" + juce::String (juce::roundToInt (v * 99.0f)) + "%"; })));
-                addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "detune" + op, 1 }, "Op " + op + " Detune",
-                    juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, juce::AudioParameterFloatAttributes().withStringFromValueFunction (
-                        [] (float v, int) { const auto d = juce::roundToInt (v * 14.0f) - 7; return (d > 0 ? "+" : "") + juce::String (d); })));
-                addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "opLevel" + op, 1 }, "Op " + op + " Level",
-                    juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f, juce::AudioParameterFloatAttributes().withStringFromValueFunction (
-                        [] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; })));
+                const auto id = "op" + juce::String (n), name = "Op " + juce::String (n) + " ";
+                choice (id + "Mode", name + "Mode", { "Ratio", "Fixed" }, 0);
+                choice (id + "Coarse", name + "Coarse", ratios, 1);
+                integer (id + "Fine", name + "Fine", 0, 99, 0);
+                integer (id + "Detune", name + "Detune", -7, 7, 0, [] (int v, int) { return (v > 0 ? "+" : "") + juce::String (v); });
+                integer (id + "Level", name + "Level", 0, 99, n == 1 ? 99 : 0);
+                integer (id + "Velocity", name + "Velocity", 0, 7, 0);
+                integer (id + "AmpMod", name + "Amp Mod", 0, 3, 0);
+                integer (id + "RateScaling", name + "Rate Scaling", 0, 7, 0);
+                for (int i = 1; i <= 4; ++i)
+                    integer (id + "Rate" + juce::String (i), name + "Rate " + juce::String (i), 0, 99, 99);
+                for (int i = 1; i <= 4; ++i)
+                    integer (id + "Level" + juce::String (i), name + "Level " + juce::String (i), 0, 99, i == 4 ? 0 : 99);
+                integer (id + "BreakPoint", name + "Break Point", 0, 99, 39, [] (int v, int)
+                {
+                    // 0 is A-1, 39 is C3 (as DX7s show it)
+                    return juce::MidiMessage::getMidiNoteName (v + 21, true, true, 3);
+                });
+                integer (id + "LeftDepth", name + "Left Depth", 0, 99, 0);
+                integer (id + "RightDepth", name + "Right Depth", 0, 99, 0);
+                choice (id + "LeftCurve", name + "Left Curve", curves, 0);
+                choice (id + "RightCurve", name + "Right Curve", curves, 0);
             }
-            // The LFO (the patch's modulations) and the carriers' velocity sensitivity
-            knob ("lfoRate", "LFO Rate", 0.35f);
-            knob ("lfoDelay", "LFO Delay", 0.0f);
-            knob ("lfoPitch", "Vibrato", 0.0f);
-            knob ("lfoAmp", "Tremolo", 0.0f);
-            choice ("lfoWave", "LFO Wave", { "Triangle", "Saw down", "Saw up", "Square", "Sine", "S&H" }, 4);
-            knob ("velocity", "Velocity", 1.0f / 7.0f);
-            for (const auto& patchPreset : patches)
-                presets.push_back ({ patchPreset.name, valuesOf (patchPreset, 0.62f) });
-            setCurrentProgram (0);  // (Its operators' ratios)
+            jassert (getParameters().size() == numParameters);
+            for (const auto& voice : patches)
+                presets.push_back ({ voice.name, valuesOf (patchOf (voice), voice.brightness, voice.contour) });
+            for (const auto* bank : { plaits::syx_bank_0, plaits::syx_bank_1, plaits::syx_bank_2 })
+                for (int i = 0; i < 32; ++i)
+                {
+                    plaits::fm::Patch voice {};
+                    voice.Unpack (bank + i * plaits::fm::Patch::SYX_SIZE);
+                    const auto name = juce::String (reinterpret_cast<const char*> (voice.name), 10).trim();
+                    presets.push_back ({ name.isEmpty() ? "DX7 " + juce::String (presets.size() + 1) : name, valuesOf (voice, 0.5f, 0.5f) });
+                }
+            setCurrentProgram (0);
         }
 
         void setCurrentProgram (int index) override
@@ -217,7 +252,7 @@ namespace
             if (! juce::isPositiveAndBelow (index, getNumPrograms()))
                 return;
             // A preset keeps the level
-            presets[(size_t) index].values[4] = getParameters()[4]->getValue();
+            presets[(size_t) index].values[levelParameter] = getParameters()[levelParameter]->getValue();
             Instrument::setCurrentProgram (index);
         }
 
@@ -244,41 +279,47 @@ namespace
     protected:
         void updateControls() override
         {
-            const int algorithm = juce::roundToInt (31.0f * control (0));
-            const int feedback = juce::roundToInt (7.0f * control (3));
             std::array<float, numParameters> configuration {};
             for (int i = 0; i < numParameters; ++i)
                 configuration[(size_t) i] = control (i);
             if (configuration == configured)
                 return;
             configured = configuration;
-            const auto modLevel = juce::roundToInt (99.0f * control (5));
-            const auto attack = (uint8_t) rateForTime (control (6)), decay = (uint8_t) rateForTime (control (7));
-            const auto sustain = (uint8_t) juce::roundToInt (99.0f * control (8)), release = (uint8_t) rateForTime (control (9));
-            const auto velocity = (uint8_t) juce::roundToInt (7.0f * control (lfoParameter + 5));
+            auto get = [this] (int index) { return (uint8_t) valueOf (index); };
             patch = {};
-            patch.algorithm = (uint8_t) algorithm;
-            patch.feedback = (uint8_t) feedback;
+            patch.algorithm = get (algorithmParameter);
+            patch.feedback = get (feedbackParameter);
+            patch.reset_phase = get (syncParameter);
+            patch.transpose = (uint8_t) (valueOf (transposeParameter) + 24);
+            transpose = valueOf (transposeParameter);
             patch.active_operators = 0x3f;
-            patch.reset_phase = 1;
-            for (size_t i = 0; i < 6; ++i)
+            patch.modulations = { get (lfoParameter), get (lfoParameter + 1), get (lfoParameter + 2), get (lfoParameter + 3),
+                                  get (lfoParameter + 4), get (lfoParameter + 5), get (lfoParameter + 6) };
+            for (int i = 0; i < 4; ++i)
             {
-                auto& op = patch.op[i];
-                const bool modulator = algorithms.is_modulator (algorithm, (int) i);
-                const int first = operatorParameter (6 - (int) i);
-                op.coarse = (uint8_t) juce::roundToInt (31.0f * control (first));
-                op.fine = (uint8_t) juce::roundToInt (99.0f * control (first + 1));
-                op.detune = (uint8_t) juce::roundToInt (14.0f * control (first + 2));
-                op.level = (uint8_t) juce::roundToInt ((float) (modulator ? modLevel : (i == 5 ? 92 : 75)) * control (first + 3));
-                op.velocity_sensitivity = modulator ? 3 : velocity;
-                op.amp_mod_sensitivity = modulator ? 0 : 3;
-                op.envelope = { { attack, decay, 55, release },
-                                { 99, (uint8_t) (modulator ? 62 : 83), sustain, 0 } };
+                patch.pitch_envelope.rate[i] = get (pitchEnvelopeParameter + i);
+                patch.pitch_envelope.level[i] = get (pitchEnvelopeParameter + 4 + i);
             }
-            patch.pitch_envelope = { { 99, 99, 99, 99 }, { 50, 50, 50, 50 } };
-            patch.modulations = { (uint8_t) juce::roundToInt (99.0f * control (lfoParameter)), (uint8_t) juce::roundToInt (99.0f * control (lfoParameter + 1)),
-                                   (uint8_t) juce::roundToInt (99.0f * control (lfoParameter + 2)), (uint8_t) juce::roundToInt (99.0f * control (lfoParameter + 3)),
-                                   1, (uint8_t) juce::roundToInt (5.0f * control (lfoParameter + 4)), 3 };
+            for (int n = 1; n <= 6; ++n)
+            {
+                const int first = operatorParameter (n);
+                auto& op = patch.op[(size_t) (6 - n)];
+                op.mode = get (first + opMode);
+                op.coarse = get (first + opCoarse);
+                op.fine = get (first + opFine);
+                op.detune = (uint8_t) (valueOf (first + opDetune) + 7);
+                op.level = get (first + opLevel);
+                op.velocity_sensitivity = get (first + opVelocity);
+                op.amp_mod_sensitivity = get (first + opAmpMod);
+                op.rate_scaling = get (first + opRateScaling);
+                for (int i = 0; i < 4; ++i)
+                {
+                    op.envelope.rate[i] = get (first + opRates + i);
+                    op.envelope.level[i] = get (first + opLevels + i);
+                }
+                op.keyboard_scaling = { get (first + opBreakPoint), get (first + opLeftDepth), get (first + opRightDepth),
+                                        get (first + opLeftCurve), get (first + opRightCurve) };
+            }
             for (auto& voice : voices)
                 voice.lfo.Set (patch.modulations);
             for (auto& voice : voices)
@@ -288,11 +329,13 @@ namespace
 
         void restoreExtra (const juce::XmlElement& state) override
         {
-            // Saved before the envelope (and then the operators) had knobs: the preset's
-            const auto values = valuesOf (patches[(size_t) juce::jlimit (0, (int) patches.size() - 1, program)], 0.0f);
-            const int from = ! state.hasAttribute ("modDepth") ? 5 : ! state.hasAttribute ("ratio1") ? operatorParameter (1) : numParameters;
-            for (int i = from; i < (int) values.size(); ++i)
-                getParameters()[i]->setValueNotifyingHost (values[(size_t) i]);
+            // Saved before FM Six had the whole DX7 voice: the Shepherd preset it had (they come first), at its level
+            if (! state.hasAttribute ("op1Rate1"))
+            {
+                const auto level = getParameters()[levelParameter]->getValue();
+                setCurrentProgram (juce::jlimit (0, (int) patches.size() - 1, program));
+                getParameters()[levelParameter]->setValueNotifyingHost (level);
+            }
         }
 
         void noteOn (int note, float velocity) override
@@ -325,7 +368,8 @@ namespace
 
         void render (float* left, float* right, int samples) override
         {
-            const auto brightness = control (1), contour = control (2), gain = control (4) * 0.34f;
+            const auto brightness = control (brightnessParameter), contour = control (contourParameter);
+            const auto gain = control (levelParameter) * 0.07f;  // (DX7 voices' carriers are mostly at 99)
             constexpr int block = 24;
             std::array<std::array<float, block>, 4> audio {};
             float* buffers[] { audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data() };
@@ -339,7 +383,7 @@ namespace
                     for (auto& channel : audio)
                         channel.fill (0.0f);
                     voice.lfo.Step ((float) size);
-                    voice.dsp.Render ({ false, voice.gate, (float) voice.note, voice.velocity, brightness,
+                    voice.dsp.Render ({ false, voice.gate, (float) (voice.note + transpose), voice.velocity, brightness,
                                         contour, pitch + voice.lfo.pitch_mod(), voice.lfo.amp_mod() }, buffers, (size_t) size);
                     for (int i = 0; i < size; ++i)
                         left[start + i] += audio[0][(size_t) i] * gain;
@@ -351,7 +395,73 @@ namespace
         }
 
     private:
-        struct Patch
+        void integer (const juce::String& id, const juce::String& label, int minimum, int maximum, int value,
+                      std::function<juce::String (int, int)> text = nullptr)
+        {
+            addHostedParameter (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { id, 1 }, label, minimum, maximum, value,
+                juce::AudioParameterIntAttributes().withStringFromValueFunction (std::move (text))));
+        }
+        int valueOf (int index) const
+        {
+            auto* parameter = static_cast<juce::RangedAudioParameter*> (getParameters()[index]);
+            return juce::roundToInt (parameter->convertFrom0to1 (parameter->getValue()));
+        }
+        float normalised (int index, int value) const
+        {
+            return static_cast<juce::RangedAudioParameter*> (getParameters()[index])->convertTo0to1 ((float) value);
+        }
+        /** A voice as the parameters' values. */
+        std::vector<float> valuesOf (const plaits::fm::Patch& p, float brightness, float contour) const
+        {
+            std::vector<float> values ((size_t) numParameters);
+            auto set = [&] (int index, int value) { values[(size_t) index] = normalised (index, value); };
+            set (algorithmParameter, p.algorithm);
+            set (feedbackParameter, p.feedback);
+            values[brightnessParameter] = brightness;
+            values[contourParameter] = contour;
+            values[levelParameter] = 0.62f;
+            set (transposeParameter, juce::jlimit (-24, 24, (int) p.transpose - 24));
+            set (syncParameter, p.reset_phase != 0 ? 1 : 0);
+            const auto& m = p.modulations;
+            int i = lfoParameter;
+            for (const int value : { (int) m.rate, (int) m.delay, (int) m.pitch_mod_depth, (int) m.amp_mod_depth, (int) m.reset_phase,
+                                     (int) m.waveform, (int) m.pitch_mod_sensitivity })
+                set (i++, value);
+            for (int k = 0; k < 4; ++k)
+            {
+                set (pitchEnvelopeParameter + k, p.pitch_envelope.rate[k]);
+                set (pitchEnvelopeParameter + 4 + k, p.pitch_envelope.level[k]);
+            }
+            for (int n = 1; n <= 6; ++n)
+            {
+                const int first = operatorParameter (n);
+                const auto& op = p.op[(size_t) (6 - n)];
+                set (first + opMode, op.mode);
+                set (first + opCoarse, op.coarse);
+                set (first + opFine, op.fine);
+                set (first + opDetune, (int) op.detune - 7);
+                set (first + opLevel, op.level);
+                set (first + opVelocity, op.velocity_sensitivity);
+                set (first + opAmpMod, op.amp_mod_sensitivity);
+                set (first + opRateScaling, op.rate_scaling);
+                for (int k = 0; k < 4; ++k)
+                {
+                    set (first + opRates + k, op.envelope.rate[k]);
+                    set (first + opLevels + k, op.envelope.level[k]);
+                }
+                const auto& s = op.keyboard_scaling;
+                set (first + opBreakPoint, s.break_point);
+                set (first + opLeftDepth, s.left_depth);
+                set (first + opRightDepth, s.right_depth);
+                set (first + opLeftCurve, s.left_curve);
+                set (first + opRightCurve, s.right_curve);
+            }
+            return values;
+        }
+
+        /** Shepherd's own voices, in a few values: the algorithm, the macros, the feedback, the operators' ratios
+            (from 6 to 1), the modulators' level and the envelope's rates and sustain (as DX7 values). */
+        struct Voice
         {
             const char* name;
             int algorithm;
@@ -359,22 +469,30 @@ namespace
             std::array<uint8_t, 6> ratios;
             uint8_t modLevel, attack, decay, release, sustain;
         };
-        // An envelope rate (99: fastest) as a time knob (0: fastest), and back
-        static float timeForRate (int rate) { return juce::jlimit (0.0f, 1.0f, (99.0f - (float) rate) / 69.0f); }
-        static int rateForTime (float time) { return juce::roundToInt (99.0f - 69.0f * time); }
-        static constexpr int numParameters = 40, lfoParameter = 34;
-        static constexpr int operatorParameter (int n) { return 10 + 4 * (n - 1); }  // Operator n's ratio, then fine, detune, level
-        static std::vector<float> valuesOf (const Patch& p, float level)
+        plaits::fm::Patch patchOf (const Voice& v)
         {
-            std::vector<float> values { (float) p.algorithm / 31.0f, p.brightness, p.contour, p.feedback, level, (float) p.modLevel / 99.0f,
-                                        timeForRate (p.attack), timeForRate (p.decay), (float) p.sustain / 99.0f, timeForRate (p.release) };
-            for (int n = 1; n <= 6; ++n)
-                values.insert (values.end(), { (float) p.ratios[(size_t) (6 - n)] / 31.0f, 0.0f, 0.5f, 1.0f });
-            values.insert (values.end(), { 0.35f, 0.0f, 0.0f, 0.0f, 0.8f, 1.0f / 7.0f });  // No LFO, sine
-            return values;
+            plaits::fm::Patch p {};
+            p.algorithm = (uint8_t) v.algorithm;
+            p.feedback = (uint8_t) juce::roundToInt (7.0f * v.feedback);
+            p.reset_phase = 1;
+            p.transpose = 24;
+            p.pitch_envelope = { { 99, 99, 99, 99 }, { 50, 50, 50, 50 } };
+            p.modulations = { 35, 0, 0, 0, 1, 4, 3 };
+            for (size_t i = 0; i < 6; ++i)
+            {
+                auto& op = p.op[i];
+                const bool modulator = algorithms.is_modulator (v.algorithm, (int) i);
+                op.coarse = v.ratios[i];
+                op.detune = 7;
+                op.level = modulator ? v.modLevel : 99;
+                op.velocity_sensitivity = modulator ? 3 : 1;
+                op.amp_mod_sensitivity = modulator ? 0 : 3;
+                op.envelope = { { v.attack, v.decay, 55, v.release }, { 99, (uint8_t) (modulator ? 62 : 83), v.sustain, 0 } };
+                op.keyboard_scaling = { 39, 0, 0, 0, 0 };
+            }
+            return p;
         }
-        // Original Shepherd patches. Ratios are listed in operator processing order, from 6 to 1.
-        static constexpr std::array<Patch, 10> patches {{
+        static constexpr std::array<Voice, 10> patches {{
             { "Tine Keys",   4, .53f, .46f, .23f, { 7, 1, 3, 1, 1, 1 }, 77, 95, 55, 59, 52 },
             { "Glass Bells", 2, .70f, .41f, .12f, { 9, 5, 1, 7, 3, 1 }, 83, 99, 51, 46, 22 },
             { "Wire Bass",   0, .51f, .39f, .60f, { 2, 1, 1, 1, 2, 1 }, 84, 99, 66, 68, 58 },
@@ -406,6 +524,7 @@ namespace
         plaits::fm::Patch patch {};
         std::array<VoiceState, 12> voices;
         uint64_t clock = 0;
+        int transpose = 0;
         float sampleRate = 44100.0f, pitch = 0.0f;
         std::array<float, numParameters> configured {};
     };
@@ -685,10 +804,16 @@ namespace
    #endif
 
    #if SHEPHERD_SOUNDFONT
+    /** SoundFont Player: plays an SF2 bank (TinySoundFont). Its presets are the banks that come with Shepherd (in
+        Resources/SoundFonts), then the presets of the bank opened with its editor (copied to the app's data). */
     class SoundFontPlayer final : public Instrument
     {
     public:
-        SoundFontPlayer() : Instrument (sf2) { knob ("level", "Level", 0.65f); }
+        SoundFontPlayer() : Instrument (sf2)
+        {
+            knob ("level", "Level", 0.65f);
+            setCurrentProgram (0);
+        }
         void prepareToPlay (double rate, int) override
         {
             sampleRate = (int) rate;
@@ -696,20 +821,29 @@ namespace
                 tsf_set_output (bank.get(), TSF_STEREO_UNWEAVED, sampleRate, -6.0f);
         }
         void reset() override { if (bank != nullptr) tsf_note_off_all (bank.get()); }
-        int getNumPrograms() override { return bank != nullptr ? tsf_get_presetcount (bank.get()) : 0; }
+        int getNumPrograms() override { return (int) bundledBanks.size() + filePresets.size(); }
         int getCurrentProgram() override { return program; }
         void setCurrentProgram (int index) override
         {
-            if (juce::isPositiveAndBelow (index, getNumPrograms()))
+            if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+                return;
+            const bool bundled = index < (int) bundledBanks.size();
+            const auto file = bundled ? bundledFolder().getChildFile (bundledBanks[(size_t) index].file) : juce::File (path);
+            if (file.getFullPathName() != loadedPath && ! loadBank (file))
+                return;
+            const juce::ScopedLock lock (ShepherdHelpers::getEngineLock());
+            program = index;
+            if (bank != nullptr)
             {
-                reset();
-                program = index;
-                tsf_channel_set_presetindex (bank.get(), 0, index);
+                tsf_note_off_all (bank.get());
+                tsf_channel_set_presetindex (bank.get(), 0, bundled ? 0 : index - (int) bundledBanks.size());
             }
         }
         const juce::String getProgramName (int index) override
         {
-            return juce::isPositiveAndBelow (index, getNumPrograms()) ? juce::String::fromUTF8 (tsf_get_presetname (bank.get(), index)) : juce::String();
+            if (juce::isPositiveAndBelow (index, (int) bundledBanks.size()))
+                return bundledBanks[(size_t) index].name;
+            return filePresets[index - (int) bundledBanks.size()];
         }
 
         bool hasEditor() const override { return true; }
@@ -738,30 +872,51 @@ namespace
 
         void saveExtra (juce::XmlElement& state) override
         {
-            state.setAttribute ("bank", path);
+            state.setAttribute ("file", path);
+            state.setAttribute ("filePresets", filePresets.joinIntoString ("\n"));
             state.setAttribute ("program", program);
         }
         void restoreExtra (const juce::XmlElement& state) override
         {
-            const auto savedPath = state.getStringAttribute ("bank");
-            if (juce::File::isAbsolutePath (savedPath))
-            {
-                loadBank (juce::File (savedPath));
-                setCurrentProgram (state.getIntAttribute ("program"));
-                if (bank == nullptr)
-                    path = savedPath;
-            }
+            // ("bank" and its preset: saved before the bundled banks)
+            const bool old = state.hasAttribute ("bank");
+            path = old ? state.getStringAttribute ("bank") : state.getStringAttribute ("file");
+            if (! juce::File::isAbsolutePath (path))
+                path = {};
+            filePresets = juce::StringArray::fromLines (state.getStringAttribute ("filePresets"));
+            filePresets.removeEmptyStrings();
+            if (old && path.isNotEmpty() && loadBank (juce::File (path)))
+                readFilePresets();
+            const int wanted = state.getIntAttribute ("program") + (old ? (int) bundledBanks.size() : 0);
+            setCurrentProgram (wanted);
+            if (program != wanted)  // (A file that isn't there any more)
+                setCurrentProgram (0);
         }
 
     private:
-        class Editor final : public juce::AudioProcessorEditor
+        struct BundledBank { const char* name; const char* file; };
+        static constexpr std::array<BundledBank, 3> bundledBanks {{ { "Upright Piano", "Upright Piano KW.sf2" },
+                                                                   { "Finger Bass", "Finger Bass YR.sf2" },
+                                                                   { "Classical Guitar", "Spanish Classical Guitar.sf2" } }};
+        /** The bundled banks' folder: in the app's resources (macOS, iPad), or next to the executable. */
+        static juce::File bundledFolder()
+        {
+            const auto app = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
+            const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+            for (const auto& folder : { app.getChildFile ("Contents/Resources/SoundFonts"), app.getChildFile ("Resources/SoundFonts"),
+                                        app.getChildFile ("SoundFonts"), executable.getParentDirectory().getChildFile ("SoundFonts") })
+                if (folder.isDirectory())
+                    return folder;
+            return {};
+        }
+
+        class Editor final : public juce::AudioProcessorEditor, private juce::Timer
         {
         public:
             explicit Editor (SoundFontPlayer& player) : juce::AudioProcessorEditor (player), owner (player)
             {
                 addAndMakeVisible (open);
                 addAndMakeVisible (status);
-                status.setText (owner.path.isEmpty() ? "Choose an SF2 bank" : juce::File (owner.path).getFileName(), juce::dontSendNotification);
                 open.onClick = [this]
                 {
                     if (chooser != nullptr)
@@ -773,19 +928,13 @@ namespace
                             if (safe == nullptr)
                                 return;
                             const auto url = result.getURLResult();
-                            if (! url.isEmpty())
-                            {
-                                const auto file = safe->owner.importBank (url);
-                                const bool ok = file != juce::File() && safe->owner.loadBank (file);
-                                safe->status.setText (ok ? file.getFileName() : "Could not load this SoundFont", juce::dontSendNotification);
-                                if (ok)
-                                    safe->owner.updateHostDisplay();
-                                else if (file != juce::File())
-                                    file.deleteFile();
-                            }
+                            if (! url.isEmpty() && ! safe->owner.openBank (url))
+                                safe->failed = true;
                             safe->chooser.reset();
                         });
                 };
+                timerCallback();
+                startTimerHz (4);
                 setSize (400, 100);
             }
             void resized() override
@@ -795,11 +944,46 @@ namespace
                 status.setBounds (area);
             }
         private:
+            void timerCallback() override
+            {
+                // The preset playing (and its file, if opened), or the error
+                const auto index = owner.getCurrentProgram();
+                const auto name = owner.getProgramName (index);
+                const auto text = failed ? juce::String ("Could not load this SoundFont")
+                                : index < (int) bundledBanks.size() ? name + " (bundled)"
+                                : name + " (" + juce::File (owner.path).getFileName() + ")";
+                if (status.getText() != text)
+                    status.setText (text, juce::dontSendNotification);
+            }
             SoundFontPlayer& owner;
             juce::TextButton open { "Open SoundFont…" };
             juce::Label status;
             std::unique_ptr<juce::FileChooser> chooser;
+            bool failed = false;
         };
+
+        /** Copies an SF2 file to the app's data and plays its first preset (its presets follow the bundled ones). */
+        bool openBank (const juce::URL& url)
+        {
+            const auto file = importBank (url);
+            if (file == juce::File() || ! loadBank (file))
+            {
+                file.deleteFile();
+                return false;
+            }
+            path = file.getFullPathName();
+            readFilePresets();
+            setCurrentProgram ((int) bundledBanks.size());
+            updateHostDisplay (ChangeDetails().withProgramChanged (true));
+            return true;
+        }
+        void readFilePresets()
+        {
+            filePresets.clear();
+            if (bank != nullptr && loadedPath == path)
+                for (int i = 0; i < tsf_get_presetcount (bank.get()); ++i)
+                    filePresets.add (juce::String::fromUTF8 (tsf_get_presetname (bank.get(), i)));
+        }
 
         juce::File importBank (const juce::URL& url)
         {
@@ -837,16 +1021,16 @@ namespace
             {
                 const juce::ScopedLock lock (ShepherdHelpers::getEngineLock());
                 bank.swap (loaded);
-                path = file.getFullPathName();
-                program = 0;
+                loadedPath = file.getFullPathName();
             }
             return true;
         }
 
         std::unique_ptr<tsf, decltype (&tsf_close)> bank { nullptr, tsf_close };
         std::array<float, 1024> audio {};
-        juce::String path;
-        int sampleRate = 44100, program = 0;
+        juce::String path, loadedPath;  // The opened bank's file, and the bank's playing
+        juce::StringArray filePresets;  // The opened bank's presets
+        int sampleRate = 44100;
     };
    #endif
 }
@@ -962,14 +1146,48 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
     switch (kindOf (description))
     {
         case Kind::fmSix:
-            return { { "Voice", { group ("ALGORITHM", { 0, 3 }, 0xff90d1e8, Graph::fmRouting, { 0, 3, -1, -1 }),
-                                  group ("TIMBRE", { 5, 1, 2 }, 0xff92dbc2),
-                                  group ("OUTPUT", { 4 }, 0xffb7b0ef) } },
-                     { "Envelope", { group ("OPERATOR ENVELOPE", { 6, 7, 8, 9 }, 0xff92dbc2, Graph::envelope, { 6, 7, 8, 9 }) } },
-                     { "Ops 1-2", { group ("OPERATOR 1", { 10, 11, 12, 13 }, 0xfff0b37b), group ("OPERATOR 2", { 14, 15, 16, 17 }, 0xff9fd4f0) } },
-                     { "Ops 3-4", { group ("OPERATOR 3", { 18, 19, 20, 21 }, 0xfff0b37b), group ("OPERATOR 4", { 22, 23, 24, 25 }, 0xff9fd4f0) } },
-                     { "Ops 5-6", { group ("OPERATOR 5", { 26, 27, 28, 29 }, 0xfff0b37b), group ("OPERATOR 6", { 30, 31, 32, 33 }, 0xff9fd4f0) } },
-                     { "LFO", { group ("LFO", { 34, 35, 36, 37, 38 }, 0xffb7b0ef), group ("VELOCITY", { 39 }, 0xff92dbc2) } } };
+        {
+            // The voice, the operators' levels, the LFO and the pitch envelope, then three pages an operator (see FmSix
+            // for the parameter order: 7 of the voice, 7 of the LFO, 8 of the pitch envelope, then 21 an operator)
+            constexpr uint32_t voice = 0xff90d1e8, timbre = 0xff92dbc2, lfo = 0xffb7b0ef;
+            constexpr int lfoFirst = 7, pitchFirst = 14, opFirst = 22;
+            std::vector<int> levels;
+            for (int n = 0; n < 6; ++n)
+                levels.push_back (opFirst + 21 * n + 4);
+            std::vector<ControlPage> pages {
+                { "Voice", { group ("ALGORITHM", { 0, 1 }, voice, Graph::fmRouting, { 0, 1, -1, -1 }),
+                             group ("TIMBRE", { 2, 3, 5, 6 }, timbre), group ("OUTPUT", { 4 }, lfo) } },
+                { "Levels", { group ("OPERATOR LEVELS", levels, voice, Graph::fmRouting, { 0, 1, -1, -1 }) } },
+                { "LFO", { group ("LFO", { lfoFirst, lfoFirst + 1, lfoFirst + 4, lfoFirst + 5 }, lfo),
+                           group ("DEPTH", { lfoFirst + 2, lfoFirst + 3, lfoFirst + 6 }, lfo) } },
+                { "Pitch Env", { group ("PITCH ENVELOPE", { pitchFirst, pitchFirst + 1, pitchFirst + 2, pitchFirst + 3, pitchFirst + 4,
+                                                            pitchFirst + 5, pitchFirst + 6, pitchFirst + 7 },
+                                        timbre, Graph::dx7Envelope, { pitchFirst, -1, -1, -1 }) } } };
+            for (auto& page : pages)
+                page.tab = "Voice";
+            for (int n = 1; n <= 6; ++n)
+            {
+                const int first = opFirst + 21 * (n - 1);
+                const uint32_t colour = n % 2 == 1 ? 0xfff0b37b : 0xff9fd4f0;
+                const auto op = juce::String (n), name = "OPERATOR " + op;
+                std::vector<int> envelope, keyboard;
+                for (int i = 8; i < 16; ++i)
+                    envelope.push_back (first + i);
+                for (int i = 16; i < 21; ++i)
+                    keyboard.push_back (first + i);
+                pages.push_back ({ "Op " + op, { group ("", { first, first + 1, first + 2, first + 3 }, colour),
+                                                 group ("", { first + 4, first + 5, first + 6, first + 7 }, colour) } });
+                pages.back().groups[0].name = name + " FREQUENCY";
+                pages.back().groups[1].name = name + " LEVEL";
+                pages.push_back ({ "Op " + op + " Env", { group ("", envelope, colour, Graph::dx7Envelope, { first + 8, -1, -1, -1 }) } });
+                pages.back().groups[0].name = name + " ENVELOPE";
+                pages.push_back ({ "Op " + op + " Kbd", { group ("", keyboard, colour) } });
+                pages.back().groups[0].name = name + " KEYBOARD SCALING";
+                for (size_t i = pages.size() - 3; i < pages.size(); ++i)
+                    pages[i].tab = "Op " + op;
+            }
+            return pages;
+        }
         case Kind::macroOscillator:
             return { { "Oscillator", { group ("OSCILLATOR MODEL", { 0, 1, 2, 3 }, 0xffb29cf2, Graph::macroWave, { 0, 1, 2, 3 }),
                                        group ("AMP CONTOUR", { 4, 5, 6, 7 }, 0xff80d8bc, Graph::envelope, { 4, 5, -1, -1 }) } },

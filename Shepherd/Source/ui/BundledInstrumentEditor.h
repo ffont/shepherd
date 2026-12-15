@@ -37,6 +37,21 @@ public:
         return text.containsOnly ("0123456789.-") && std::abs (text.getFloatValue() - 0.37f) < 0.006f;
     }
 
+    /** A parameter's name without its page's prefix: "Pad 3 Timbre" on page "Pad 3" (Macro Drums), "Op 2 Rate 1" on
+        page "Op 2 Env" (FM Six). */
+    static juce::String withoutNumberedPrefix (const juce::String& name, const juce::String& page)
+    {
+        for (const juce::String prefix : { "Pad ", "Op " })
+            if (name.startsWith (prefix))
+            {
+                const auto number = name.substring (prefix.length()).upToFirstOccurrenceOf (" ", false, false);
+                const auto own = prefix + number;
+                if (number.containsOnly ("0123456789") && name.length() > own.length() + 1 && (page == own || page.startsWith (own + " ")))
+                    return name.substring (own.length() + 1);
+            }
+        return name;
+    }
+
     /** The graph of a group of controls (value: a parameter's normalised value), in area. */
     static void drawControlGraph (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour accent,
                                   const BundledInstruments::ControlGroup& group, const std::function<float (int)>& value,
@@ -169,6 +184,35 @@ public:
                 });
                 break;
             }
+            case Graph::dx7Envelope:
+            {
+                // A DX7 envelope (4 rates then 4 levels, from p[0]): from level 4 to levels 1, 2 and 3 (held while the
+                // note is), then back to level 4. A rate of 99 is the fastest
+                const auto first = p[0];
+                std::array<float, 4> times {}, levels {};
+                for (int i = 0; i < 4; ++i)
+                {
+                    times[(size_t) i] = 0.02f + 0.3f * (1.0f - at (first + i, 1.0f));
+                    levels[(size_t) i] = at (first + 4 + i, 0.0f);
+                }
+                const auto hold = 0.2f;
+                const auto total = times[0] + times[1] + times[2] + hold + times[3];
+                plot ([=] (float t)
+                {
+                    auto x = t * total, from = levels[3];
+                    for (const auto [time, to] : { std::pair (times[0], levels[0]), std::pair (times[1], levels[1]),
+                                                    std::pair (times[2], levels[2]), std::pair (hold, levels[2]),
+                                                    std::pair (times[3], levels[3]) })
+                    {
+                        if (x <= time)
+                            return 0.05f + 0.9f * (from + (to - from) * x / time);
+                        x -= time;
+                        from = to;
+                    }
+                    return 0.05f + 0.9f * levels[3];
+                });
+                break;
+            }
             case Graph::none:
             case Graph::fmRouting:
                 break;
@@ -200,10 +244,7 @@ public:
                     for (const juce::String prefix : { "Osc 1 ", "Osc 2 ", "Osc 3 ", "Noise ", "Filter ", "LFO " })
                         if (name.startsWith (prefix) && group.name.startsWithIgnoreCase (prefix.trim()) && name.length() > prefix.length())
                             name = name.substring (prefix.length());
-                    if (group.name.startsWith ("OPERATOR ") && name.startsWith ("Op " + group.name.getLastCharacters (1) + " "))
-                        name = name.substring (5);
-                    if (name.startsWith ("Pad "))  // (Macro Drums: "Pad 3 Timbre", on pad 3's page)
-                        name = name.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);
+                    name = withoutNumberedPrefix (name, pages[page].name);
                     control.label = std::make_unique<juce::Label> (juce::String(), name);
                     control.label->setJustificationType (juce::Justification::centred);
                     control.label->setFont (juce::Font (juce::FontOptions (12.5f)));
@@ -250,28 +291,36 @@ public:
         // The preset chosen; its menu (factory and user presets) is the host's
         programs.onClick = [this, showPresets] { if (showPresets) showPresets (programs); };
         addAndMakeVisible (programs);
-        // A page a row (in two columns, if it has more than 3 pages), or with many pages (Macro Drums' pads), tabs and
-        // the page chosen
+        // A page a row (in two columns, if it has more than 3 pages), or with many pages, tabs (a page each, as Macro
+        // Drums' pads, or the pages with the same tab name, as FM Six's operators) and the tab chosen
+        for (size_t page = 0; page < pages.size(); ++page)
+        {
+            const auto name = pages[page].tab.isNotEmpty() ? pages[page].tab : juce::String ((int) page + 1);
+            if (tabNames.isEmpty() || tabNames[tabNames.size() - 1] != name || ! tabbed())
+                tabNames.add (name);
+            const int tab = tabNames.size() - 1;
+            pageTab.push_back (tab);
+            pageSlot.push_back ((int) std::count (pageTab.begin(), pageTab.end(), tab) - 1);
+            maxPagesInTab = juce::jmax (maxPagesInTab, pageSlot.back() + 1);
+        }
         if (tabbed())
         {
-            for (size_t page = 0; page < pages.size(); ++page)
+            for (int index = 0; index < tabNames.size(); ++index)
             {
-                auto& tab = *tabs.add (new juce::TextButton (juce::String ((int) page + 1)));
+                auto& tab = *tabs.add (new juce::TextButton (tabNames[index]));
+                const auto first = (size_t) std::distance (pageTab.begin(), std::find (pageTab.begin(), pageTab.end(), index));
                 tab.setClickingTogglesState (false);
                 tab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);  // (Less margin for the text)
-                tab.setColour (juce::TextButton::buttonOnColourId, juce::Colour (pages[page].groups.front().colour));
+                tab.setColour (juce::TextButton::buttonOnColourId, juce::Colour (pages[first].groups.front().colour));
                 tab.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff101820));
-                tab.onClick = [this, page] { showPage ((int) page); };
+                tab.onClick = [this, index] { showTab (index); };
                 addAndMakeVisible (tab);
             }
-            setSize (columnWidth, headerHeight + tabsHeight + rowHeight + 16);
-            showPage (0);
         }
-        else
-        {
-            const int rows = ((int) juce::jmax ((size_t) 1, pages.size()) + columns() - 1) / columns();
-            setSize (columnWidth * columns(), headerHeight + rowHeight * rows + 16);
-        }
+        const int rows = ((tabbed() ? maxPagesInTab : (int) juce::jmax ((size_t) 1, pages.size())) + columns() - 1) / columns();
+        setSize (columnWidth * columns(), headerHeight + (tabbed() ? tabsHeight : 0) + rowHeight * rows + 16);
+        if (tabbed())
+            showTab (0);
         timerCallback();
         startTimerHz (24);
     }
@@ -283,7 +332,7 @@ public:
         {
             auto strip = getLocalBounds().withTrimmedTop (headerHeight).removeFromTop (tabsHeight).reduced (16, 0);
             for (auto* tab : tabs)
-                tab->setBounds (strip.removeFromLeft (strip.getWidth() / juce::jmax (1, (int) pages.size() - tabs.indexOf (tab))).reduced (1, 4));
+                tab->setBounds (strip.removeFromLeft (strip.getWidth() / juce::jmax (1, tabs.size() - tabs.indexOf (tab))).reduced (1, 4));
         }
         size_t index = 0;
         for (size_t page = 0; page < pages.size(); ++page)
@@ -318,7 +367,7 @@ public:
         for (size_t page = 0; page < pages.size(); ++page)
             for (size_t i = 0; i < pages[page].groups.size(); ++i)
             {
-                if (tabbed() && (int) page != shownPage)
+                if (tabbed() && pageTab[page] != shownTab)
                     continue;
                 const auto& group = pages[page].groups[i];
                 const auto panel = groupBounds (page, i).toFloat();
@@ -349,18 +398,18 @@ private:
         std::unique_ptr<juce::ComboBox> selector;
     };
     static constexpr int headerHeight = 50, rowHeight = 184, columnWidth = 580, titleHeight = 24;
-    int columns() const { return pages.size() > 3 && ! tabbed() ? 2 : 1; }
+    int columns() const { return tabbed() ? (maxPagesInTab > 1 ? 2 : 1) : pages.size() > 3 ? 2 : 1; }
     static constexpr int tabsHeight = 34;
     bool tabbed() const { return pages.size() > 8; }
-    void showPage (int page)
+    void showTab (int tab)
     {
-        shownPage = page;
+        shownTab = tab;
         for (int i = 0; i < tabs.size(); ++i)
-            tabs[i]->setToggleState (i == page, juce::dontSendNotification);
+            tabs[i]->setToggleState (i == tab, juce::dontSendNotification);
         for (auto& control : controls)
             for (juce::Component* c : { (juce::Component*) control.label.get(), (juce::Component*) control.knob.get(), (juce::Component*) control.selector.get() })
                 if (c != nullptr)
-                    c->setVisible (control.page == page);
+                    c->setVisible (pageTab[(size_t) control.page] == tab);
         resized();
         repaint();
     }
@@ -377,7 +426,8 @@ private:
             if (i < group)
                 before += count;
         }
-        const int column = tabbed() ? 0 : (int) page % columns(), row = tabbed() ? 0 : (int) page / columns();
+        const int slot = tabbed() ? pageSlot[page] : (int) page;
+        const int column = slot % columns(), row = slot / columns();
         const int top = headerHeight + (tabbed() ? tabsHeight : 0);
         const int left = column * getWidth() / columns(), width = getWidth() / columns() - 32;
         const int x = left + 16 + width * before / total;
@@ -424,7 +474,9 @@ public:
     std::function<juce::String()> presetLabel;  // The preset chosen, with " *" if modified (set by the host)
 private:
     juce::OwnedArray<juce::TextButton> tabs;
-    int shownPage = 0;
+    juce::StringArray tabNames;
+    std::vector<int> pageTab, pageSlot;  // Each page's tab, and its place in it
+    int shownTab = 0, maxPagesInTab = 0;
     juce::TextButton programs;
     /** Smaller text in menus and values, so the controls fit. */
     struct CompactLookAndFeel : ShepherdLookAndFeel

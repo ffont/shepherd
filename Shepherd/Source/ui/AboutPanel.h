@@ -122,6 +122,8 @@ public:
        #if SHEPHERD_SOUNDFONT
         text += "\n\nSoundFont Player uses TinySoundFont\n\n";
         text += juce::String::fromUTF8 (BinaryData::TinySoundFontLicense_txt, BinaryData::TinySoundFontLicense_txtSize);
+        text += "\n\nSoundFont Player's bundled SoundFonts (Upright Piano KW, Finger Bass YR, Spanish Classical Guitar) are from the "
+                "FreePats project (https://freepats.zenvoid.org), published under the Creative Commons CC0 public domain dedication.";
        #endif
        #if SHEPHERD_SPECTRAL_STRETCH
         text += "\n\nSpectral Stretch uses the Synthux Academy pstretch FFT and the PaulStretch algorithm\n\n";

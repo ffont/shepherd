@@ -309,6 +309,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND SHEPHERD_IOS_PUSH_DRIVER)
         VERBATIM)
 endif()
 
+# The SoundFonts that come with the SoundFont Player (FreePats, CC0): in the bundle's Resources on Apple, next to the
+# executable elsewhere (BundledInstruments.cpp looks in both)
+if(SHEPHERD_SOUNDFONT)
+    file(GLOB shepherd_soundfonts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/SoundFonts/*")
+    if(APPLE)
+        target_sources(Shepherd PRIVATE ${shepherd_soundfonts})
+        set_source_files_properties(${shepherd_soundfonts} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/SoundFonts)
+    else()
+        add_custom_command(TARGET Shepherd POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Resources/SoundFonts" "$<TARGET_FILE_DIR:Shepherd>/SoundFonts"
+            VERBATIM)
+    endif()
+endif()
+
 if(MSVC)
     target_compile_options(Shepherd PRIVATE /utf-8 /bigobj)  # UTF-8 string literals; asio's large object files
 endif()

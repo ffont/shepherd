@@ -29,6 +29,6 @@ APP="$BUILD_DIR/Shepherd_artefacts/Release/Shepherd"
 mkdir -p "$DIST_DIR"
 ZIP="$DIST_DIR/Shepherd-$VERSION-linux-$ARCH.zip"
 rm -f "$ZIP"
-(cd "$(dirname "$APP")" && zip -qy "$ZIP" "$(basename "$APP")")
+(cd "$(dirname "$APP")" && zip -qry "$ZIP" "$(basename "$APP")" SoundFonts)  # (SoundFonts: the SoundFont Player's)
 (cd "$DIST_DIR" && sha256sum "$(basename "$ZIP")" > "Shepherd-$VERSION-linux-$ARCH-SHA256.txt")
 echo "    $(basename "$ZIP")"

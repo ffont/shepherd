@@ -45,20 +45,25 @@ With the corresponding build flags enabled, **Source → Plugin** also offers:
 - **Macro Oscillator**, an eight-voice Plaits instrument with all 24 oscillator models of Plaits 1.2 and a triggered
   envelope: harmonics, timbre, morph, the envelope's amount on frequency, timbre and morph (the module's
   attenuverters), octave and fine tune, the low-pass gate's decay and colour, and the mix of its OUT and AUX signals.
-- **FM Six**, a 12-voice instrument based on the Plaits six-operator FM core. It offers 32 algorithms and
-  ten original presets. Adjust algorithm, brightness, contour, feedback, level, modulation depth and envelope, each
-  operator's frequency ratio, fine tune, detune and level, an LFO (rate, delay, vibrato, tremolo, waveform) and the
-  velocity sensitivity.
+- **FM Six**, a 12-voice instrument based on the Plaits six-operator FM core, a DX7 emulation. Its controls are a
+  whole DX7 voice: the algorithm (32), feedback, transpose and oscillator sync, the LFO and its pitch and amp
+  modulation, the pitch envelope, and for each of the six operators its frequency (ratio or fixed, coarse, fine,
+  detune), level, velocity and amp modulation sensitivity, rate scaling, envelope (4 rates and 4 levels) and keyboard
+  scaling. Brightness and contour (Plaits' macros: 50% plays the voice as written) change the whole voice. Its
+  presets are ten Shepherd voices and the 96 DX7 voices that come with Plaits (E.PIANO 1, SOLID BASS, *Hammond 1...).
 - **Macro Drums**, a kit of 16 pads on MIDI notes 36 to 51 (the Push's 4×4 drum pads). Each pad is a voice of the
   same engine as Macro Oscillator, with its own model (any of the 24, among them kick, snare, hi-hat, modal and
   string), harmonics, timbre, morph, decay, colour, tune and level. Four kits: Standard, Electro, Metal & Wood and
   Found Sounds.
-- **SoundFont Player**. Open its plugin editor to import an SF2 file, then choose a patch with **Presets** on Push.
-  Shepherd saves the imported bank's local path and the selected patch with the session. A session moved to another device
-  needs the bank imported there too.
+- **SoundFont Player**. Its first presets are three sampled instruments that come with Shepherd, from the
+  [FreePats](https://freepats.zenvoid.org) project (CC0): Upright Piano (a Kawai upright), Finger Bass (a Yamaha
+  electric bass, E1 to about E3) and Classical Guitar. Open its plugin editor to import an SF2 file: its presets follow
+  those. Shepherd saves the imported bank's local path and the selected patch with the session. A session moved to
+  another device needs the bank imported there too.
 
 In the desktop track panel, select **Show plugin UI** to open the instrument editor. Ladder Synth, FM Six,
-Macro Oscillator, and Macro Drums (a tab a pad) have dedicated Shepherd panels with all their controls. SoundFont Player opens its bank chooser.
+Macro Oscillator, and Macro Drums (a tab a pad) have dedicated Shepherd panels with all their controls (FM Six: a Voice
+tab, and a tab for each operator). SoundFont Player opens its bank chooser.
 
 The bundled instruments and the built-in effects have presets. Choose one from the **Preset** menu in the instrument
 or effect card of the track panel (plugins with several programs have it too), with **Presets** on the Push device

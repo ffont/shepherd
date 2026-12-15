@@ -16,7 +16,7 @@ namespace BundledInstruments
         of up to 8 parameters (a page of knobs on the Push, a row in the editor), in groups with a graph. */
     struct ControlGroup
     {
-        enum class Graph { none, fmRouting, waveform, panelWave, macroWave, filter, envelope };
+        enum class Graph { none, fmRouting, waveform, panelWave, macroWave, filter, envelope, dx7Envelope };
         juce::String name;
         std::vector<int> parameters;  // Indices of the plugin's parameters
         uint32_t colour = 0xffa7d588;
@@ -27,6 +27,7 @@ namespace BundledInstruments
     {
         juce::String name;
         std::vector<ControlGroup> groups;
+        juce::String tab;  // The editor's tab it is in, with many pages (none: a tab of its own)
         std::vector<int> parameters() const;  // Of all its groups, in order
     };
     std::vector<ControlPage> getControlPages (const juce::PluginDescription&);

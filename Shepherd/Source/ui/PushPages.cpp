@@ -1859,8 +1859,8 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
             continue;
         const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
         auto name = info.name;
-        if (hasBuiltInPage() && name.startsWith ("Pad "))  // (Macro Drums: "Pad 3 Timbre", on pad 3's page)
-            name = name.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);
+        if (const auto* page = hasBuiltInPage() ? currentInstrumentPage() : nullptr)  // ("Pad 3 Timbre" on pad 3's page...)
+            name = BundledInstrumentEditor::withoutNumberedPrefix (name, page->name);
         const auto title = declared != nullptr && ! declared->title.empty() ? juce::String (declared->title) : name.toUpperCase().substring (0, 14);
         knobs[(size_t) k] = { title + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()), info.valueText,
                               declared != nullptr ? PushUIDisplayList::resolve (declared->colour, colour, colour) : colour, info.value,

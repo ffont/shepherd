@@ -262,16 +262,18 @@ Each has a control diagram and an input meter. [See the eight displays](push/air
 (the envelope's amount on frequency, timbre and morph, octave, fine tune and the OUT / AUX mix).
 **Macro Drums** has a page a pad (16): its model, harmonics, timbre, morph, decay, colour, tune and level. The upper row
 shows six of them; **Page left / right** go to the previous and next pad.
-**SoundFont Player** shows the current patch. **Open SF2** opens the bank panel on the host. **Presets** selects a patch.
+**SoundFont Player** shows the current patch. **Open SF2** opens the bank panel on the host. **Presets** selects a patch:
+the bundled piano, bass and guitar, then the opened bank's.
 
 <img src="push/macro-oscillator.png" width="720"/>
 <img src="push/macro-drums.png" width="720"/>
 <img src="push/soundfont-player.png" width="720"/>
 
 **FM Six** shows its six operators and their routing for the selected algorithm. Press **Presets** to select a
-factory patch. The pages: Voice (algorithm, brightness, contour, feedback, modulation depth, level), Envelope,
-Ops 1-2, Ops 3-4 and Ops 5-6 (each operator's ratio, fine tune, detune and level) and LFO (rate, delay, vibrato,
-tremolo, waveform, and velocity sensitivity).
+factory patch (Shepherd's, then the 96 DX7 voices). The pages: Voice (algorithm, feedback, brightness, contour,
+transpose, oscillator sync, level), Levels (the six operators' levels), LFO, Pitch Env, then three for each operator:
+Op N (mode, coarse, fine, detune, level, velocity, amp mod, rate scaling), Op N Env (4 rates and 4 levels) and Op N
+Kbd (keyboard scaling). The upper row shows six pages at a time; **Page left / right** go through them all.
 
 <img src="push/fm-six.png" width="720"/>
 <img src="push/fm-six-operators.png" width="720"/>
