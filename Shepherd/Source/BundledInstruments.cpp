@@ -1202,12 +1202,13 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
             {
                 const int first = pad * 8;
                 const uint32_t colour = std::array<uint32_t, 4> { 0xffeda577, 0xfff0a3b8, 0xff8ad5dd, 0xffb29cf2 } [(size_t) pad / 4];
-                pages.push_back ({ "Pad " + juce::String (pad + 1),
+                pages.push_back ({ "Pad " + juce::String (pad + 1) + " (" + juce::String (36 + pad) + ")",
                                    { group ("SOUND", { first, first + 1, first + 2, first + 3 }, colour, Graph::macroWave,
                                             { first, first + 1, first + 2, first + 3 }),
-                                     group ("NOTE", { first + 4, first + 5, first + 6, first + 7 }, colour, Graph::envelope,
+                                     group ("HIT", { first + 4, first + 5, first + 6, first + 7 }, colour, Graph::envelope,
                                             { -1, first + 4, -1, -1 }) } });
-                pages.back().groups[1].name = "NOTE " + juce::String (36 + pad);
+                pages.back().groups[1].name = "HIT";
+                pages.back().tab = juce::String (36 + pad);  // (The editor's tab: the pad's MIDI note)
             }
             return pages;
         }
