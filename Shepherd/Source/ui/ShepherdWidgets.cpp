@@ -473,6 +473,13 @@ void LedButton::release()
         onTap();
 }
 
+void LedButton::cancelPress()
+{
+    longPressTriggered = true;
+    dragging = false;
+    release();
+}
+
 void LedButton::timerCallback()
 {
     auto& callback = pressedByTouch && onTouchLongPress != nullptr ? onTouchLongPress : onLongPress;
@@ -638,6 +645,53 @@ void TrackButton::timerCallback()
             onTouchLongPress();
         else if (onLongPress)
             onLongPress();
+    }
+}
+
+//==============================================================================
+// ScrollTapGuard
+
+void ScrollTapGuard::mouseDown (const juce::MouseEvent& e)
+{
+    auto& press = presses[e.source.getIndex()];
+    press.component = e.originalComponent;
+    press.cancelled = false;
+    if (e.originalComponent != nullptr)
+        press.screenPosition = e.originalComponent->getScreenPosition();
+}
+
+void ScrollTapGuard::mouseDrag (const juce::MouseEvent& e)
+{
+    auto found = presses.find (e.source.getIndex());
+    if (found == presses.end())
+        return;
+    auto& press = found->second;
+    auto* pressedComponent = press.component.getComponent();
+    if (press.cancelled || pressedComponent == nullptr || e.originalComponent != pressedComponent)
+        return;
+    if (pressedComponent->getScreenPosition().getDistanceFrom (press.screenPosition) < 6)
+        return;
+    // The component moved under the finger: the touch scrolls, it is not a tap (called after the component's own
+    // mouseDrag, which sets a juce::Button down again, so its mouseUp sees it up and does not click)
+    for (auto* c = pressedComponent; c != nullptr; c = c->getParentComponent())
+    {
+        if (auto* led = dynamic_cast<LedButton*> (c))
+        {
+            led->cancelPress();
+            press.cancelled = true;
+        }
+        else if (auto* track = dynamic_cast<TrackButton*> (c))
+        {
+            track->cancelPress();
+            press.cancelled = true;
+        }
+        else if (auto* button = dynamic_cast<juce::Button*> (c))
+        {
+            button->setState (juce::Button::buttonNormal);
+            return;  // Set again on every drag (the button sets itself down)
+        }
+        if (press.cancelled)
+            return;
     }
 }
 

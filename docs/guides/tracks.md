@@ -30,25 +30,41 @@ track.set_instrument_mpe(True)           # It gets the notes as MPE (with their 
 Plugins are Audio Units on macOS and iPad, VST3 on Windows, and VST3 and LV2 on Linux. `state.get_plugins()` lists
 the installed ones. A plugin's state is saved with the session.
 
-With `SHEPHERD_CA72` enabled, **Circuit Mono** appears in **Source → Plugin** in the app and on Push.
-It uses one monophonic CA-72 circuit voice and exposes cutoff, resonance, filter contour, amp attack, decay
-and sustain, oscillator 2 mix, and oscillator 1 waveform. Python can select it with
-`track.set_instrument('Circuit Mono')`.
+With `SHEPHERD_CA72` enabled, **Ladder Synth** appears in **Source → Plugin** in the app and on Push. It is based on
+Idle Foundry's open-source CA-72 circuit model (not an Idle Foundry product) and has the controls of its front panel: three
+oscillators (range, waveform, frequency), the mixer with their switches and white or pink noise, the ladder filter
+(cutoff, emphasis, contour amount, poles, low, band or high pass, filter modulation, keyboard control), the filter and
+loudness contours, tune, glide, decay, modulation mix, oscillator modulation, osc 3 control, key priority and
+retrigger. The mod wheel (CC 1) sets the modulation amount. Its voice controls play it **Mono**, **Poly** or **Unison**
+with up to eight voices, each a little off its tuning with **Entropy**, the unison voices spread by **Detune**, all of
+them across the stereo field by **Width**; **Drive** pushes the filter's input and **Quality** chooses the circuit
+model's accuracy (Lo, Hi, Ultra: each costs more CPU per voice). Python can select it with
+`track.set_instrument('Ladder Synth')` (`'Circuit Mono'`, its old name, works too).
 
 With the corresponding build flags enabled, **Source → Plugin** also offers:
 
-- **Macro Oscillator**, an eight-voice Plaits instrument with sixteen oscillator models and a triggered envelope.
+- **Macro Oscillator**, an eight-voice Plaits instrument with all 24 oscillator models of Plaits 1.2 and a triggered
+  envelope: harmonics, timbre, morph, the envelope's amount on frequency, timbre and morph (the module's
+  attenuverters), octave and fine tune, the low-pass gate's decay and colour, and the mix of its OUT and AUX signals.
 - **FM Six**, a 12-voice instrument based on the Plaits six-operator FM core. It offers 32 algorithms and
-  six original presets. Adjust brightness, contour, feedback and level from its device page.
-- **Daisy Drums**, with kick on MIDI notes 35 and 36, snare on 38 and 40, and hi-hat on 42, 44 and 46.
+  ten original presets. Adjust algorithm, brightness, contour, feedback, level, modulation depth and envelope, each
+  operator's frequency ratio, fine tune, detune and level, an LFO (rate, delay, vibrato, tremolo, waveform) and the
+  velocity sensitivity.
+- **Daisy Drums**, with kick on MIDI notes 35 and 36, snare on 38 and 40, and hi-hat on 42, 44 (closed) and 46 (open):
+  each drum's tune, decay, tone and level, the kick's dirt, punch and punch decay, the snare's snap and FM, and the
+  hi-hat's pitch, noise and open decay.
 - **SoundFont Player**. Open its plugin editor to import an SF2 file, then choose a patch with **Presets** on Push.
   Shepherd saves the imported bank's local path and the selected patch with the session. A session moved to another device
   needs the bank imported there too.
 
-In the desktop track panel, select **Show plugin UI** to open the instrument editor. Circuit Mono, FM Six,
-Macro Oscillator, and Daisy Drums have dedicated Shepherd panels. SoundFont Player opens its bank chooser.
+In the desktop track panel, select **Show plugin UI** to open the instrument editor. Ladder Synth, FM Six,
+Macro Oscillator, and Daisy Drums have dedicated Shepherd panels with all their controls. SoundFont Player opens its bank chooser.
 
-[Circuit Mono editor](../app/circuit-mono-editor.png) · [FM Six editor](../app/fm-six-editor.png) ·
+The bundled instruments and the built-in effects have presets. Choose one from the **Preset** menu in the instrument
+or effect card of the track panel (plugins with several programs have it too), with **Presets** on the Push device
+page, or with `set_plugin_program(index)`.
+
+[Ladder Synth editor](../app/ladder-synth-editor.png) · [FM Six editor](../app/fm-six-editor.png) ·
 [Macro Oscillator editor](../app/macro-oscillator-editor.png) · [Daisy Drums editor](../app/daisy-drums-editor.png)
 
 ## Mixer

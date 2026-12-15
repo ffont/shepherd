@@ -110,7 +110,7 @@ public:
         text += juce::String::fromUTF8 (BinaryData::AirwindowsLicense_txt, BinaryData::AirwindowsLicense_txtSize);
        #endif
        #if SHEPHERD_CA72
-        text += "\n\nCircuit Mono uses the CA-72 circuit DSP. Copyright © 2026 Idle Foundry Ltd.\n\n";
+        text += "\n\nLadder Synth is based on the CA-72 circuit DSP by Idle Foundry (not affiliated with or endorsed by Idle Foundry). Copyright © 2026 Idle Foundry Ltd.\n\n";
         text += juce::String::fromUTF8 (BinaryData::CA72License_txt, BinaryData::CA72License_txtSize);
         text += "\n\nCA-72 DSP dependency: libm\n\n";
         text += juce::String::fromUTF8 (BinaryData::CA72LibmLicense_txt, BinaryData::CA72LibmLicense_txtSize);

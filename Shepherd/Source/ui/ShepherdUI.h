@@ -349,6 +349,7 @@ private:
     std::unique_ptr<juce::Timer> debugStressTimer;
 
     ShepherdLookAndFeel lookAndFeel;  // The default look and feel (first, so that it is deleted last)
+    ScrollTapGuard scrollTapGuard;    // Touches that scroll a panel don't tap its buttons
     Sequencer& sequencer;
     TrackAudioEngine* audioEngine = nullptr;
     Page page = Page::session;

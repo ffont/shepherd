@@ -97,6 +97,18 @@ namespace Polymeter
         return maximum > 0.0 && maximum < cycle ? maximum : cycle;
     }
 
+    /** The length of the longest row (beats): the first cycle of every row, what the clip editor shows (the default
+        length without polymeter). */
+    inline double longestRowLength (const juce::ValueTree& clip)
+    {
+        if (! isOn (clip))
+            return defaultLength (clip);
+        double longest = 0.0;
+        for (int note = baseNote (clip); note < baseNote (clip) + numRows (clip) && note < 128; ++note)
+            longest = juce::jmax (longest, rowLength (clip, note));
+        return longest > 0.0 ? longest : defaultLength (clip);
+    }
+
     /** The loop length of a note's events in a polymeter clip (0: they play over the whole clip, as in other clips). */
     inline double loopLength (const juce::ValueTree& clip, int note)
     {

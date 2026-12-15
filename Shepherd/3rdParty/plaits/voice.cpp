@@ -71,13 +71,13 @@ void Voice::Process(float* leftOutput, float* rightOutput, size_t size)
         // Set up Plaits patch and modulations
         plaits::Patch patch;
         patch.engine = engine_;
-        patch.note = 48.0f + static_cast<float>(note_ - 60);  // Center around MIDI 60
+        patch.note = 48.0f + static_cast<float>(note_ - 60) + noteOffset_;  // Center around MIDI 60
         patch.harmonics = harmonics_;
         patch.timbre = timbre_;
         patch.morph = morph_;
-        patch.frequency_modulation_amount = 0.0f;
-        patch.timbre_modulation_amount = 0.0f;
-        patch.morph_modulation_amount = 0.0f;
+        patch.frequency_modulation_amount = fmAmount_;
+        patch.timbre_modulation_amount = timbreAmount_;
+        patch.morph_modulation_amount = morphAmount_;
         patch.decay = lpgDecay_;
         patch.lpg_colour = lpgColour_;
 
@@ -130,8 +130,11 @@ void Voice::Process(float* leftOutput, float* rightOutput, size_t size)
         // Mix into output (main out to left, aux to right for stereo width)
         for (size_t i = 0; i < producedOut; ++i) {
             // Mix main and aux for stereo spread
-            leftOutput[outputWritten + i] += resampledOut_[i] * 0.7f + resampledAux_[i] * 0.3f;
-            rightOutput[outputWritten + i] += resampledOut_[i] * 0.3f + resampledAux_[i] * 0.7f;
+            // (Shepherd: OUT and AUX mixed by auxMix_, their difference spread across the stereo field)
+            const float centre = resampledOut_[i] * (1.0f - auxMix_) + resampledAux_[i] * auxMix_;
+            const float side = 0.2f * (resampledOut_[i] - resampledAux_[i]);
+            leftOutput[outputWritten + i] += centre + side;
+            rightOutput[outputWritten + i] += centre - side;
         }
 
         outputWritten += producedOut;

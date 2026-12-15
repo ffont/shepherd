@@ -165,7 +165,7 @@ All take the track first.
 | `/track/setSolo` | bool | `Track.set_solo` |
 | `/track/setParameter` | controller, value 0..1 (see [parameters](../guides/tracks.md#parameters)) | `Track.set_parameter`, `AudioEffect.set_parameter` |
 | `/track/setParameterPage` | effect uuid (`""` for the instrument), page | `Track.set_parameter_page`, `AudioEffect.set_parameter_page` |
-| `/track/setPluginProgram` | effect uuid (`""` for the instrument), zero-based preset index | `Track.set_plugin_program`, `AudioEffect.set_plugin_program` |
+| `/track/setPluginProgram` | effect uuid (`""` for the instrument), zero-based preset index (plugin programs, bundled instrument and built-in effect presets) | `Track.set_plugin_program`, `AudioEffect.set_plugin_program` |
 | `/track/addEffect` | type (`filter`, `eq`, `delay`, `reverb`, `drive`, `compressor`, `tape`, `stonefirecomp`, `baxandall`, `capacitor2`, `channel9`, `debess`, `galactic`, `pressure5`, `srsly2`, `verbity`, `plugin`), plugin identifier (with `plugin`); result `{"effect": uuid}`; *long* for plugins | `Track.add_effect` |
 | `/track/removeEffect` | effect uuid | `AudioEffect.remove` |
 | `/track/moveEffect` | effect uuid, places (-1: one earlier) | `AudioEffect.move` |

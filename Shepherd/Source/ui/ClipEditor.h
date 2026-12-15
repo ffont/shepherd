@@ -146,7 +146,10 @@ public:
         }
     }
     /** Debug: the step sequencer view. */
-    void debugStepsMode() { setStepsMode (true); }
+    void debugStepsMode()
+    {
+        setStepsMode (true);
+    }
     /** Deletes the selected notes (false if none is selected). */
     bool deleteSelectedNotes();
     /** The editor's keys: Cmd+A selects all the notes, Escape unselects them, the arrows move the selected notes (a
@@ -309,11 +312,9 @@ private:
         int noteForY (float y) const;
         juce::Rectangle<float> noteBounds (const NoteEvent& note) const;          // Where it plays (quantized)
         juce::Rectangle<float> originalNoteBounds (const NoteEvent& note) const;  // Its own position
-        const NoteEvent* noteAt (juce::Point<float> position) const;  // Polymeter: also its repeats (ghost notes)
+        const NoteEvent* noteAt (juce::Point<float> position) const;
         /** Polymeter: how often a note repeats in the clip (its row's length; 0 if it plays once per loop). */
         double repeatLength (const NoteEvent& note) const;
-        /** The repeat of a note at a position: how many beats after the note itself (0: the note). */
-        double repeatOffsetAt (const NoteEvent& note, juce::Point<float> position) const;
 
         ClipEditor& owner;
         enum class Drag { none, scroll, move, resizeStart, resizeEnd, expressionPoint, lanePoint, clipLength, rowLength, select };
@@ -453,6 +454,9 @@ private:
     ClipInfo clipInfo() const { return ClipInfo::fromState (clipState()); }
     double length() const { return clipInfo().length; }
     double playLength() const { return clipInfo().playLength; }  // With polymeter: the polymeter length
+    /** What the editor shows: the clip's length; polymeter: up to the end of its longest row (the first cycle of
+        every row; their repeats are not shown). */
+    double shownLength() const { return polymeter() ? juce::jmax (length(), Polymeter::longestRowLength (clipState())) : length(); }
     bool polymeter() const { return clipInfo().polymeter; }
     /** Polymeter: how long a row loops (beats); the clip's length if it has none of its own, or with polymeter off. */
     double rowLength (int note) const { return polymeter() ? Polymeter::rowLength (clipState(), note) : length(); }
@@ -498,7 +502,6 @@ private:
 
     // Push 2 step editor: the lowest note of the pads (bottom row) and the beat of the first column; a pad is a grid step
     double padStep() const { return snapStep() > 0.0 ? snapStep() : 0.25; }
-    double pushRowBeat (int note, double beat) const;
     void scrollPushTime (int steps);
     void incrementPushStepSize (int increment);
     std::vector<NoteEvent> notesInPad (int column, int row) const;
@@ -507,12 +510,18 @@ private:
     void showNoteOnPads (const NoteEvent& note);  // Moves the pads (if needed) so that they show the note
     void drawPushNotes (juce::Graphics& g);
     void drawPushCurve (juce::Graphics& g);
-    enum class PushPanel { none, stepSettings, row, trimStart, playFrom, waveform, spectralStretch };
+    enum class PushPanel { none, trimStart, playFrom, waveform, spectralStretch };
     PushPanel pushPanel = PushPanel::none;
     int pushRowNote = 36;
     juce::Range<double> pushAudioRange;
     void showPushPanel (PushPanel panel);
-    void showPushMidiEditMenu();
+    /** MIDI clips on the Push: the clip's controls in two pages (the upper row's last button turns them), no menus.
+        Page 2 (step view): the step sequencer's settings and a row's (the row chosen with a knob, its length). */
+    int pushClipPage = 0;
+    bool pushStepsPage() const { return mode == Mode::clip && ! audioMode() && pushClipPage == 1 && stepsMode(); }
+    void setPushClipPage (int page);
+    std::array<PushDisplay::KnobInfo, 8> getPushStepsKnobs();
+    void pushStepsKnobIncrement (int knob, int increment);
     std::array<PushDisplay::KnobInfo, 8> getPushPanelKnobs();
     void pushPanelKnobIncrement (int knob, int increment);
     void trimSelectedNoteStarts (double delta);
@@ -578,9 +587,9 @@ private:
     LedButton doubleButton { "Double", Icon::doubleClip }, clearButton { "Clear", Icon::deleteClip }, undoButton { "Undo", Icon::undo };
     LedButton deleteNoteButton { "Delete note" }, generateButton { "Generate" };
     LedButton copyButton { "Copy" }, pasteButton { "Paste" };  // On the Push (the clip menu's)
-    LedButton pushPanelBackButton { "< Back" }, pushStepSettingsButton { "Step settings" }, pushRowButton { "Row" };
-    LedButton pushRowDefaultButton { "Clip length" }, pushClearRowButton { "Clear row" };
-    LedButton pushMidiEditButton { "Edit" }, pushPlayFromButton { "Play from..." };
+    LedButton pushPanelBackButton { "< Back" }, pushPageButton { "Page 2 >" };
+    LedButton pushRowDefaultButton { "Row: clip len" }, pushClearRowButton { "Clear row" };
+    LedButton pushSelectAllButton { "Select all" }, pushTrimButton { "Trim start" }, pushPlayFromButton { "Play from..." };
     LedButton pushWaveformButton { "Waveform" }, pushWaveformFitButton { "Fit" };
     LedButton noteBackButton { "< Back" };
     LedButton generatorBackButton { "< Back" }, runGeneratorButton { "Generate" }, pushPatternButton { "Patterns" };  // The generator's panel on the Push

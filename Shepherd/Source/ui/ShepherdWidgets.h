@@ -202,6 +202,8 @@ public:
     /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
     void press (bool byTouch = false);
     void release();
+    /** Releases it without a tap or long press (e.g. the touch became a scroll). */
+    void cancelPress();
     /** Pressed (or last pressed) on the screen, not by a Push 2. */
     bool isPressedByTouch() const { return pressedByTouch; }
     /** Its LED (what a Push 2 button mirrors). */
@@ -249,6 +251,7 @@ public:
     /** Presses and releases it as a touch would (e.g. the same button of a Push 2). */
     void press();
     void release (bool tap = true);
+    void cancelPress() { longPressTriggered = true; release (false); }
     juce::Colour getColour() const { return colour; }
     bool isSelected() const { return selected; }
 
@@ -264,6 +267,23 @@ private:
     float progress = -1.0f, progressStart = 0.0f;
     bool selected = false, monitoring = false, pressed = false, longPressTriggered = false, pressedByTouch = false, rightClicked = false;
     double pressTime = 0.0;
+};
+
+
+/** Cancels the press of a button when the touch scrolls what it is in: if the button moves on the screen while it is
+    pressed (a viewport or a list scrolled by dragging), it is released without a tap. One global mouse listener for
+    all buttons (juce::Button, LedButton, TrackButton); install one for the window. */
+class ScrollTapGuard : private juce::MouseListener
+{
+public:
+    ScrollTapGuard() { juce::Desktop::getInstance().addGlobalMouseListener (this); }
+    ~ScrollTapGuard() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+
+private:
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    struct Press { juce::Component::SafePointer<juce::Component> component; juce::Point<int> screenPosition; bool cancelled = false; };
+    std::map<int, Press> presses;  // By touch (mouse source index)
 };
 
 

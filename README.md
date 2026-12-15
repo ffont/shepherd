@@ -113,13 +113,13 @@ and wildcard provisioning profiles don't allow: with those, build with `CMAKE_AR
 | Option | Default | Adds |
 | --- | --- | --- |
 | `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in Add Effect |
-| `SHEPHERD_CA72` | `ON` | Circuit Mono in Source → Plugin (requires Rust/Cargo) |
+| `SHEPHERD_CA72` | `ON` | Ladder Synth in Source → Plugin (requires Rust/Cargo) |
 | `SHEPHERD_PLAITS` | `ON` | Macro Oscillator and FM Six in Source → Plugin |
 | `SHEPHERD_DAISY_DRUMS` | `ON` | Daisy Drums in Source → Plugin |
 | `SHEPHERD_SOUNDFONT` | `ON` | SoundFont Player in Source → Plugin |
 | `SHEPHERD_SPECTRAL_STRETCH` | `ON` | Offline Spectral Stretch in the audio clip editor |
 
-Circuit Mono is enabled by default and requires Cargo and Rust 1.97 or newer. To omit it, configure with
+Ladder Synth is enabled by default and requires Cargo and Rust 1.97 or newer. To omit it, configure with
 `-DSHEPHERD_CA72=OFF`. Build one Apple architecture at a time with it enabled. For cross-builds, install the matching
 Rust target and pass `-DSHEPHERD_CA72_RUST_TARGET=<target-triple>`, such as `aarch64-apple-ios` for an iPad device
 build.
@@ -265,7 +265,8 @@ at [https://github.com/ffont/shepherd](https://github.com/ffont/shepherd). It us
 its own license:
 
 - [CA-72 circuit DSP](https://github.com/idlefoundry/ca-72) ([Apache-2.0](Shepherd/3rdParty/ca72/CA72License.txt)),
-  for the optional Circuit Mono instrument. Copyright © 2026 Idle Foundry Ltd.
+  for the optional Ladder Synth instrument (not affiliated with or endorsed by Idle Foundry; CA-72 is their trademark).
+  Copyright © 2026 Idle Foundry Ltd.
   It uses [libm](Shepherd/3rdParty/ca72/CA72LibmLicense.txt) (MIT).
 - [Mutable Instruments Plaits](https://github.com/pichenettes/eurorack), [stmlib](https://github.com/pichenettes/stmlib), and the [PlaitsVST](https://github.com/masseyis/plaits-vst) desktop DSP wrapper ([MIT](Shepherd/3rdParty/plaits/PlaitsLicense.txt)), for Macro Oscillator.
 - [DaisySP](https://github.com/daisyaudio/DaisySP) ([MIT](Shepherd/3rdParty/daisysp/DaisySPLicense.txt)), for Daisy Drums.

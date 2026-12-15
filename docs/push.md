@@ -224,7 +224,7 @@ Back from the source selector or the name editor returns to track settings.
 ### Device pages
 
 Pressing a plugin in the Track chain opens its **device page**. Upper row button 1 is Back (to the chain; Device does the same). The
-second upper-row button is **Presets** for external plugins, including those with a custom page. Turn an encoder or the Push 3 jog wheel to browse,
+second upper-row button is **Presets** for plugins, bundled instruments and built-in effects, including plugins with a custom page. Turn an encoder or the Push 3 jog wheel to browse,
 then press **Select** or the jog wheel to load the highlighted preset. The list shows the presets exposed by the plugin.
 On the generic page, the remaining upper buttons and the lower row select parameter groups or pages of 8 parameters. The encoders edit
 the selected group (Page left / right: more groups,
@@ -233,11 +233,19 @@ display, the encoders, the buttons and, if they ask, the pads and the jog wheel 
 [Plugin pages on the Push](guides/push-plugin-pages.md)); until the plugin answers, its generic page is shown. The page
 closes if the plugin is removed or replaced.
 
-**Circuit Mono** opens a dedicated page with oscillator, ladder filter and amp contour controls. The graphs
-show the selected waveform and sketch the filter and contour as you turn the encoders. Press **Waveform**
-to browse oscillator 1 shapes, then **Select** to apply one.
+The bundled instruments have dedicated pages: their controls are split into pages of eight encoders, chosen with the
+upper-row buttons after Presets (or Page left / right). Each page groups its controls and draws a graph of them.
 
-<img src="push/circuit-mono.png" width="720"/>
+**Ladder Synth** (based on Idle Foundry's CA-72) has the controls of its front panel on five pages: Oscillators
+(range, waveform and frequency of the three oscillators), Mixer (each oscillator's and the noise's volume and switch),
+Filter (cutoff, emphasis, contour amount, poles, mode and the filter contour), Loudness (the loudness contour, filter
+modulation, keyboard control, white or pink noise) and Controllers (tune, glide, decay, modulation mix,
+oscillator modulation, osc 3 control, key priority and retrigger), and a sixth, Voices: mono, poly or unison, the
+number of voices, entropy, unison detune, stereo width, volume, drive and quality. The mod wheel (CC 1) sets the
+modulation amount.
+
+<img src="push/ladder-synth.png" width="720"/>
+<img src="push/ladder-synth-voices.png" width="720"/>
 
 With the Airwindows effects enabled, select **Tape** in the chain for Slam, Bump, and an input meter.
 **StoneFire Comp** groups Fire and Stone controls by color. Press **Page Right** for Range and Ratio.
@@ -250,8 +258,10 @@ The curves illustrate the control settings.
 The collection also includes Baxandall, Capacitor2, Channel9, DeBess, Galactic, Pressure5, Srsly2, and Verbity.
 Each has a control diagram and an input meter. [See the eight displays](push/airwindows-collection.png).
 
-**Macro Oscillator** groups the model and timbre controls separately from the amp contour.
-**Daisy Drums** groups kick, snare, and hi-hat controls and shows their MIDI note numbers.
+**Macro Oscillator** has two pages: Oscillator (model, harmonics, timbre, morph and the amp contour) and Modulation
+(the envelope's amount on frequency, timbre and morph, octave, fine tune and the OUT / AUX mix).
+**Daisy Drums** has three pages: Drums (each drum's tune, decay and tone), Character (dirt, punch, snare FM, levels,
+hi-hat pitch and noise) and Hats (open decay and level).
 **SoundFont Player** shows the current patch. **Open SF2** opens the bank panel on the host. **Presets** selects a patch.
 
 <img src="push/macro-oscillator.png" width="720"/>
@@ -259,9 +269,12 @@ Each has a control diagram and an input meter. [See the eight displays](push/air
 <img src="push/soundfont-player.png" width="720"/>
 
 **FM Six** shows its six operators and their routing for the selected algorithm. Press **Presets** to select a
-factory patch, or turn the encoders to adjust algorithm, brightness, contour, feedback and level.
+factory patch. The pages: Voice (algorithm, brightness, contour, feedback, modulation depth, level), Envelope,
+Ops 1-2, Ops 3-4 and Ops 5-6 (each operator's ratio, fine tune, detune and level) and LFO (rate, delay, vibrato,
+tremolo, waveform, and velocity sensitivity).
 
 <img src="push/fm-six.png" width="720"/>
+<img src="push/fm-six-operators.png" width="720"/>
 
 For a MIDI device with a definition file, the encoders are its controls and Page left / right go through its pages,
 then on to the next section's: the line under the knobs names the section and the page.
@@ -304,8 +317,9 @@ The display shows the clip and a frame around the part covered by the pads.
 | Grid, Scroll H, Scroll V | Sets the piano-roll grid and moves the pad rectangle by time or pitch |
 | Up / Down, Left / Right | Scrolls the pad window by pitch or time |
 | Page left / right | Selects and previews the previous or next note. The pads follow it |
-| Edit > Select all notes | Selects the clip's notes for group editing |
-| Edit > Trim note start | Moves the starts of the selected notes while keeping their ends fixed |
+| Select all (upper row) | Selects the clip's notes for group editing |
+| Trim start (upper row, with notes selected) | Moves the starts of the selected notes while keeping their ends fixed |
+| Page 2 > / < Page 1 (upper row) | Shows the clip's other actions: Play from, Generate and, in the step sequencer, Clear row and Row length |
 | Shift + the upper-row Play button | Lets you pick a playback position by pressing a pad. Use the encoder to scroll through the clip |
 | Back | Leaves the current panel or clears the note selection |
 
@@ -324,18 +338,14 @@ menu to show, add, hide, or delete a lane. A pad tap sets the column's point and
 <img src="push/midi-steps.png" width="720"/>
 
 **Step size** sets the clip's stored step size. Each column and new note use that size. **Scroll H** moves by steps
-and **Scroll V** moves through the configured rows. Hold Shift to reveal **Step settings** in place of Notes / Steps.
+and **Scroll V** moves through the configured rows. With polymeter on, the display and the pads show one cycle (up to
+the longest row); each row's steps stop at its length and the display shows row boundaries and playheads.
 
-<img src="push/step-settings.png" width="720"/>
+<img src="push/step-page.png" width="720"/>
 
-Set the number of rows, base MIDI note, drum names, and polymeter in Step settings. When polymeter is on,
-**Max length** caps the cycle in beats. The display shows the full cycle and the effective loop length.
-Repeated steps are dim and edit the original step when pressed. The display also shows row boundaries and playheads.
-
-<img src="push/step-row.png" width="720"/>
-
-**Row** opens the row editor. Pick a row with encoder 1 or a pad, including an empty row. With polymeter on, encoder 2
-sets its step count and **Clip length** makes it use the clip's length again. **Clear row** removes its notes.
+**Page 2 >** shows the step settings on the encoders: rows, base note, drum names, polymeter, max length (caps the cycle
+in beats), the row (also chosen by pressing a pad) and its length in steps. **Row: clip length** makes the row use the
+clip's length again and **Clear row** removes its notes.
 
 ### Generate
 

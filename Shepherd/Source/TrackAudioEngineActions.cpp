@@ -85,7 +85,7 @@ std::optional<juce::PluginDescription> TrackAudioEngine::findPlugin (const juce:
         if (description.createIdentifierString() == identifierOrName)
             return description;
     for (const auto& description : plugins)
-        if (description.name == identifierOrName)
+        if (description.name == identifierOrName || (identifierOrName == "Circuit Mono" && description.name == "Ladder Synth"))  // Its old name
             return description;
     return std::nullopt;
 }
@@ -291,6 +291,18 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
             return ActionResult::fail ("The preset index must be a non-negative integer");
         if (parameters[1].isNotEmpty())
             if (auto error = effectOf()) return error;
+        if (const auto effect = getEffectState (track, parameters[1]); effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
+        {
+            // A built-in effect: its preset's values
+            const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+            const auto presets = BuiltInEffects::getPresets (type);
+            const auto index = parameters[2].getLargeIntValue();
+            if (index >= (juce::int64) presets.size())
+                return ActionResult::fail ("No preset at index " + parameters[2]);
+            for (const auto& spec : BuiltInEffects::getParameters (type))
+                setEffectParameter (track, parameters[1], spec.id, BuiltInEffects::getPresetValue (presets[(size_t) index], spec));
+            return ActionResult::ok();
+        }
         const auto slot = parameters[1].isEmpty() ? getInstrumentSlot (track) : getEffectPluginSlot (track, parameters[1]);
         if (slot == nullptr || slot->instance == nullptr)
             return ActionResult::fail ("The plugin is unavailable");

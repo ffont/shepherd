@@ -233,6 +233,8 @@ private:
         bool bypassed = false;
     };
     std::vector<Slot> getSlots() const;
+    int chainOffset (const std::vector<Slot>& slots) const;  // Buttons before the chain on the upper row
+    void showEffectPresets (const Slot& slot);
     juce::StringArray getControllers();  // Of the selected slot, its page shown
     int numPages();
     juce::String sourceName() const;
@@ -317,10 +319,9 @@ private:
     std::map<int, ListState> lists;
 
     void showPresets();
-    void showCircuitWaveforms();
-    void drawCircuitMono (juce::Graphics& g);
     void drawBundledInstrument (juce::Graphics& g);
-    bool hasBuiltInPage() const { return circuitMono || bundled != BundledInstruments::Kind::none; }
+    const BundledInstruments::ControlPage* currentInstrumentPage() const;
+    bool hasBuiltInPage() const { return ladderSynth || bundled != BundledInstruments::Kind::none; }
     static constexpr int upperSections = 6;  // Back and Presets take the first two buttons.
     static constexpr int sectionsShown = upperSections + 8;
     ShepherdUI& ui;
@@ -335,7 +336,9 @@ private:
     std::shared_ptr<PushUIConnection> connection;
     PushUIDisplayList displayList;
     BundledInstruments::Kind bundled = BundledInstruments::Kind::none;
-    bool circuitMono = false;
+    bool ladderSynth = false;
+    std::vector<BundledInstruments::ControlPage> instrumentPages;  // Of the bundled instruments (pages of knobs)
+    int instrumentPage = 0;
     bool opened = false, openSent = false;
     double lastFrameRequest = 0.0, lastFrameChange = 0.0;
 };

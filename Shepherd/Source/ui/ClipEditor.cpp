@@ -159,11 +159,11 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
     deleteNoteButton.onTap = [this] { deleteSelectedNotes(); };
     generateButton.onTap = [this] { setGeneratorShown (mode != Mode::generator); };
     pushPanelBackButton.onTap = [this] { goBack(); };
-    pushStepSettingsButton.onTap = [this] { showPushPanel (PushPanel::stepSettings); };
-    pushRowButton.onTap = [this] { showPushPanel (PushPanel::row); };
+    pushPageButton.onTap = [this] { setPushClipPage (1 - pushClipPage); };
     pushRowDefaultButton.onTap = [this] { if (polymeter() && ! refuseIfFrozen()) setRowLength (pushRowNote, 0); };
     pushClearRowButton.onTap = [this] { if (! refuseIfFrozen()) { clearRow (pushRowNote); update(); } };
-    pushMidiEditButton.onTap = [this] { showPushMidiEditMenu(); };
+    pushSelectAllButton.onTap = [this] { if (! refuseIfFrozen()) { selectAllNotes(); update(); } };
+    pushTrimButton.onTap = [this] { if (! refuseIfFrozen() && selectedNote.isNotEmpty()) showPushPanel (PushPanel::trimStart); };
     pushPlayFromButton.onTap = [this] { showPushPanel (PushPanel::playFrom); };
     pushWaveformButton.onTap = [this] { showPushPanel (PushPanel::waveform); };
     pushWaveformFitButton.onTap = [this] { pushAudioRange = {}; };
@@ -988,17 +988,9 @@ bool ClipEditor::jogPressed()
     return pagePressed (1);
 }
 
-double ClipEditor::pushRowBeat (int note, double beat) const
-{
-    if (! stepsMode() || ! polymeter() || beat >= playLength())
-        return beat;
-    const double loop = rowLength (note);
-    return loop > 0.0 && beat >= loop - 1.0e-9 ? std::fmod (beat + 1.0e-9, loop) : beat;
-}
-
 void ClipEditor::scrollPushTime (int steps)
 {
-    const double end = stepsMode() && polymeter() ? playLength() : length();
+    const double end = stepsMode() && polymeter() ? shownLength() : length();
     const double step = padStep();
     const double last = std::floor (juce::jmax (0.0, end - 1.0e-9) / step) * step;
     padsBeatOffset = juce::jlimit (0.0, last, padsBeatOffset + steps * step);
@@ -1023,9 +1015,9 @@ std::vector<NoteEvent> ClipEditor::notesInPad (int column, int row) const
 {
     const int midiNote = padsLowestNote + (7 - row);
     const double beat = padsBeatOffset + column * padStep();
-    const double start = pushRowBeat (midiNote, beat), end = start + padStep();
-    if (stepsMode() && polymeter() && beat >= playLength())
-        return {};
+    const double start = beat, end = start + padStep();
+    if (stepsMode() && polymeter() && beat >= rowLength (midiNote) - 1.0e-9)
+        return {};  // Past the row's length
     std::vector<NoteEvent> found;
     for (const auto& note : ClipInfo::getNoteEvents (clipState()))
         if (note.midiNote == midiNote && note.timestamp >= start - 1.0e-6 && note.timestamp < end - 1.0e-6)
@@ -1067,12 +1059,11 @@ std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getPads()
             {
                 const double beat = padsBeatOffset + column * step;
                 auto& pad = pads[(size_t) row][(size_t) column];
-                if (pushPanel == PushPanel::row)
-                    pad.colour = note == pushRowNote ? ShepherdColours::grayDark : ShepherdColours::control;
-                if (info.polymeter && beat >= info.playLength)
-                    continue;
-                const double start = pushRowBeat (note, beat);
-                const bool repeated = start < beat - 1.0e-6;
+                if (pushStepsPage())
+                    pad.colour = note == pushRowNote ? ShepherdColours::grayDark : ShepherdColours::black;  // The row the knobs set
+                if (info.polymeter && beat >= loop - 1.0e-9)
+                    continue;  // Past the row's length (polymeter: its repeats are not shown)
+                const double start = beat;
                 for (const auto& event : notes)
                 {
                     if (event.midiNote != note || event.timestamp < start - 1.0e-6 || event.timestamp >= start + step - 1.0e-6)
@@ -1082,7 +1073,7 @@ std::array<std::array<BottomSheet::PadLed, 8>, 8> ClipEditor::getPads()
                         pad = { ShepherdColours::white, false };
                         break;
                     }
-                    pad.colour = repeated ? ShepherdColours::darker1 (trackColour) : trackColour;
+                    pad.colour = trackColour;
                 }
                 if (info.playing && head >= start && head < start + step)
                     pad.colour = ShepherdColours::white;
@@ -1140,13 +1131,6 @@ void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
         }
         return;
     }
-    if (pushPanel == PushPanel::row)
-    {
-        const int note = padsLowestNote + 7 - row;
-        if (note >= stepBaseNote() && note < stepBaseNote() + stepRows())
-            pushRowNote = note;
-        return;
-    }
     if (pushPanel != PushPanel::none)
         return;
 
@@ -1177,9 +1161,9 @@ void ClipEditor::padPressed (int column, int row, int velocity, bool longPress)
         if (stepsMode() && (midiNote < stepBaseNote() || midiNote >= stepBaseNote() + stepRows()))
             return;
         const double beat = padsBeatOffset + column * padStep();
-        if (stepsMode() && polymeter() && beat >= playLength())
-            return;
-        const double start = pushRowBeat (midiNote, beat);
+        if (stepsMode() && polymeter() && beat >= rowLength (midiNote) - 1.0e-9)
+            return;  // Past the row's length
+        const double start = beat;
         const float strength = (float) juce::jlimit (1, 127, velocity) / 127.0f;
         const bool usesClipLength = ! stepsMode() || ! polymeter() || Polymeter::rowSteps (clipState(), midiNote) == 0;
         addNote (midiNote, start, padStep(), strength, usesClipLength);
@@ -1608,7 +1592,7 @@ double ClipEditor::viewLength() const
 double ClipEditor::fitLength() const
 {
     // The clip, with room after its end to make it longer (at least 2 bars; polymeter: its polymeter length)
-    const double bars = juce::jmax (2.0, std::ceil ((juce::jmax (length(), playLength()) + 1.0) / meter()));
+    const double bars = juce::jmax (2.0, std::ceil ((shownLength() + 1.0) / meter()));
     return bars * meter();
 }
 
@@ -2005,8 +1989,6 @@ std::array<LedButton*, 8> ClipEditor::getPushUpperRowButtons (bool shift)
 {
     switch (pushPanel)
     {
-        case PushPanel::stepSettings: return { &pushPanelBackButton, &pushRowButton };
-        case PushPanel::row: return { &pushPanelBackButton, polymeter() ? &pushRowDefaultButton : nullptr, &pushClearRowButton };
         case PushPanel::waveform: return { &pushPanelBackButton, &pushWaveformFitButton,
            #if SHEPHERD_SPECTRAL_STRETCH
             spectralStretchButton.isVisible() ? &pushSpectralButton : nullptr
@@ -2027,10 +2009,14 @@ std::array<LedButton*, 8> ClipEditor::getPushUpperRowButtons (bool shift)
     if (audioMode())
         return { &playButton, &recordButton, &loadAudioButton, &freesoundButton, &followTempoButton, &pushWaveformButton, &copyButton, &pasteButton };
     if (mode == Mode::note)
-        return { &noteBackButton, shift ? &pushPlayFromButton : &playButton, &recordButton, &pushMidiEditButton,
+        return { &noteBackButton, shift ? &pushPlayFromButton : &playButton, &recordButton, stepsMode() ? &pushSelectAllButton : &pushTrimButton,
                  &copyButton, &pasteButton, &freezeButton, &generateButton };
-    return { shift ? &pushPlayFromButton : &playButton, &recordButton, shift && stepsMode() ? &pushStepSettingsButton : &viewButton,
-             &pushMidiEditButton, &copyButton, &pasteButton, &freezeButton, &generateButton };
+    // The clip: two pages, the last button turns them
+    if (pushClipPage == 1)
+        return { &pushPlayFromButton, &generateButton, stepsMode() ? &pushClearRowButton : nullptr,
+                 stepsMode() && polymeter() ? &pushRowDefaultButton : nullptr, nullptr, nullptr, nullptr, &pushPageButton };
+    return { shift ? &pushPlayFromButton : &playButton, &recordButton, &viewButton, &pushSelectAllButton,
+             &copyButton, &pasteButton, &freezeButton, &pushPageButton };
 }
 
 #if SHEPHERD_SPECTRAL_STRETCH
@@ -2072,24 +2058,82 @@ void ClipEditor::showSpectralStretch()
 void ClipEditor::showPushPanel (PushPanel panel)
 {
     pushPanel = panel;
-    if (panel == PushPanel::stepSettings)
-    {
-        const auto note = getNote (selectedNote);
-        pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1),
-                                  note.has_value() ? note->midiNote : padsLowestNote);
-    }
 }
 
-void ClipEditor::showPushMidiEditMenu()
+void ClipEditor::setPushClipPage (int page)
 {
-    MenuModel menu;
-    menu.addSectionHeader ("MIDI edit");
-    menu.addItem ("Select all notes", ! ClipInfo::getNoteEvents (clipState()).empty() && ! isFrozen(), false,
-                  [this] { selectAllNotes(); });
-    if (! stepsMode() && selectedNote.isNotEmpty())
-        menu.addItem ("Trim note start", ! isFrozen(), false, [this] { showPushPanel (PushPanel::trimStart); });
-    if (showMenuOnPush)
-        showMenuOnPush (menu, false);
+    pushClipPage = juce::jlimit (0, 1, page);
+    pushPageButton.setLabel (pushClipPage == 0 ? "Page 2 >" : "< Page 1");
+    if (pushClipPage == 1)
+    {
+        // The row of the selected note, or the lowest of the pads
+        const auto note = getNote (selectedNote);
+        pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1),
+                                    note.has_value() ? note->midiNote : padsLowestNote);
+    }
+    update();
+}
+
+std::array<PushDisplay::KnobInfo, 8> ClipEditor::getPushStepsKnobs()
+{
+    // The step sequencer's settings, then a row (chosen with knob 6) and its length
+    const auto colour = ShepherdColours::trackColour (track);
+    const auto info = clipInfo();
+    const int steps = Polymeter::rowSteps (clipState(), pushRowNote);
+    return {{ { "ROWS", juce::String (stepRows()), colour },
+              { "BASE NOTE", noteName (stepBaseNote()), colour },
+              { "DRUM NAMES", stepDrumNames() ? "On" : "Off", colour },
+              { "POLYMETER", info.polymeter ? "On" : "Off", colour },
+              info.polymeter ? PushDisplay::KnobInfo { "MAX LENGTH", barsLabel (info.maxLength, meter()), colour } : PushDisplay::KnobInfo {},
+              { "ROW", rowName (pushRowNote), colour },
+              info.polymeter ? PushDisplay::KnobInfo { "ROW LENGTH", steps > 0 ? juce::String (steps) + " steps" : juce::String ("Clip length"), colour }
+                             : PushDisplay::KnobInfo {},
+              info.polymeter ? PushDisplay::KnobInfo { "CYCLE", barsLabel (info.cycleLength, meter()), colour } : PushDisplay::KnobInfo {} }};
+}
+
+void ClipEditor::pushStepsKnobIncrement (int knob, int increment)
+{
+    if (knob == 5)
+    {
+        // The row: the pads scroll to show it
+        pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1), pushRowNote + increment);
+        if (pushRowNote < padsLowestNote || pushRowNote > padsLowestNote + 7)
+        {
+            padsLowestNote = pushRowNote - (increment > 0 ? 7 : 0);
+            clampPushPadRows();
+        }
+        update();
+        return;
+    }
+    if (refuseIfFrozen())
+        return;
+    switch (knob)
+    {
+        case 0: setClipProperty (stepRowsId, juce::jlimit (1, juce::jmin (64, 128 - stepBaseNote()), stepRows() + increment)); break;
+        case 1:
+            setClipProperty (stepBaseNoteId, juce::jlimit (0, 127, stepBaseNote() + increment));
+            padsLowestNote = lowestNote = stepBaseNote();
+            break;
+        case 2: setClipProperty (stepDrumNamesId, increment > 0); break;
+        case 3: setClipProperty (ShepherdIDs::polymeter, increment > 0); break;
+        case 4:
+            if (polymeter())
+                setClipProperty (ShepherdIDs::maxClipLengthInBeats, juce::jmax (1.0, clipInfo().maxLength + increment));
+            break;
+        case 6:
+            if (polymeter())
+            {
+                const int steps = Polymeter::rowSteps (clipState(), pushRowNote);
+                const int current = steps > 0 ? steps : (int) std::round (length() / stepSize());
+                setRowLength (pushRowNote, juce::jlimit (1, 1024, current + increment));
+            }
+            break;
+        default: break;
+    }
+    pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1), pushRowNote);
+    clampPushPadRows();
+    scrollPushTime (0);
+    update();
 }
 
 bool ClipEditor::showPushAutomationMenu()
@@ -2108,25 +2152,6 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getPushPanelKnobs()
     const auto colour = ShepherdColours::trackColour (track);
     switch (pushPanel)
     {
-        case PushPanel::stepSettings:
-        {
-            const auto info = clipInfo();
-            const auto cycle = barsLabel (info.cycleLength, meter());
-            const auto maximum = barsLabel (info.maxLength, meter());
-            return {{ { "ROWS", juce::String (stepRows()), colour },
-                      { "BASE NOTE", noteName (stepBaseNote()), colour },
-                      { "DRUM NAMES", stepDrumNames() ? "On" : "Off", colour },
-                      { "POLYMETER", info.polymeter ? "On" : "Off", colour },
-                      info.polymeter ? PushDisplay::KnobInfo { "MAX LENGTH", maximum, colour } : PushDisplay::KnobInfo {},
-                      info.polymeter ? PushDisplay::KnobInfo { "CYCLE", cycle, colour } : PushDisplay::KnobInfo {} }};
-        }
-        case PushPanel::row:
-        {
-            const int steps = Polymeter::rowSteps (clipState(), pushRowNote);
-            return {{ { "ROW", rowName (pushRowNote), colour },
-                      polymeter() ? PushDisplay::KnobInfo { "ROW LENGTH", steps > 0 ? juce::String (steps) + " steps" : juce::String ("Clip length"), colour }
-                                  : PushDisplay::KnobInfo {} }};
-        }
         case PushPanel::trimStart:
             if (const auto note = getNote (selectedNote))
                 return {{ { "TRIM START", juce::String (note->timestamp, 3) + " beats", colour },
@@ -2200,50 +2225,10 @@ void ClipEditor::pushPanelKnobIncrement (int knob, int increment)
             audioKnobIncrement (knob == 2 ? 2 : 1, increment);
         return;
     }
-    if (pushPanel == PushPanel::row && knob == 0)
-    {
-        pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1), pushRowNote + increment);
-        if (pushRowNote < padsLowestNote || pushRowNote > padsLowestNote + 7)
-        {
-            padsLowestNote = pushRowNote - (increment > 0 ? 7 : 0);
-            clampPushPadRows();
-        }
-        return;
-    }
     if (refuseIfFrozen())
         return;
     if (pushPanel == PushPanel::trimStart && knob == 0)
         trimSelectedNoteStarts (increment * padStep());
-    else if (pushPanel == PushPanel::row && knob == 1 && polymeter())
-    {
-        const int steps = Polymeter::rowSteps (clipState(), pushRowNote);
-        const int defaultSteps = (int) std::round (length() / stepSize());
-        const int current = steps > 0 ? steps : defaultSteps;
-        setRowLength (pushRowNote, juce::jlimit (1, 1024, current + increment));
-        scrollPushTime (0);
-    }
-    else if (pushPanel == PushPanel::stepSettings)
-    {
-        switch (knob)
-        {
-            case 0: setClipProperty (stepRowsId, juce::jlimit (1, juce::jmin (64, 128 - stepBaseNote()), stepRows() + increment)); break;
-            case 1:
-                setClipProperty (stepBaseNoteId, juce::jlimit (0, 127, stepBaseNote() + increment));
-                padsLowestNote = lowestNote = stepBaseNote();
-                break;
-            case 2: setClipProperty (stepDrumNamesId, increment > 0); break;
-            case 3: setClipProperty (ShepherdIDs::polymeter, increment > 0); break;
-            case 4:
-                if (polymeter())
-                    setClipProperty (ShepherdIDs::maxClipLengthInBeats, juce::jmax (1.0, clipInfo().maxLength + increment));
-                break;
-            default: break;
-        }
-        pushRowNote = juce::jlimit (stepBaseNote(), juce::jmin (127, stepBaseNote() + stepRows() - 1), pushRowNote);
-        clampPushPadRows();
-        scrollPushTime (0);
-        update();
-    }
 }
 
 std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
@@ -2252,6 +2237,8 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getKnobs()
         return getPushPanelKnobs();
     if (audioMode() && mode != Mode::generator)
         return getAudioKnobs();
+    if (pushStepsPage())
+        return getPushStepsKnobs();
     const auto info = clipInfo();
     const auto colour = ShepherdColours::trackColour (track);
     if (mode == Mode::generator)
@@ -2302,6 +2289,11 @@ void ClipEditor::knobIncrement (int knob, int increment)
     if (pushPanel != PushPanel::none)
     {
         pushPanelKnobIncrement (knob, increment);
+        return;
+    }
+    if (pushStepsPage())
+    {
+        pushStepsKnobIncrement (knob, increment);
         return;
     }
     if (knob == 0 && mode == Mode::clip)
@@ -2427,7 +2419,7 @@ void ClipEditor::knobIncrement (int knob, int increment)
 
 void ClipEditor::knobTapped (int knob)
 {
-    if (pushPanel != PushPanel::none)
+    if (pushPanel != PushPanel::none || pushStepsPage())
         return;
     if (audioMode() && mode != Mode::generator)
     {
@@ -2551,10 +2543,11 @@ void ClipEditor::PianoRoll::drawRuler (juce::Graphics& g, const ClipInfo& info, 
             g.drawText (juce::String ((int) beat / meter + 1), juce::Rectangle<float> (x + 3.0f, 2.0f, 30.0f, rulerHeight - 4.0f), juce::Justification::centredLeft);
         }
     }
-    if (info.playLength < viewEnd)
+    const double shownEnd = owner.shownLength();
+    if (shownEnd < viewEnd)
     {
         g.setColour (juce::Colours::black.withAlpha (0.55f));
-        const float x = juce::jmax (area.getX(), xForBeat (info.playLength));
+        const float x = juce::jmax (area.getX(), xForBeat (shownEnd));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, 0.0f, area.getRight(), rulerHeight - 1.0f));
         if (info.polymeter)
         {
@@ -2660,7 +2653,7 @@ const NoteEvent* ClipEditor::PianoRoll::noteAt (juce::Point<float> position) con
         notes.erase (std::remove_if (notes.begin(), notes.end(), [&] (const NoteEvent& n) { return n.midiNote < base || n.midiNote >= base + rows; }), notes.end());
     }
     // The selected note first, then the others (the last drawn is on top); polymeter: or one of its repeats
-    auto contains = [&] (const NoteEvent& note) { return noteBounds (note).expanded (2.0f, 0.0f).contains (position) || repeatOffsetAt (note, position) > 0.0; };
+    auto contains = [&] (const NoteEvent& note) { return noteBounds (note).expanded (2.0f, 0.0f).contains (position); };
     for (const auto& note : notes)
         if (owner.isSelected (note.uuid) && contains (note))
             return &note;
@@ -2694,26 +2687,6 @@ double ClipEditor::PianoRoll::repeatLength (const NoteEvent& note) const
         return 0.0;
     const double rowEnd = owner.rowLength (note.midiNote);
     return rowEnd > 0.0 && rowEnd < info.playLength && note.timestamp < rowEnd ? rowEnd : 0.0;
-}
-
-double ClipEditor::PianoRoll::repeatOffsetAt (const NoteEvent& note, juce::Point<float> position) const
-{
-    const double repeat = repeatLength (note);
-    if (repeat <= 0.0)
-        return 0.0;
-    const auto bounds = noteBounds (note).expanded (2.0f, 0.0f);
-    if (position.y < bounds.getY() || position.y > bounds.getBottom())
-        return 0.0;
-    // The repeats whose start is just before the position (the one there, or the one before if the note is long)
-    const auto k = (juce::int64) std::floor ((beatForX (position.x) - note.timestamp) / repeat);
-    for (auto i : { k, k - 1 })
-    {
-        const double offset = (double) i * repeat;
-        if (i >= 1 && note.timestamp + offset < owner.playLength()
-            && bounds.translated (xForBeat (offset) - xForBeat (0.0), 0.0f).contains (position))
-            return offset;
-    }
-    return 0.0;
 }
 
 //==============================================================================
@@ -3044,12 +3017,12 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             if (info.polymeter)
             {
                 // Polymeter: past the row's length, its repeats (darker; the handle at its end is drawn over the notes)
-                const double rowEnd = owner.rowLength (note);
-                if (rowEnd < juce::jmin (info.playLength, viewEnd))
+                const double rowEnd = owner.rowLength (note), shownEnd = owner.shownLength();
+                if (rowEnd < juce::jmin (shownEnd, viewEnd))
                 {
                     const float x = juce::jmax (area.getX(), xForBeat (rowEnd));
                     g.setColour (juce::Colours::black.withAlpha (0.3f));
-                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, y, juce::jmin (area.getRight(), xForBeat (info.playLength)), y + rowHeight() - 1.0f));
+                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, y, juce::jmin (area.getRight(), xForBeat (shownEnd)), y + rowHeight() - 1.0f));
                 }
             }
             auto label = juce::Rectangle<float> (2.0f, y + 1.0f, keyboardWidth() - 6.0f, rowHeight() - 2.0f);
@@ -3096,15 +3069,15 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
 
     // After the end of the clip: shaded. Polymeter: after its polymeter length (greyed out, it can't be changed
     // there), and the clip's length (the length of the rows without their own, with the handle) a line
-    if (info.playLength < viewEnd)
+    if (owner.shownLength() < viewEnd)
     {
-        const float x = juce::jmax (area.getX(), xForBeat (info.playLength));
+        const float x = juce::jmax (area.getX(), xForBeat (owner.shownLength()));
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x, area.getY(), area.getRight(), area.getBottom()));
         g.setColour (info.polymeter ? ShepherdColours::dimText : colour);
         g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
     }
-    if (info.polymeter && info.length < viewEnd && info.length > owner.viewStart && std::abs (info.length - info.playLength) > 1.0e-6)
+    if (info.polymeter && info.length < viewEnd && info.length > owner.viewStart && std::abs (info.length - owner.shownLength()) > 1.0e-6)
     {
         g.setColour (colour.withAlpha (0.6f));
         g.drawVerticalLine ((int) xForBeat (info.length), area.getY(), area.getBottom());
@@ -3137,32 +3110,6 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
             const bool selected = owner.isSelected (note.uuid);
             const double rowEnd = info.polymeter ? owner.rowLength (note.midiNote) : info.length;
             const bool outside = note.timestamp >= rowEnd;  // Not played (polymeter: past its row's length)
-            if (info.polymeter && ! outside && rowEnd > 0.0 && rowEnd < info.playLength)
-            {
-                // Polymeter: its repeats in the clip's length, faint (they can't be edited). Closer than 4 pixels, a
-                // band, so that drawing doesn't take longer with more repeats
-                const double end = juce::jmin (info.playLength, viewEnd);
-                const float spacing = xForBeat (rowEnd) - xForBeat (0.0);
-                g.setColour (colour.withAlpha (0.2f + 0.15f * note.velocity));
-                if (spacing < 4.0f)
-                {
-                    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmax (area.getX(), xForBeat (rowEnd)), bounds.getY(), juce::jmin (area.getRight(), xForBeat (end)), bounds.getBottom()));
-                }
-                else
-                {
-                    for (auto k = juce::jmax ((juce::int64) 1, (juce::int64) std::floor ((owner.viewStart - note.timestamp) / rowEnd)); note.timestamp + (double) k * rowEnd < end; ++k)
-                    {
-                        const auto repeat = bounds.translated (xForBeat ((double) k * rowEnd) - xForBeat (0.0), 0.0f);
-                        g.fillRoundedRectangle (repeat, 3.0f);
-                        if (selected)
-                        {
-                            g.setColour (ShepherdColours::white.withAlpha (0.7f));
-                            g.drawRoundedRectangle (repeat.expanded (1.0f), 3.0f, 1.5f);
-                            g.setColour (colour.withAlpha (0.2f + 0.15f * note.velocity));
-                        }
-                    }
-                }
-            }
             auto noteColour = outside ? ShepherdColours::grayDark : colour;
             noteColour = noteColour.withAlpha (0.45f + 0.55f * note.velocity);
             g.setColour (note.chance < 1.0f ? noteColour.withMultipliedAlpha (0.5f) : noteColour);
@@ -3664,8 +3611,8 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
             const double tapped = juce::jmax (0.0, std::floor (beatForX (e.position.x) / step) * step);
             double start = tapped;
             const double rowEnd = owner.rowLength (note);
-            if (owner.polymeter() && rowEnd > 0.0 && start >= rowEnd - 1.0e-9 && start < owner.playLength())
-                start = std::round (std::fmod (start, rowEnd) / step) * step;  // Polymeter: past the row's length, in the row (its repeats show it)
+            if (owner.polymeter() && rowEnd > 0.0 && start >= rowEnd - 1.0e-9)
+                return;  // Polymeter: past the row's length
             lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
             owner.previewNote (note, step, owner.lastVelocity);
             owner.selectNote (lastAddedNote);
@@ -4428,7 +4375,7 @@ void ClipEditor::drawPushNotes (juce::Graphics& g)
     const auto colour = ShepherdColours::trackColour (track);
     const auto info = clipInfo();
     const bool showRows = stepsMode() && info.polymeter;
-    const double clipLength = juce::jmax (0.25, showRows ? info.playLength : info.length);
+    const double clipLength = juce::jmax (0.25, showRows ? shownLength() : info.length);  // Polymeter: up to the longest row
     const auto notes = ClipInfo::getNoteEvents (clipState());
     // The pitches: the notes' and the pads', at least an octave
     int lowest = padsLowestNote, highest = padsLowestNote + 7;
@@ -4468,13 +4415,6 @@ void ClipEditor::drawPushNotes (juce::Graphics& g)
         };
         const auto ink = isSelected (note.uuid) ? ShepherdColours::white : colour.withMultipliedAlpha (0.4f + 0.6f * note.velocity);
         paintNote (note.timestamp, showRows && loop > 0.0 && note.timestamp >= loop ? ink.withMultipliedAlpha (0.3f) : ink);
-        if (showRows && loop > 0.0 && note.timestamp < loop)
-        {
-            // At overview scales draw at most one repeat per horizontal pixel.
-            const double stride = loop * juce::jmax (1.0, std::ceil (clipLength / ((double) area.getWidth() * loop)));
-            for (double beat = note.timestamp + loop; beat < clipLength; beat += stride)
-                paintNote (beat, ink.withMultipliedAlpha (0.28f));
-        }
     }
     if (showRows)
     {
@@ -4584,8 +4524,7 @@ void ClipEditor::drawPushCurve (juce::Graphics& g)
 bool ClipEditor::goBack()
 {
     if (pushPanel != PushPanel::none)
-        pushPanel = pushPanel == PushPanel::row ? PushPanel::stepSettings
-                  : pushPanel == PushPanel::spectralStretch ? PushPanel::waveform : PushPanel::none;
+        pushPanel = pushPanel == PushPanel::spectralStretch ? PushPanel::waveform : PushPanel::none;
     else if (mode == Mode::generator)
         setGeneratorShown (false);
     else if (mode == Mode::note)

@@ -786,7 +786,7 @@ class Track(BaseShepherdClass):
         return self._track_action('/track/setParameterPage', ['', page], wait=wait)
 
     def set_plugin_program(self, program, wait=True):
-        """Load a plugin preset by its zero-based index."""
+        """Load an instrument preset (a plugin program or a bundled instrument's preset) by its zero-based index."""
         return self._track_action('/track/setPluginProgram', ['', program], wait=wait)
 
 
@@ -1409,7 +1409,7 @@ class AudioEffect(BaseShepherdClass):
         return self._send_msg_to_app('/track/setParameterPage', [self.track.uuid, self.uuid, page], wait=wait)
 
     def set_plugin_program(self, program, wait=True):
-        """Load a plugin preset by its zero-based index."""
+        """Load an effect preset (a plugin program or a built-in effect's preset) by its zero-based index."""
         return self._send_msg_to_app('/track/setPluginProgram', [self.track.uuid, self.uuid, program], wait=wait)
 
 

@@ -10,11 +10,12 @@
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
 #include "FxVisualizations.h"
+#include "BundledInstrumentEditor.h"
 #include "MixerPanel.h"
 #include "SetupPanel.h"
 
 #if SHEPHERD_CA72
-#include "CircuitMono.h"
+#include "LadderSynth.h"
 #endif
 
 #include <limits>
@@ -245,9 +246,12 @@ namespace
         g.setColour (colour);
         for (const auto& note : notes)
         {
-            const float x = area.getX() + (float) (note.start / length) * area.getWidth();
             const float w = juce::jmax (1.5f, (float) ((note.end > note.start ? note.end - note.start : length - note.start) / length) * area.getWidth());
-            g.fillRect (x, area.getBottom() - (float) (note.midiNote - lowest + 1) * rowHeight, w, juce::jmax (1.0f, rowHeight - 1.0f));
+            const float y = area.getBottom() - (float) (note.midiNote - lowest + 1) * rowHeight;
+            // Polymeter: all its repeats in the clip (at most one per pixel)
+            const double stride = note.loopLength > 0.0 ? note.loopLength * juce::jmax (1.0, std::ceil (length / ((double) area.getWidth() * note.loopLength))) : length;
+            for (double start = note.start; start < length && (note.loopLength <= 0.0 || note.start < note.loopLength); start += stride)
+                g.fillRect (area.getX() + (float) (start / length) * area.getWidth(), y, w, juce::jmax (1.0f, rowHeight - 1.0f));
         }
     }
 }
@@ -1034,9 +1038,11 @@ std::array<PushButtonInfo, 8> DevicePage::getUpperRow()
     std::array<PushButtonInfo, 8> row;
     const auto slots = getSlots();
     const auto colour = ShepherdColours::trackColour (track);
-    const size_t offset = selected >= 0 ? 1 : 0;
+    const size_t offset = (size_t) chainOffset (slots);
     if (offset > 0)
         row[0] = { "< Back", ShepherdColours::grayLight };
+    if (offset > 1)
+        row[1] = { "Presets", ShepherdColours::white };
     for (size_t i = 0; i < slots.size() && i + offset < 8; ++i)
         row[i + offset] = { shortLabel (slots[i].name), slots[i].bypassed ? ShepherdColours::grayDark : slots[i].effectUuid.isEmpty() ? colour : ShepherdColours::white,
                             false, (int) i == selected };
@@ -1048,10 +1054,15 @@ std::array<PushButtonInfo, 8> DevicePage::getUpperRow()
 void DevicePage::upperRowPressed (int index)
 {
     const auto slots = getSlots();
-    const int offset = selected >= 0 ? 1 : 0;
+    const int offset = chainOffset (slots);
     if (offset > 0 && index == 0)
     {
         goBack();
+        return;
+    }
+    if (offset > 1 && index == 1)
+    {
+        showEffectPresets (slots[(size_t) selected]);
         return;
     }
     index -= offset;
@@ -1083,6 +1094,36 @@ void DevicePage::upperRowPressed (int index)
         return;
     }
     selected = index;  // Its controls (Back: the chain)
+}
+
+int DevicePage::chainOffset (const std::vector<Slot>& slots) const
+{
+    // A device's controls: Back first, and Presets (built-in effects)
+    if (selected < 0)
+        return 0;
+    const bool builtInEffect = juce::isPositiveAndBelow (selected, (int) slots.size()) && slots[(size_t) selected].effectUuid.isNotEmpty()
+                            && slots[(size_t) selected].type != "plugin";
+    return builtInEffect ? 2 : 1;
+}
+
+void DevicePage::showEffectPresets (const Slot& slot)
+{
+    juce::ValueTree effect;
+    for (const auto& e : ui.audioEngine->getTrackAudioState (track, false))
+        if (e.getProperty (TrackAudioIDs::uuid).toString() == slot.effectUuid)
+            effect = e;
+    const int current = effect.isValid() ? BuiltInEffects::findPreset (effect) : -1;
+    const auto presets = BuiltInEffects::getPresets (slot.type);
+    MenuModel menu;
+    menu.addSectionHeader (slot.name + " presets");
+    for (int i = 0; i < (int) presets.size(); ++i)
+        menu.addItem (presets[(size_t) i].name, true, i == current, [owner = &ui, trackIndex = track, uuid = slot.effectUuid, i]
+        {
+            const auto result = owner->audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, trackIndex, { uuid, juce::String (i) });
+            if (! result.isOk())
+                owner->notify (result.error);
+        });
+    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
 
 bool DevicePage::buttonPressed (int cc, bool shift)
@@ -1484,15 +1525,13 @@ DeviceUIPage::DeviceUIPage (ShepherdUI& uiToUse, int trackToShow, const juce::St
         slot = pluginSlot;
         instance = pluginSlot != nullptr ? pluginSlot->instance.get() : nullptr;
        #if SHEPHERD_CA72
-        circuitMono = effectUuid.isEmpty() && instance != nullptr && pluginSlot->description.fileOrIdentifier == CircuitMono::identifier;
-        if (circuitMono)
-            return;
+        ladderSynth = effectUuid.isEmpty() && instance != nullptr && pluginSlot->description.fileOrIdentifier == LadderSynth::identifier;
        #endif
-        if (instance != nullptr)
+        if (instance != nullptr && ! ladderSynth)
             bundled = BundledInstruments::kindOf (pluginSlot->description);
-        if (bundled != BundledInstruments::Kind::none)
+        if (hasBuiltInPage())
         {
-            buildSections();
+            instrumentPages = BundledInstruments::getControlPages (pluginSlot->description);
             return;
         }
         // The plugin's own page, if it has one: opened when the plugin can be reached (now or in update()), its frames
@@ -1785,14 +1824,13 @@ juce::StringArray DeviceUIPage::getControllers()
 {
     // The controller of each knob ("" for the plugin page's knobs without a parameter)
     juce::StringArray controllers;
-   #if SHEPHERD_CA72
-    if (circuitMono)
+    if (hasBuiltInPage())
     {
-        for (const int parameter : { CircuitMono::waveformParameter, 6, 0, 1, 2, 3, 4, 5 })
-            controllers.add (controllerFor (parameter));
+        if (const auto* page = currentInstrumentPage())
+            for (const int parameter : page->parameters())
+                controllers.add (controllerFor (parameter));
         return controllers;
     }
-   #endif
     if (isCustom())
     {
         // A bound knob's parameter: the one with its name (or at its index)
@@ -1846,28 +1884,22 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
                               declared == nullptr || declared->round, declared != nullptr && declared->bipolar,
                               declared != nullptr ? declared->modulation : std::vector<float>() };
     }
-    if (circuitMono)
-        for (size_t i = 0; i < knobs.size(); ++i)
-        {
-            auto& knob = knobs[i];
-            knob.colour = i < 2 ? juce::Colour (0xfff0b37b) : i < 5 ? juce::Colour (0xff75d7c8) : juce::Colour (0xffb7b0ef);
-            knob.round = false;
-            if (i != 0 && knob.position >= 0.0f)
-                knob.value = juce::String (juce::roundToInt (100.0f * knob.position)) + "%";
-        }
-    if (bundled != BundledInstruments::Kind::none)
-        for (size_t i = 0; i < knobs.size(); ++i)
-        {
-            auto& knob = knobs[i];
-            using Kind = BundledInstruments::Kind;
-            knob.colour = bundled == Kind::macroOscillator ? (i < 4 ? juce::Colour (0xffb29cf2) : juce::Colour (0xff80d8bc))
-                        : bundled == Kind::daisyDrums ? (i < 3 ? juce::Colour (0xffeda577) : i < 6 ? juce::Colour (0xfff0a3b8) : juce::Colour (0xff8ad5dd))
-                        : bundled == Kind::fmSix ? juce::Colour (0xff90d1e8)
-                        : juce::Colour (0xffa7d588);
-            knob.round = false;
-            if ((i != 0 || (bundled != Kind::macroOscillator && bundled != Kind::fmSix)) && knob.position >= 0.0f)
-                knob.value = juce::String (juce::roundToInt (100.0f * knob.position)) + "%";
-        }
+    if (const auto* page = hasBuiltInPage() ? currentInstrumentPage() : nullptr)
+    {
+        // The group's colour; percentages for the plain controls (the others show their text)
+        size_t k = 0;
+        for (const auto& group : page->groups)
+            for (size_t i = 0; i < group.parameters.size() && k < knobs.size(); ++i, ++k)
+            {
+                auto& knob = knobs[k];
+                knob.colour = juce::Colour (group.colour);
+                knob.round = false;
+                const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controllers[(int) k]);
+                if (info.valid && info.numSteps < 2 && knob.position >= 0.0f
+                    && BundledInstrumentEditor::isPlain (*instance->getParameters()[group.parameters[i]]))
+                    knob.value = juce::String (juce::roundToInt (100.0f * knob.position)) + "%";
+            }
+    }
     if (bundled == BundledInstruments::Kind::macroOscillator)
     {
         if (knobs[0].value == "Virtual Analog") knobs[0].value = "Analog";
@@ -1936,20 +1968,15 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
     std::array<PushButtonInfo, 8> row;
     row[0] = { "< Back", ShepherdColours::white };
     const auto colour = ShepherdColours::trackColour (track);
-    if (circuitMono)
+    if (hasBuiltInPage())
     {
-        row[1] = { "Waveform", juce::Colour (0xfff0b37b) };
-        return row;
-    }
-    if (bundled != BundledInstruments::Kind::none)
-    {
-        if (bundled == BundledInstruments::Kind::fmSix)
-            row[1] = { "Presets", ShepherdColours::white };
+        // Back, Presets, then its pages (if it has more than one), or Open SF2
+        row[1] = { "Presets", ShepherdColours::white };
         if (bundled == BundledInstruments::Kind::soundFont)
-        {
-            row[1] = { "Presets", ShepherdColours::white };
             row[2] = { "Open SF2", juce::Colour (0xffa7d588) };
-        }
+        else if (instrumentPages.size() > 1)
+            for (size_t i = 0; i < instrumentPages.size() && i < 6; ++i)
+                row[i + 2] = { instrumentPages[i].name, juce::Colour (instrumentPages[i].groups.front().colour), false, (int) i == instrumentPage };
         return row;
     }
     row[1] = { "Presets", ShepherdColours::white };
@@ -1976,24 +2003,18 @@ void DeviceUIPage::upperRowPressed (int index)
             close();
         return;
     }
-    if (circuitMono)
+    if (hasBuiltInPage())
     {
         if (index == 1)
-            showCircuitWaveforms();
-        return;
-    }
-    if (bundled != BundledInstruments::Kind::none)
-    {
-        if (bundled == BundledInstruments::Kind::fmSix && index == 1)
             showPresets();
-        if (bundled == BundledInstruments::Kind::soundFont)
+        else if (bundled == BundledInstruments::Kind::soundFont)
         {
-            if (index == 1)
-                showPresets();
-            else if (index == 2)
+            if (index == 2)
                 if (auto plugin = slot.lock())
                     ui.showPluginEditor (plugin, "SoundFont Player");
         }
+        else if (juce::isPositiveAndBelow (index - 2, (int) instrumentPages.size()))
+            instrumentPage = index - 2;
         return;
     }
     if (index == 1)
@@ -2010,30 +2031,11 @@ void DeviceUIPage::upperRowPressed (int index)
         selected = firstShown + index - 2;
 }
 
-void DeviceUIPage::showCircuitWaveforms()
+const BundledInstruments::ControlPage* DeviceUIPage::currentInstrumentPage() const
 {
-   #if SHEPHERD_CA72
-    const auto controller = controllerFor (CircuitMono::waveformParameter);
-    const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
-    if (! info.valid || info.numSteps < 2)
-        return;
-
-    auto& parameter = *instance->getParameters()[CircuitMono::waveformParameter];
-    MenuModel menu;
-    menu.addSectionHeader ("Oscillator 1 waveform");
-    const auto selectedWave = juce::roundToInt (info.value * (float) (info.numSteps - 1));
-    for (int wave = 0; wave < info.numSteps; ++wave)
-    {
-        const auto value = (float) wave / (float) (info.numSteps - 1);
-        menu.addItem (parameter.getText (value, 32), true, wave == selectedWave,
-                      [owner = &ui, trackIndex = track, expected = slot, controller, value]
-        {
-            if (const auto plugin = expected.lock(); plugin != nullptr && owner->audioEngine->getInstrumentSlot (trackIndex) == plugin)
-                TrackControllers::setValue (*owner->audioEngine, owner->deviceDefinitions, trackIndex, controller, value);
-        });
-    }
-    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
-   #endif
+    if (instrumentPages.empty())
+        return nullptr;
+    return &instrumentPages[(size_t) juce::jlimit (0, (int) instrumentPages.size() - 1, instrumentPage)];
 }
 
 void DeviceUIPage::showPresets()
@@ -2320,199 +2322,23 @@ bool DeviceUIPage::isAnimating() const
     return isCustom() && juce::Time::getMillisecondCounterHiRes() * 0.001 - lastFrameChange < 0.25;
 }
 
-void DeviceUIPage::drawCircuitMono (juce::Graphics& g)
-{
-    const auto knobs = getKnobs();
-    auto position = [&knobs] (size_t i) { return juce::jlimit (0.0f, 1.0f, knobs[i].position); };
-    text (g, "CIRCUIT MONO", { 360.0f, 0.0f, 240.0f, upperRowHeight }, 15.0f,
-          ShepherdColours::white, juce::Justification::centred);
-
-    auto panel = [&] (int first, int count, const juce::String& name)
-    {
-        const auto colour = knobs[(size_t) first].colour;
-        const auto area = juce::Rectangle<float> (partWidth * (float) first + 2.0f, 21.0f, partWidth * (float) count - 4.0f, 116.0f);
-        g.setColour (ShepherdColours::black.interpolatedWith (colour, 0.08f));
-        g.fillRoundedRectangle (area, 5.0f);
-        g.setColour (colour.withAlpha (0.32f));
-        g.drawRoundedRectangle (area, 5.0f, 1.0f);
-        for (int i = first; i < first + count; ++i)
-            PushDrawing::knob (g, part (i, 25.0f, lowerRowTop), knobs[(size_t) i]);
-        const auto graph = area.withTrimmedTop (76.0f).reduced (9.0f, 4.0f);
-        text (g, name, graph.withWidth (86.0f), 12.0f, colour, juce::Justification::centredLeft);
-        return graph.withTrimmedLeft (88.0f);
-    };
-
-    auto plot = [&g] (juce::Rectangle<float> area, juce::Colour colour, const juce::Path& path)
-    {
-        g.setColour (colour.withAlpha (0.22f));
-        g.drawHorizontalLine (juce::roundToInt (area.getBottom()), area.getX(), area.getRight());
-        g.setColour (colour);
-        g.strokePath (path, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    };
-
-    const auto oscillator = panel (0, 2, "OSCILLATORS");
-    juce::Path wave;
-    const auto shape = juce::roundToInt (3.0f * position (0));
-    // Draw two periods of the selected oscillator shape.
-    const auto high = oscillator.getY(), low = oscillator.getBottom();
-    const float period = oscillator.getWidth() * 0.5f;
-    for (int cycle = 0; cycle < 2; ++cycle)
-    {
-        const float x = oscillator.getX() + (float) cycle * period;
-        if (shape == 0)
-        {
-            wave.startNewSubPath (x, low);
-            wave.lineTo (x + 0.5f * period, high);
-            wave.lineTo (x + period, low);
-        }
-        else if (shape == 1)
-        {
-            wave.startNewSubPath (x, low);
-            wave.lineTo (x + period, high);
-            wave.lineTo (x + period, low);
-        }
-        else
-        {
-            const float edge = x + period * (shape == 2 ? 0.5f : 0.25f);
-            wave.startNewSubPath (x, high);
-            wave.lineTo (edge, high);
-            wave.lineTo (edge, low);
-            wave.lineTo (x + period, low);
-            wave.lineTo (x + period, high);
-        }
-    }
-    plot (oscillator, knobs[0].colour, wave);
-
-    const auto filter = panel (2, 3, "LADDER FILTER");
-    const float knee = filter.getX() + filter.getWidth() * (0.12f + position (2) * 0.72f);
-    const float base = filter.getY() + filter.getHeight() * 0.45f;
-    const float peak = base - position (3) * filter.getHeight() * 0.42f;
-    juce::Path response;
-    response.startNewSubPath (filter.getX(), base);
-    response.cubicTo (knee - 12.0f, base, knee - 10.0f, peak, knee, peak);
-    response.cubicTo (knee + 15.0f, peak, knee + 18.0f, filter.getBottom(), filter.getRight(), filter.getBottom());
-    plot (filter, knobs[2].colour, response);
-
-    const auto amp = panel (5, 3, "AMP CONTOUR");
-    const float attack = amp.getX() + amp.getWidth() * (0.025f + position (5) * 0.32f);
-    const float decay = attack + amp.getWidth() * (0.025f + position (6) * 0.44f);
-    const float sustain = amp.getBottom() - amp.getHeight() * position (7);
-    juce::Path envelope;
-    envelope.startNewSubPath (amp.getX(), amp.getBottom());
-    envelope.lineTo (attack, amp.getY());
-    envelope.quadraticTo (attack + (decay - attack) * 0.3f, sustain, decay, sustain);
-    envelope.lineTo (amp.getRight(), sustain);
-    plot (amp, knobs[5].colour, envelope);
-}
-
 void DeviceUIPage::drawBundledInstrument (juce::Graphics& g)
 {
-    using Kind = BundledInstruments::Kind;
     const auto knobs = getKnobs();
-    auto position = [&] (size_t k) { return juce::jlimit (0.0f, 1.0f, knobs[k].position); };
-    text (g, instance->getName().toUpperCase(), { 360.0f, 0.0f, 240.0f, upperRowHeight }, 15.0f,
-          ShepherdColours::white, juce::Justification::centred);
-
-    auto panel = [&] (int start, int count, const juce::String& label, const juce::String& detail)
-    {
-        const auto accent = knobs[(size_t) start].colour;
-        auto area = effectPanel (g, { start * partWidth + 3.0f, 23.0f, count * partWidth - 6.0f, 113.0f }, accent, label);
-        text (g, detail, { area.getX(), 28.0f, area.getWidth(), 15.0f }, 11.0f, accent, juce::Justification::centredRight);
-        return area;
-    };
-    auto plot = [&] (juce::Rectangle<float> area, juce::Colour accent, auto shape)
-    {
-        juce::Path path;
-        for (int i = 0; i <= 100; ++i)
-        {
-            const float p = (float) i / 100.0f;
-            const auto point = juce::Point<float> { area.getX() + p * area.getWidth(), area.getBottom() - shape (p) * area.getHeight() };
-            if (i == 0) path.startNewSubPath (point); else path.lineTo (point);
-        }
-        g.setColour (accent.withAlpha (0.22f));
-        g.drawHorizontalLine (juce::roundToInt (area.getCentreY()), area.getX(), area.getRight());
-        g.setColour (accent);
-        g.strokePath (path, juce::PathStrokeType (1.45f));
-    };
-
-    if (bundled == Kind::fmSix)
-    {
-        const auto accent = knobs[0].colour;
-        auto graph = effectPanel (g, { 604.0f, 22.0f, 352.0f, 114.0f }, accent,
-                                  instance->getProgramName (instance->getCurrentProgram()).toUpperCase());
-        const auto routes = BundledInstruments::getFmRouting (juce::roundToInt (position (0) * 31.0f));
-        const auto space = graph.getWidth() / 6.0f, y = graph.getBottom() - 34.0f;
-        const auto mix = graph.getBottom() - 8.0f;
-        auto x = [&] (size_t op) { return graph.getX() + (0.5f + (float) op) * space; };
-        g.setColour (accent.withAlpha (0.46f));
-        g.drawHorizontalLine (juce::roundToInt (mix), x (0), x (5));
-        for (size_t i = 0; i < routes.size(); ++i)
-        {
-            if (routes[i].output)
-                g.drawLine (x (i), y, x (i), mix, 1.4f);
-            for (size_t input = 0; input < i; ++input)
-                if ((routes[i].inputs & (1u << input)) != 0)
-                {
-                    juce::Path wire;
-                    wire.startNewSubPath (x (input), y);
-                    const auto bend = y - 25.0f - 3.0f * (float) (i - input);
-                    wire.cubicTo (x (input), bend, x (i), bend, x (i), y);
-                    g.strokePath (wire, juce::PathStrokeType (1.4f));
-                }
-        }
-        for (size_t i = 0; i < routes.size(); ++i)
-        {
-            const auto node = juce::Rectangle<float> (24.0f, 18.0f).withCentre ({ x (i), y });
-            g.setColour (routes[i].output ? accent : ShepherdColours::black.interpolatedWith (accent, 0.22f));
-            g.fillRoundedRectangle (node, 3.0f);
-            text (g, juce::String (6 - (int) i), node, 11.0f,
-                  routes[i].output ? ShepherdColours::black : accent, juce::Justification::centred);
-            if (routes[i].feedback && position (3) > 0.0f)
-            {
-                g.setColour (accent);
-                g.drawRoundedRectangle (node.expanded (2.5f), 4.0f, 1.0f);
-            }
-        }
-        for (int i = 0; i < 5; ++i)
-            PushDrawing::knob (g, part (i, 35.0f, lowerRowTop), knobs[(size_t) i]);
+    const auto* page = currentInstrumentPage();
+    if (instance == nullptr || page == nullptr)
         return;
-    }
-    if (bundled == Kind::macroOscillator)
+    // The instrument's name (and the page's) on the right of the upper row, clear of its buttons
+    // (only if the upper row has room: Back, Presets, the pages, and Open SF2)
+    const auto buttons = 2 + (instrumentPages.size() > 1 ? (int) instrumentPages.size() : 0) + (bundled == BundledInstruments::Kind::soundFont ? 1 : 0);
+    if (buttons <= 6)
+        text (g, instance->getName().toUpperCase() + (instrumentPages.size() > 1 ? " / " + page->name.toUpperCase() : juce::String()),
+              { 720.0f, 0.0f, 236.0f, upperRowHeight }, 13.0f, ShepherdColours::white, juce::Justification::centredRight);
+
+    if (bundled == BundledInstruments::Kind::soundFont)
     {
-        auto oscillator = panel (0, 4, "OSCILLATOR MODEL", "8 VOICES");
-        auto contour = panel (4, 4, "AMPLITUDE CONTOUR", {});
-        plot (oscillator.withTrimmedTop (62.0f).reduced (0.0f, 3.0f), knobs[0].colour, [&] (float x)
-        {
-            constexpr auto pi = juce::MathConstants<float>::twoPi;
-            const auto model = juce::roundToInt (position (0) * 15.0f);
-            const auto phase = x * pi * (float) (2 + model % 3);
-            return 0.5f + 0.23f * std::sin (phase + position (3) * std::sin (phase * 2.0f))
-                        + 0.16f * position (1) * std::sin (phase * (2.0f + position (2) * 4.0f));
-        });
-        plot (contour.withTrimmedTop (62.0f).reduced (0.0f, 3.0f), knobs[4].colour, [&] (float x)
-        {
-            const float peak = 0.04f + 0.42f * position (4);
-            return 0.08f + 0.84f * (x < peak ? x / peak : std::exp (-(x - peak) * (8.0f - 6.8f * position (5))));
-        });
-    }
-    else if (bundled == Kind::daisyDrums)
-    {
-        auto drum = [&] (int start, int count, const char* name, const char* notes, size_t decay, float cycles)
-        {
-            auto body = panel (start, count, name, notes);
-            plot (body.withTrimmedTop (61.0f).reduced (0.0f, 3.0f), knobs[(size_t) start].colour, [&] (float x)
-            {
-                return 0.5f + 0.43f * std::sin (x * cycles * (1.0f + 0.8f * position ((size_t) start)))
-                                      * std::exp (-x * (9.0f - 6.5f * position (decay)));
-            });
-        };
-        drum (0, 3, "KICK", "MIDI 35 / 36", 1, 21.0f);
-        drum (3, 3, "SNARE", "MIDI 38 / 40", 4, 53.0f);
-        drum (6, 2, "HI-HAT", "MIDI 42 / 44 / 46", 7, 111.0f);
-    }
-    else
-    {
-        auto body = effectPanel (g, { 124.0f, 23.0f, 832.0f, 113.0f }, knobs[0].colour, "SOUNDFONT BANK");
+        auto body = juce::Rectangle<float> { 124.0f, 23.0f, 832.0f, 113.0f }.reduced (10.0f, 4.0f);
+        text (g, "SOUNDFONT BANK", body.removeFromTop (19.0f), 13.0f, knobs[0].colour, juce::Justification::centredLeft);
         const auto count = instance->getNumPrograms();
         const auto current = instance->getCurrentProgram();
         const auto patch = juce::isPositiveAndBelow (current, count) ? instance->getProgramName (current) : juce::String ("No bank loaded");
@@ -2520,19 +2346,33 @@ void DeviceUIPage::drawBundledInstrument (juce::Graphics& g)
         text (g, count > 0 ? juce::String (current + 1) + " / " + juce::String (count) + " presets"
                           : juce::String ("Open SF2 to choose a bank on the host"),
               body, 15.0f, knobs[0].colour, juce::Justification::centredLeft);
+        PushDrawing::knob (g, part (0, 28.0f, lowerRowTop), knobs[0]);
+        return;
     }
-    for (int i = 0; i < 8; ++i)
-        PushDrawing::knob (g, part (i, bundled == Kind::soundFont ? 28.0f : 42.0f, lowerRowTop), knobs[(size_t) i]);
+
+    // Each group of knobs in its colour, with its name and graph under them (no panel around it)
+    int first = 0;
+    for (const auto& group : page->groups)
+    {
+        const int count = (int) group.parameters.size();
+        const auto colour = juce::Colour (group.colour);
+        const auto area = juce::Rectangle<float> (partWidth * (float) first + 2.0f, 21.0f, partWidth * (float) count - 4.0f, 116.0f);
+        for (int i = first; i < first + count; ++i)
+            PushDrawing::knob (g, part (i, 25.0f, lowerRowTop), knobs[(size_t) i]);
+        auto bottom = area.withTrimmedTop (76.0f).reduced (9.0f, 4.0f);
+        const bool hasGraph = group.graph != BundledInstruments::ControlGroup::Graph::none;
+        text (g, group.name, hasGraph ? bottom.removeFromLeft (juce::jmin (96.0f, bottom.getWidth() * 0.45f)) : bottom, 12.0f, colour,
+              juce::Justification::centredLeft);
+        if (hasGraph)
+            BundledInstrumentEditor::drawControlGraph (g, bottom, colour, group,
+                                                       [this] (int index) { return instance->getParameters()[index]->getValue(); }, 1.5f);
+        first += count;
+    }
 }
 
 void DeviceUIPage::draw (juce::Graphics& g)
 {
-    if (circuitMono)
-    {
-        drawCircuitMono (g);
-        return;
-    }
-    if (bundled != BundledInstruments::Kind::none)
+    if (hasBuiltInPage())
     {
         drawBundledInstrument (g);
         return;

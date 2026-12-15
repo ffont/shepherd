@@ -33,17 +33,21 @@ public:
     void set_morph(float morph) { morph_ = morph; }
     void set_decay(float decay) { lpgDecay_ = decay; }
     void set_lpg_colour(float colour) { lpgColour_ = colour; }
+    // Shepherd: the module's attenuverters (the internal envelope's amount on FM, timbre and morph, -1..1), a pitch
+    // offset (semitones) and the mix of OUT and AUX (0: OUT, 1: AUX)
+    void set_modulation_amounts(float fm, float timbre, float morph) { fmAmount_ = fm; timbreAmount_ = timbre; morphAmount_ = morph; }
+    void set_note_offset(float semitones) { noteOffset_ = semitones; }
+    void set_aux_mix(float mix) { auxMix_ = mix; }
 
     // State queries
     bool active() const { return active_; }
     int note() const { return note_; }
 
 private:
-    // Maps UI engine selection (0-15) to actual Plaits engine index
-    // Plaits has 24 engines, we expose the classic 16 (indices 8-23)
+    // Maps UI engine selection to actual Plaits engine index (Shepherd: all 24, the classic 16 first, indices 8-23,
+    // then the 8 of Plaits 1.2, indices 0-7)
     static int mapEngineIndex(int uiEngine) {
-        // Classic Plaits engines start at index 8 in the engine registry
-        return uiEngine + 8;
+        return uiEngine < 16 ? uiEngine + 8 : uiEngine - 16;
     }
 
     plaits::Voice plaitsVoice_;
@@ -68,6 +72,7 @@ private:
     float morph_ = 0.5f;
     float lpgDecay_ = 0.5f;
     float lpgColour_ = 0.5f;
+    float fmAmount_ = 0.0f, timbreAmount_ = 0.0f, morphAmount_ = 0.0f, noteOffset_ = 0.0f, auxMix_ = 0.5f;
 
     // Internal buffers
     plaits::Voice::Frame internalBuffer_[kInternalBlockSize];

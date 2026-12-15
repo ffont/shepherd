@@ -130,6 +130,15 @@ struct BuiltInEffects
     static juce::String getName (const juce::String& type);
     static std::vector<EffectParameterSpec> getParameters (const juce::String& type);
 
+    /** Presets of an effect: values of its parameters (in their units; the others: their defaults). The first is
+        "Default" (all the defaults). */
+    struct Preset { juce::String name; std::vector<std::pair<juce::String, float>> values; };
+    static std::vector<Preset> getPresets (const juce::String& type);
+    /** The value of a parameter in a preset. */
+    static float getPresetValue (const Preset& preset, const EffectParameterSpec& spec);
+    /** The preset whose values the effect has (its state, an AUDIO_EFFECT node), or -1. */
+    static int findPreset (const juce::ValueTree& effect);
+
     // EQ: 4 bands (low shelf, two peaks, high shelf), each with 3 parameters (frequency, gain and Q, in this order)
     static constexpr int numEqBands = 4;
     static juce::String getEqBandName (int band);

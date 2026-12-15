@@ -108,6 +108,10 @@ private:
     /** The page selector ("Page 2/9", with previous and next) for the parameters of a plugin with more than 8 (the
         instrument: effectUuid empty, or an effect): added to the card (nullptr if it has 8 or fewer). */
     juce::Component* makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid);
+    /** The presets of a built-in effect (effect: its state) or a plugin (slot; effectUuid empty: the instrument), as a
+        menu (nullptr if it has none); refresh shows the current one. */
+    juce::ComboBox* makePresetBox (Card& card, const juce::String& effectUuid, std::shared_ptr<PluginSlot> slot,
+                                   const juce::ValueTree& effect, std::function<void()>& refresh);
     /** Parameter knobs can be assigned to the 8 knobs at the top (right click or long press): their menu. */
     void makeAssignable (juce::Slider& slider, const juce::String& controller);
     void showAssignMenu (const juce::String& controller, juce::Component* target);

@@ -23,7 +23,7 @@
 #endif
 
 #if SHEPHERD_CA72
-#include "CircuitMono.h"
+#include "LadderSynth.h"
 #endif
 
 //==============================================================================
@@ -166,6 +166,160 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
                  { "darkness", "Darkness", " %", 0.0f, 100.0f, 25.0f },
                  { "wetness", "Wetness", " %", 0.0f, 100.0f, 25.0f } };
     return {};
+}
+
+std::vector<BuiltInEffects::Preset> BuiltInEffects::getPresets (const juce::String& type)
+{
+    std::vector<Preset> presets { { "Default", {} } };
+    auto add = [&presets] (const char* name, std::vector<std::pair<juce::String, float>> values) { presets.push_back ({ name, std::move (values) }); };
+    if (type == "filter")
+    {
+        add ("Warm Lowpass", { { "mode", 0.0f }, { "cutoff", 1200.0f }, { "resonance", 0.9f } });
+        add ("Dark Lowpass", { { "mode", 0.0f }, { "cutoff", 400.0f }, { "resonance", 1.2f } });
+        add ("Resonant Sweep", { { "mode", 0.0f }, { "cutoff", 800.0f }, { "resonance", 6.0f } });
+        add ("Thin Highpass", { { "mode", 1.0f }, { "cutoff", 500.0f }, { "resonance", 0.707f } });
+        add ("Rumble Cut", { { "mode", 1.0f }, { "cutoff", 80.0f }, { "resonance", 0.707f } });
+        add ("Telephone", { { "mode", 2.0f }, { "cutoff", 1500.0f }, { "resonance", 2.0f } });
+    }
+    else if (type == "eq")
+    {
+        add ("Low Boost", { { "lowGain", 6.0f } });
+        add ("Bright", { { "highGain", 5.0f }, { "mid2Gain", 2.0f } });
+        add ("Scoop", { { "lowGain", 3.0f }, { "mid1Gain", -5.0f }, { "mid1Q", 0.8f }, { "highGain", 3.0f } });
+        add ("Presence", { { "mid2Freq", 3000.0f }, { "mid2Gain", 4.0f }, { "mid2Q", 1.2f } });
+        add ("Mud Cut", { { "mid1Freq", 300.0f }, { "mid1Gain", -6.0f }, { "mid1Q", 1.5f } });
+        add ("Lo-Fi Radio", { { "lowGain", -15.0f }, { "lowFreq", 300.0f }, { "highGain", -15.0f }, { "highFreq", 3500.0f }, { "mid2Gain", 6.0f }, { "mid2Freq", 1500.0f } });
+    }
+    else if (type == "delay")
+    {
+        add ("Slapback", { { "time", 110.0f }, { "feedback", 5.0f }, { "mix", 30.0f } });
+        add ("Eighth Echo", { { "time", 250.0f }, { "feedback", 40.0f }, { "mix", 30.0f } });
+        add ("Dotted Eighth", { { "time", 375.0f }, { "feedback", 45.0f }, { "mix", 30.0f } });
+        add ("Long Wash", { { "time", 900.0f }, { "feedback", 70.0f }, { "mix", 40.0f } });
+        add ("Doubler", { { "time", 30.0f }, { "feedback", 0.0f }, { "mix", 45.0f } });
+    }
+    else if (type == "reverb")
+    {
+        add ("Small Room", { { "size", 20.0f }, { "damping", 60.0f }, { "width", 80.0f }, { "mix", 18.0f } });
+        add ("Plate", { { "size", 55.0f }, { "damping", 25.0f }, { "width", 100.0f }, { "mix", 25.0f } });
+        add ("Hall", { { "size", 80.0f }, { "damping", 45.0f }, { "width", 100.0f }, { "mix", 30.0f } });
+        add ("Dark Cave", { { "size", 90.0f }, { "damping", 90.0f }, { "width", 100.0f }, { "mix", 35.0f } });
+        add ("Ambient Wash", { { "size", 100.0f }, { "damping", 30.0f }, { "width", 100.0f }, { "mix", 55.0f } });
+    }
+    else if (type == "drive")
+    {
+        add ("Warmth", { { "drive", 6.0f }, { "tone", 9000.0f }, { "mix", 60.0f } });
+        add ("Crunch", { { "drive", 18.0f }, { "tone", 6000.0f }, { "mix", 100.0f } });
+        add ("Fuzz", { { "drive", 32.0f }, { "tone", 4000.0f }, { "mix", 100.0f } });
+        add ("Parallel Grit", { { "drive", 24.0f }, { "tone", 7000.0f }, { "mix", 35.0f } });
+    }
+    else if (type == "compressor")
+    {
+        add ("Gentle Glue", { { "threshold", -12.0f }, { "ratio", 2.0f }, { "attack", 30.0f }, { "release", 200.0f }, { "makeup", 2.0f } });
+        add ("Vocal", { { "threshold", -20.0f }, { "ratio", 4.0f }, { "attack", 5.0f }, { "release", 120.0f }, { "makeup", 5.0f } });
+        add ("Drum Punch", { { "threshold", -18.0f }, { "ratio", 6.0f }, { "attack", 25.0f }, { "release", 80.0f }, { "makeup", 4.0f } });
+        add ("Squash", { { "threshold", -35.0f }, { "ratio", 12.0f }, { "attack", 1.0f }, { "release", 60.0f }, { "makeup", 12.0f } });
+        add ("Limiter", { { "threshold", -6.0f }, { "ratio", 20.0f }, { "attack", 0.5f }, { "release", 50.0f }, { "makeup", 3.0f } });
+    }
+    else if (type == "tape")
+    {
+        add ("Subtle", { { "slam", 25.0f }, { "bump", 30.0f } });
+        add ("Warm Tape", { { "slam", 60.0f }, { "bump", 60.0f } });
+        add ("Saturated", { { "slam", 90.0f }, { "bump", 50.0f } });
+        add ("Bass Bump", { { "slam", 40.0f }, { "bump", 95.0f } });
+    }
+    else if (type == "stonefirecomp")
+    {
+        add ("Gentle", { { "fireThreshold", 80.0f }, { "stoneThreshold", 80.0f }, { "ratio", 60.0f } });
+        add ("Drum Bus", { { "fireThreshold", 60.0f }, { "fireAttack", 30.0f }, { "stoneThreshold", 65.0f }, { "stoneRelease", 40.0f }, { "ratio", 90.0f } });
+        add ("Tame Highs", { { "fireThreshold", 45.0f }, { "fireAttack", 20.0f }, { "range", 65.0f } });
+        add ("Heavy Lows", { { "stoneThreshold", 40.0f }, { "stoneGain", 65.0f }, { "range", 35.0f } });
+    }
+    else if (type == "baxandall")
+    {
+        add ("Smile", { { "treble", 4.0f }, { "bass", 5.0f } });
+        add ("Bright", { { "treble", 6.0f } });
+        add ("Warm", { { "treble", -4.0f }, { "bass", 3.0f } });
+        add ("Thin", { { "bass", -8.0f }, { "treble", 2.0f } });
+    }
+    else if (type == "capacitor2")
+    {
+        add ("Soft Top", { { "lowpass", 70.0f } });
+        add ("Band", { { "lowpass", 60.0f }, { "highpass", 30.0f } });
+        add ("Telephone", { { "lowpass", 45.0f }, { "highpass", 50.0f }, { "nonlinear", 40.0f } });
+        add ("Grit", { { "lowpass", 85.0f }, { "highpass", 10.0f }, { "nonlinear", 80.0f } });
+    }
+    else if (type == "channel9")
+    {
+        add ("Neve Warmth", { { "console", 0.0f }, { "drive", 40.0f } });
+        add ("API Punch", { { "console", 1.0f }, { "drive", 50.0f } });
+        add ("SSL Clean", { { "console", 2.0f }, { "drive", 25.0f } });
+        add ("Teac Grit", { { "console", 3.0f }, { "drive", 70.0f }, { "output", 85.0f } });
+        add ("Mackie Hot", { { "console", 4.0f }, { "drive", 80.0f }, { "output", 80.0f } });
+    }
+    else if (type == "debess")
+    {
+        add ("Light", { { "intensity", 30.0f }, { "depth", 40.0f } });
+        add ("Vocal", { { "intensity", 55.0f }, { "sharpness", 55.0f }, { "depth", 60.0f } });
+        add ("Heavy", { { "intensity", 85.0f }, { "sharpness", 65.0f }, { "depth", 80.0f } });
+        add ("Listen", { { "intensity", 55.0f }, { "depth", 60.0f }, { "sense", 1.0f } });
+    }
+    else if (type == "galactic")
+    {
+        add ("Nebula", { { "replace", 30.0f }, { "brightness", 60.0f }, { "detune", 50.0f }, { "bigness", 100.0f }, { "mix", 50.0f } });
+        add ("Dark Space", { { "replace", 20.0f }, { "brightness", 20.0f }, { "detune", 30.0f }, { "bigness", 100.0f }, { "mix", 45.0f } });
+        add ("Shimmer", { { "replace", 60.0f }, { "brightness", 90.0f }, { "detune", 80.0f }, { "bigness", 70.0f }, { "mix", 40.0f } });
+        add ("Small Cloud", { { "replace", 70.0f }, { "brightness", 50.0f }, { "detune", 40.0f }, { "bigness", 35.0f }, { "mix", 30.0f } });
+    }
+    else if (type == "pressure5")
+    {
+        add ("Glue", { { "pressure", 30.0f }, { "speed", 25.0f } });
+        add ("Leveler", { { "pressure", 55.0f }, { "speed", 10.0f }, { "output", 60.0f } });
+        add ("Pump", { { "pressure", 80.0f }, { "speed", 70.0f }, { "output", 65.0f } });
+        add ("Parallel", { { "pressure", 90.0f }, { "speed", 40.0f }, { "output", 70.0f }, { "mix", 40.0f } });
+    }
+    else if (type == "srsly2")
+    {
+        add ("Wide", { { "space", 75.0f } });
+        add ("Very Wide", { { "space", 95.0f }, { "center", 40.0f } });
+        add ("Focus Center", { { "center", 75.0f }, { "space", 35.0f } });
+        add ("Subtle", { { "space", 60.0f }, { "mix", 50.0f } });
+    }
+    else if (type == "verbity")
+    {
+        add ("Room", { { "bigness", 15.0f }, { "longness", 0.0f }, { "darkness", 30.0f }, { "wetness", 20.0f } });
+        add ("Hall", { { "bigness", 60.0f }, { "longness", 40.0f }, { "darkness", 30.0f }, { "wetness", 30.0f } });
+        add ("Dark Chamber", { { "bigness", 40.0f }, { "longness", 30.0f }, { "darkness", 80.0f }, { "wetness", 30.0f } });
+        add ("Endless", { { "bigness", 100.0f }, { "longness", 90.0f }, { "darkness", 40.0f }, { "wetness", 45.0f } });
+    }
+    return presets;
+}
+
+float BuiltInEffects::getPresetValue (const Preset& preset, const EffectParameterSpec& spec)
+{
+    for (const auto& [id, value] : preset.values)
+        if (id == spec.id)
+            return value;
+    return spec.defaultValue;
+}
+
+int BuiltInEffects::findPreset (const juce::ValueTree& effect)
+{
+    const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+    const auto specs = getParameters (type);
+    const auto presets = getPresets (type);
+    for (int p = 0; p < (int) presets.size(); ++p)
+    {
+        bool matches = true;
+        for (const auto& spec : specs)
+        {
+            const float value = effect.getProperty (spec.id, spec.defaultValue);
+            matches &= std::abs (value - getPresetValue (presets[(size_t) p], spec)) <= 1.0e-3f * juce::jmax (1.0f, spec.maximum - spec.minimum);
+        }
+        if (matches)
+            return p;
+    }
+    return -1;
 }
 
 juce::String BuiltInEffects::getEqBandName (int band)
@@ -851,7 +1005,7 @@ void TrackAudioEngine::scanPlugins()
     instrumentPlugins = BundledInstruments::descriptions();
     effectPlugins.clear();
    #if SHEPHERD_CA72
-    instrumentPlugins.push_back (CircuitMono::description());
+    instrumentPlugins.push_back (LadderSynth::description());
    #endif
     for (auto* format : formatManager.getFormats())
     {
@@ -2129,7 +2283,13 @@ std::optional<juce::PluginDescription> TrackAudioEngine::descriptionFromXml (con
     {
         juce::PluginDescription description;
         if (description.loadFromXml (*element))
+        {
+           #if SHEPHERD_CA72
+            if (description.pluginFormatName == "Shepherd" && description.fileOrIdentifier == LadderSynth::identifier)
+                return LadderSynth::description();  // (Sessions saved when it was Circuit Mono)
+           #endif
             return description;
+        }
     }
     return {};
 }
@@ -2172,12 +2332,12 @@ std::shared_ptr<PluginSlot> TrackAudioEngine::loadPlugin (const juce::PluginDesc
     if (description.pluginFormatName == "Shepherd" && description.fileOrIdentifier == "shepherd:circuit-mono")
     {
        #if SHEPHERD_CA72
-        auto instance = std::make_unique<CircuitMono>();
+        auto instance = std::make_unique<LadderSynth>();
         // Calibrate the circuit before taking the engine lock to publish it.
         instance->prepareToPlay (sampleRate, blockSize);
         finishLoading (std::move (instance), {});
        #else
-        finishLoading (nullptr, "Circuit Mono is disabled in this build");
+        finishLoading (nullptr, "Ladder Synth is disabled in this build");
        #endif
     }
     else if (BundledInstruments::recognises (description))
@@ -2871,8 +3031,19 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex,
     if (source == "plugin")
     {
         if (auto slot = getInstrumentSlot (trackIndex); slot != nullptr && slot->instance != nullptr)
+        {
+           #if SHEPHERD_CA72
+            if (slot->description.fileOrIdentifier == LadderSynth::identifier)  // Its main controls, not its first ones
+            {
+                for (const auto index : LadderSynth::macroParameters)
+                    if (controllers.size() < limit)
+                        controllers.add ("param:" + juce::String (index));
+                return controllers;
+            }
+           #endif
             for (int i = 0; i < juce::jmin (limit, slot->instance->getParameters().size()); ++i)
                 controllers.add ("param:" + juce::String (i));
+        }
         return controllers;
     }
     if (source == "synth")

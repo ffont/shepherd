@@ -591,3 +591,201 @@ public:
 private:
     float threshold = -18.0f, ratio = 4.0f, makeup = 0.0f, inputLevel = -100.0f;
 };
+
+
+//==============================================================================
+/** The Airwindows effects: a curve that shows what their controls do (an EQ shape, a saturation or compression
+    curve, a decay, the stereo field...), as their pages on the Push, and the level at the effect's input. */
+class AirwindowsVisualization : public FxVisualization
+{
+public:
+    AirwindowsVisualization (juce::Colour accentColour, const juce::String& effectType)
+        : FxVisualization (accentColour), type (effectType) {}
+
+    /** The effects that have this visualization. */
+    static bool handles (const juce::String& effectType)
+    {
+        return juce::StringArray { "tape", "stonefirecomp", "baxandall", "capacitor2", "channel9", "debess",
+                                   "galactic", "pressure5", "srsly2", "verbity" }.contains (effectType);
+    }
+
+    /** A parameter's value (as in the effect's state). */
+    void setParameter (const juce::Identifier& id, float value)
+    {
+        if (! values.contains (id) || std::abs ((float) values[id] - value) > 1.0e-5f)
+        {
+            values.set (id, value);
+            repaint();
+        }
+    }
+    /** RMS level (dBFS) at the input of the effect. */
+    void setInputLevel (float db)
+    {
+        if (std::abs (db - inputLevel) > 0.3f)
+            setValue (inputLevel, db);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawBackground (g);
+        auto plot = plotArea();
+        auto meter = plot.removeFromBottom (6.0f);
+        plot.removeFromBottom (4.0f);
+        const auto colour = curveColour();
+
+        juce::Path response;
+        auto curve = [&] (auto shape)
+        {
+            for (int i = 0; i <= 96; ++i)
+            {
+                const float x = (float) i / 96.0f;
+                const juce::Point<float> p (plot.getX() + x * plot.getWidth(), plot.getBottom() - juce::jlimit (0.0f, 1.0f, shape (x)) * plot.getHeight());
+                i == 0 ? response.startNewSubPath (p) : response.lineTo (p);
+            }
+        };
+        juce::String caption;
+        if (type == "tape")
+        {
+            // Saturation (slam) with the head bump: a low boost
+            const float slam = percent ("slam", 50.0f), bump = percent ("bump", 50.0f);
+            curve ([&] (float x) { return 0.5f + 0.46f * std::tanh ((x * 2.0f - 1.0f) * (0.75f + slam * 2.9f)); });
+            drawAxes (g, plot);
+            caption = "slam " + juce::String (juce::roundToInt (slam * 100.0f)) + "%, bump " + juce::String (juce::roundToInt (bump * 100.0f)) + "%";
+        }
+        else if (type == "stonefirecomp")
+        {
+            // The two bands (stone: lows, fire: highs) split at the range, with their thresholds
+            const float crossover = 0.12f + 0.76f * percent ("range", 50.0f);
+            const float stone = percent ("stoneThreshold", 100.0f), fire = percent ("fireThreshold", 100.0f);
+            const float ratio = percent ("ratio", 100.0f);
+            auto band = [&] (float level, bool low, juce::Colour c)
+            {
+                juce::Path p;
+                const float top = plot.getBottom() - (0.25f + 0.65f * level) * plot.getHeight();
+                const float xSplit = plot.getX() + crossover * plot.getWidth(), blend = plot.getWidth() * 0.06f;
+                if (low)
+                {
+                    p.startNewSubPath (plot.getX(), top);
+                    p.lineTo (xSplit - blend, top);
+                    p.quadraticTo (xSplit + blend, top, xSplit + blend, plot.getBottom());
+                }
+                else
+                {
+                    p.startNewSubPath (xSplit - blend, plot.getBottom());
+                    p.quadraticTo (xSplit - blend, top, xSplit + blend, top);
+                    p.lineTo (plot.getRight(), top);
+                }
+                auto fill = p;
+                fill.lineTo (low ? plot.getX() : plot.getRight(), plot.getBottom());
+                fill.closeSubPath();
+                g.setColour (c.withAlpha (0.12f + 0.3f * ratio));
+                g.fillPath (fill);
+                g.setColour (c);
+                g.strokePath (p, juce::PathStrokeType (1.6f));
+            };
+            const auto stoneColour = effectOn ? juce::Colour (0xff8acbd7) : ShepherdColours::dimText;
+            const auto fireColour = effectOn ? juce::Colour (0xfff49276) : ShepherdColours::dimText;
+            band (stone, true, stoneColour);
+            band (fire, false, fireColour);
+            drawLabel (g, "stone", plot, juce::Justification::topLeft);
+            drawLabel (g, "fire", plot, juce::Justification::topRight);
+        }
+        else if (type == "baxandall")
+        {
+            // Bass and treble shelves (+-15 dB), the output level as a line
+            const float bass = get ("bass", 0.0f) / 30.0f, treble = get ("treble", 0.0f) / 30.0f;
+            drawFrequencyGrid (g);
+            curve ([&] (float x) { return 0.5f + bass / (1.0f + std::exp ((x - 0.25f) * 17.0f)) + treble / (1.0f + std::exp ((0.75f - x) * 17.0f)); });
+            caption = "out " + juce::String (get ("output", 0.0f), 1) + " dB";
+        }
+        else if (type == "capacitor2")
+        {
+            const float low = percent ("highpass", 0.0f), high = percent ("lowpass", 100.0f);
+            drawFrequencyGrid (g);
+            curve ([&] (float x) { return 0.12f + 0.76f / ((1.0f + std::exp ((low - x) * 18.0f)) * (1.0f + std::exp ((x - high) * 18.0f))); });
+        }
+        else if (type == "channel9")
+        {
+            const float drive = percent ("drive", 0.0f);
+            drawAxes (g, plot);
+            curve ([&] (float x) { return 0.5f + 0.46f * std::tanh ((x * 2.0f - 1.0f) * (1.0f + 3.2f * drive)); });
+            static const juce::StringArray consoles { "Neve", "API", "SSL", "Teac", "Mackie" };
+            caption = consoles[juce::jlimit (0, 4, juce::roundToInt (get ("console", 0.0f)))];
+        }
+        else if (type == "debess")
+        {
+            // The notch where the sibilance is reduced
+            const float centre = 0.55f + percent ("sharpness", 50.0f) * 0.28f;
+            const float depth = 0.75f * percent ("depth", 50.0f) * percent ("intensity", 0.0f);
+            drawFrequencyGrid (g);
+            curve ([&] (float x) { const float d = (x - centre) * 9.0f; return 0.76f - depth * std::exp (-d * d); });
+        }
+        else if (type == "pressure5")
+        {
+            // Input level -> output level, flatter above the knee as the pressure grows
+            const float pressure = percent ("pressure", 0.0f);
+            drawAxes (g, plot);
+            curve ([&] (float x) { const float knee = 0.78f - 0.62f * pressure; return 0.06f + 0.88f * (x - pressure * juce::jmax (0.0f, x - knee) * 0.8f); });
+        }
+        else if (type == "srsly2")
+        {
+            // The stereo field: its width (space) and the centre's level
+            const float space = percent ("space", 50.0f), centre = percent ("center", 50.0f);
+            const auto field = plot.withSizeKeepingCentre (plot.getWidth() * (0.14f + space * 0.8f), plot.getHeight() * 0.85f);
+            g.setColour (colour.withAlpha (0.13f));
+            g.fillEllipse (field);
+            g.setColour (colour);
+            g.drawEllipse (field, 1.4f);
+            g.fillRect (juce::Rectangle<float> (2.0f, plot.getHeight() * 0.9f * centre).withCentre (plot.getCentre()));
+            drawLabel (g, "L", plot, juce::Justification::centredLeft);
+            drawLabel (g, "R", plot, juce::Justification::centredRight);
+        }
+        else
+        {
+            // Reverbs (galactic, verbity): the decay of the tail
+            const bool galactic = type == "galactic";
+            const float size = percent ("bigness", galactic ? 100.0f : 25.0f);
+            const float decay = galactic ? percent ("replace", 50.0f) : percent ("longness", 0.0f);
+            const float cycles = galactic ? 9.0f + percent ("detune", 50.0f) * 7.0f : 5.0f;
+            const float wet = galactic ? percent ("mix", 100.0f) : percent ("wetness", 25.0f);
+            curve ([&] (float x) { return 0.11f + (0.3f + 0.6f * wet) * std::exp (-x * (7.2f - 2.8f * size - 2.5f * decay))
+                                              * (0.72f + 0.28f * std::cos (x * cycles * juce::MathConstants<float>::twoPi)); });
+        }
+        if (! response.isEmpty())
+        {
+            auto fill = response;
+            fill.lineTo (plot.getBottomRight());
+            fill.lineTo (plot.getBottomLeft());
+            fill.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.35f), 0.0f, plot.getY(), colour.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
+            g.fillPath (fill);
+            g.setColour (colour);
+            g.strokePath (response, juce::PathStrokeType (1.8f));
+        }
+        if (caption.isNotEmpty())
+            drawLabel (g, caption, plot, juce::Justification::topRight);
+
+        // The input level
+        g.setColour (colour.withAlpha (0.2f));
+        g.fillRoundedRectangle (meter, 2.0f);
+        if (effectOn)
+        {
+            g.setColour (colour);
+            g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * juce::jlimit (0.0f, 1.0f, (inputLevel + 60.0f) / 60.0f)), 2.0f);
+        }
+    }
+
+private:
+    float get (const char* id, float defaultValue) const { return values.contains (id) ? (float) values[id] : defaultValue; }
+    float percent (const char* id, float defaultValue) const { return juce::jlimit (0.0f, 1.0f, get (id, defaultValue) * 0.01f); }
+    void drawAxes (juce::Graphics& g, juce::Rectangle<float> plot) const
+    {
+        g.setColour (gridColour());
+        g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
+        g.drawVerticalLine ((int) plot.getCentreX(), plot.getY(), plot.getBottom());
+    }
+
+    juce::String type;
+    juce::NamedValueSet values;
+    float inputLevel = -100.0f;
+};

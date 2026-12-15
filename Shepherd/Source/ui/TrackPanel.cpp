@@ -792,9 +792,17 @@ void TrackPanel::rebuildCards()
                 // Its parameters, a page of 8 at a time
                 for (const auto& knob : addPluginParameterKnobs (*card, slot, {}, colour))
                     parameterKnobs.push_back (knob);
+                std::function<void()> refreshPresets;
+                if (auto* presets = makePresetBox (*card, {}, slot, {}, refreshPresets))
+                    rows.push_back (presets);
                 parametersButton = makePageBox (*card, slot, {});
                 card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * (parametersButton != nullptr ? 4 : juce::jmin (4, (int) parameterKnobs.size())) + 6);
-                card->refresh = [parameterKnobs, slot] { refreshPluginParameterKnobs (parameterKnobs, *slot); };
+                card->refresh = [parameterKnobs, slot, refreshPresets]
+                {
+                    refreshPluginParameterKnobs (parameterKnobs, *slot);
+                    if (refreshPresets)
+                        refreshPresets();
+                };
             }
         }
         card->layout = [noneButton, deviceButton, pluginButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
@@ -1068,11 +1076,28 @@ void TrackPanel::rebuildCards()
                 };
                 visualization = v;
             }
+            else if (AirwindowsVisualization::handles (type))
+            {
+                auto* v = card->add (std::make_unique<AirwindowsVisualization> (colour, type));
+                refreshVisualization = [this, v, effect, specs, uuid]
+                {
+                    for (const auto& spec : specs)
+                        v->setParameter (spec.id, (float) effect.getProperty (spec.id, spec.defaultValue));
+                    v->setInputLevel (engine.getEffectInputLevel (uuid));
+                };
+                visualization = v;
+            }
         }
+        // Its presets, at the top
+        std::function<void()> refreshPresets;
+        if (auto* presets = makePresetBox (*card, uuid, slot, effect, refreshPresets))
+            rows.insert (rows.begin(), presets);
         if (visualization != nullptr)
             visualization->setEffectOn (! bypassed);
-        card->refresh = [sliders, effect, refreshVisualization, slot, pluginKnobs]
+        card->refresh = [sliders, effect, refreshVisualization, slot, pluginKnobs, refreshPresets]
         {
+            if (refreshPresets)
+                refreshPresets();
             // Values changed elsewhere (the visualization, the stress test...): the sliders follow, unless being dragged
             for (auto* slider : sliders)
             {
@@ -1431,4 +1456,54 @@ void TrackPanel::resized()
 
     viewport.setBounds (b);
     layoutCards();
+}
+
+juce::ComboBox* TrackPanel::makePresetBox (Card& card, const juce::String& effectUuid, std::shared_ptr<PluginSlot> slot,
+                                           const juce::ValueTree& effect, std::function<void()>& refresh)
+{
+    juce::StringArray names;
+    std::function<int()> current;
+    if (effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
+    {
+        for (const auto& preset : BuiltInEffects::getPresets (effect.getProperty (TrackAudioIDs::effectType).toString()))
+            names.add (preset.name);
+        current = [effect] { return BuiltInEffects::findPreset (effect); };
+    }
+    else if (slot != nullptr && slot->instance != nullptr)
+    {
+        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+        const int count = slot->instance->getNumPrograms();
+        for (int i = 0; i < count && count > 1; ++i)
+        {
+            const auto name = slot->instance->getProgramName (i).trim();
+            names.add (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1));
+        }
+        current = [slot]
+        {
+            const juce::ScopedLock lock (ShepherdHelpers::getEngineLock());
+            return slot->instance != nullptr ? slot->instance->getCurrentProgram() : -1;
+        };
+    }
+    if (names.isEmpty())
+        return nullptr;
+    auto* box = card.add (std::make_unique<juce::ComboBox>());
+    box->addItemList (names, 1);
+    box->setTextWhenNothingSelected ("Presets");
+    box->setTooltip ("Presets");
+    box->onChange = [this, box, effectUuid]
+    {
+        if (box->getSelectedId() > 0)
+        {
+            const auto result = engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, track, { effectUuid, juce::String (box->getSelectedId() - 1) });
+            if (! result.isOk() && notify)
+                notify (result.error);
+        }
+    };
+    refresh = [box, current]
+    {
+        if (! box->isPopupActive())
+            box->setSelectedId (current() + 1, juce::dontSendNotification);
+    };
+    refresh();
+    return box;
 }
