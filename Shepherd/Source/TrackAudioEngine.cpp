@@ -10,6 +10,7 @@
 #include "MidiEffects.h"
 #include "BundledInstruments.h"
 #include <new>
+#include <bitset>
 #if SHEPHERD_AIRWINDOWS
 #include "../3rdParty/airwindows/Baxandall.h"
 #include "../3rdParty/airwindows/Capacitor2.h"
