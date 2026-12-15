@@ -429,8 +429,9 @@ private:
         const int slot = tabbed() ? pageSlot[page] : (int) page;
         const int column = slot % columns(), row = slot / columns();
         const int top = headerHeight + (tabbed() ? tabsHeight : 0);
-        const int left = column * getWidth() / columns(), width = getWidth() / columns() - 32;
-        const int x = left + 16 + width * before / total;
+        // The columns share the width, with the same gap (8) between them as between groups
+        const int width = (getWidth() - 32 + 8) / columns(), left = 16 + column * width;
+        const int x = left + width * before / total;
         const int w = width * ((int) groups[group].parameters.size() + 1) / total;
         return { x, top + rowHeight * row, w - 8, rowHeight - 10 };
     }
