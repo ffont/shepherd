@@ -128,8 +128,8 @@ STATE (settings)
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
 - Session recording (`Source/SessionRecorder.h`, owned by `TrackAudioEngine`): armed with `/recording/arm`, it records
-  each time the transport plays (not counting in) until it stops, the mix after the master volume (no metronome or
-  preview) and, with `/recording/setMultitrack`, each track after its gain and pan (not saved if completely silent), to 24-bit stereo WAV files in
+  each time the transport plays (not counting in) until it stops, the mix after the master bus (EQ, volume and limiter:
+  `/session/setMasterEffect`, the SESSION's `masterEffects`; no metronome or preview) and, with `/recording/setMultitrack`, each track after its gain and pan (not saved if completely silent), to 24-bit stereo WAV files in
   `/recording/setFolder` (default `recordings` in the session's folder; both kept in `backendSettings.json`). Writers are
   made ready (hidden temporary files) while armed, so the audio thread starts at the first block; `ThreadedWriter`s
   write to the disk in the background, so memory stays flat. The files get their names when a recording ends

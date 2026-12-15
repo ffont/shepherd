@@ -74,6 +74,7 @@ parameters_data = {
     'masterknobs': (str, "master_knobs"),  # The parameters of the 8 knobs at the top, "|"-separated
     'masterknobssource': (str, "master_knobs_source"),
     'mastergain': (float, "master_gain"),  # Session: dB
+    'mastereffects': (str, "master_effects"),  # Session: JSON, the master EQ and limiter (see Session.master_effect)
     'meter': (int, "meter"),
     'metronomeon': (bool, "metronome_on"),
     'metronomevolume': (float, "metronome_volume"),  # Session: dB
@@ -495,6 +496,7 @@ class Session(BaseShepherdClass):
     fixed_length_recording_bars: int
     fixed_velocity: int
     master_gain: float
+    master_effects: str = ''  # (not in the state until one is set)
     meter: int
     metronome_on: bool
     metronome_volume: float = 0.0  # (not in the state until it is set)
@@ -679,6 +681,17 @@ class Session(BaseShepherdClass):
     def set_master_gain(self, decibels, wait=True):
         """The master volume (dB)."""
         return self._send_msg_to_app('/session/setMasterGain', [decibels], wait=wait)
+
+    def set_master_effect(self, effect, parameter, value, wait=True):
+        """A parameter of the master bus's EQ or limiter, on the tracks' mix: effect 'eq' (its parameters are the
+        track EQ's: 'lowFreq', 'lowGain', 'lowQ', 'mid1Freq'... in Hz, dB) or 'limiter' ('threshold' in dB,
+        'release' in ms); parameter 'on' (0 or 1) turns it on or off (both are off by default)."""
+        return self._send_msg_to_app('/session/setMasterEffect', [effect, parameter, value], wait=wait)
+
+    def master_effect(self, effect, parameter):
+        """The value of a master effect's parameter (None if it was never set: its default)."""
+        values = json.loads(self.master_effects) if self.master_effects else {}
+        return values.get(effect, {}).get(parameter)
 
     def set_record_automation_on_off(self, wait=True):
         """Turns on or off the recording of parameter changes (knobs) as automation in the clips that record."""

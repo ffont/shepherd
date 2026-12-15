@@ -6,8 +6,11 @@
     The mixer (Mixer button), sliding up from the bottom like the track panel:
     a channel strip per track (its colour and name, pan, mute and solo, a
     volume fader and a level meter), a thin Metro column (the metronome's
-    volume, a vertical slider) and the master strip (master volume and the level of the
-    audio output). Tap a track's name to open its panel.
+    volume, a vertical slider) and the master strip: the master EQ's curve and
+    the limiter's threshold (tap them to edit them, MasterEffectsPanel.h), the
+    master volume, the level of the audio output and, next to it, the
+    limiter's gain reduction (orange, from the top). Tap a track's name to open
+    its panel.
 
     The track volumes are the same gains as in the track panel. While the
     mixer is open the knobs set the track volumes.
@@ -94,6 +97,7 @@ class ChannelStrip : public juce::Component
 {
 public:
     ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool showName = true);  // trackIndex -1: the master
+    ~ChannelStrip() override;
 
     std::function<void (int track)> onNameTapped;
     std::pair<float, float> getPeakLevels() const { return levels; }
@@ -115,6 +119,10 @@ private:
     juce::Label dbLabel, panLabel;
     LevelMeter meter;
     std::pair<float, float> levels {};
+    // The master's EQ and limiter, and the limiter's gain reduction (dB) next to the meter
+    std::unique_ptr<class MasterEffectThumbnail> eqThumbnail, limiterThumbnail;
+    float limiterReduction = 0.0f;
+    juce::Rectangle<int> reductionArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
 };

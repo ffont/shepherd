@@ -7,6 +7,7 @@
 */
 
 #include "MixerPanel.h"
+#include "MasterEffectsPanel.h"
 
 namespace
 {
@@ -93,11 +94,15 @@ ChannelStrip::ChannelStrip (TrackAudioEngine& engineToUse, int trackIndex, bool 
     }
     else
     {
-        panLabel.setText ("Output", juce::dontSendNotification);
-        panLabel.setColour (juce::Label::textColourId, ShepherdColours::dimText);
+        eqThumbnail = std::make_unique<MasterEffectThumbnail> (engine, "eq");
+        limiterThumbnail = std::make_unique<MasterEffectThumbnail> (engine, "limiter");
+        addAndMakeVisible (*eqThumbnail);
+        addAndMakeVisible (*limiterThumbnail);
     }
     update();
 }
+
+ChannelStrip::~ChannelStrip() = default;
 
 bool ChannelStrip::isOn (const juce::Identifier& property) const
 {
@@ -123,6 +128,14 @@ void ChannelStrip::update()
     {
         db = engine.getMasterGain();
         levels = engine.getAndResetMasterPeakLevels();
+        eqThumbnail->update();
+        limiterThumbnail->update();
+        const float reduction = engine.getLimiterReductionForDisplay();
+        if (std::abs (reduction - limiterReduction) > 0.05f)
+        {
+            limiterReduction = reduction;
+            repaint (reductionArea);
+        }
     }
     if (! fader.isMouseButtonDown())
         fader.setValue (db, juce::dontSendNotification);
@@ -137,6 +150,15 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.fillRoundedRectangle (bounds, 6.0f);
     g.setColour (colour.withAlpha (0.9f));
     g.fillRoundedRectangle (bounds.withHeight (4.0f), 2.0f);
+    if (track < 0 && ! reductionArea.isEmpty())
+    {
+        // The limiter's gain reduction: 0 to 12 dB from the top
+        const auto area = reductionArea.toFloat();
+        g.setColour (ShepherdColours::black.withAlpha (0.6f));
+        g.fillRect (area);
+        g.setColour (ShepherdColours::orange);
+        g.fillRect (area.withHeight (area.getHeight() * juce::jmin (1.0f, limiterReduction / LimiterVisualization::maxReductionDb)));
+    }
 }
 
 void ChannelStrip::resized()
@@ -149,6 +171,21 @@ void ChannelStrip::resized()
         b.removeFromTop (4);
     }
     auto panArea = b.removeFromTop (juce::jlimit (36, 56, b.getHeight() / 5));
+    if (track < 0)
+    {
+        // The EQ and the limiter where a track has its pan, label and buttons
+        eqThumbnail->setBounds (panArea.withTrimmedBottom (-14));
+        b.removeFromTop (16);
+        limiterThumbnail->setBounds (b.removeFromTop (28));
+        b.removeFromTop (6);  // (as the tracks: their faders line up)
+        dbLabel.setBounds (b.removeFromBottom (18));
+        auto meterArea = b.removeFromRight (juce::jlimit (14, 22, b.getWidth() / 3));
+        meter.setBounds (meterArea.reduced (0, 6));
+        b.removeFromRight (3);
+        reductionArea = b.removeFromRight (5).reduced (0, 6);
+        fader.setBounds (b);
+        return;
+    }
     pan.setBounds (panArea.withSizeKeepingCentre (panArea.getHeight(), panArea.getHeight()));
     panLabel.setBounds (b.removeFromTop (16));
     b.removeFromTop (2);

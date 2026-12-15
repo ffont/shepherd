@@ -58,6 +58,7 @@ juce::String BuiltInEffects::getName (const juce::String& type)
     if (type == "reverb") return "Reverb";
     if (type == "drive") return "Drive";
     if (type == "compressor") return "Compressor";
+    if (type == "limiter") return "Limiter";
     if (type == "tape") return "Tape";
     if (type == "stonefirecomp") return "StoneFire Comp";
     if (type == "baxandall") return "Baxandall";
@@ -75,6 +76,9 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
 {
     if (MidiEffects::isMidiType (type))
         return MidiEffects::getParameters (type);
+    if (type == "limiter")  // The master bus's (not one of the effects a track can add)
+        return { { "threshold", "Threshold", " dB", -24.0f, 0.0f, -1.0f },
+                 { "release", "Release", " ms", 10.0f, 1000.0f, 100.0f, 150.0f } };
     if (type == "filter")
         return { { "mode", "Mode", "", 0.0f, 2.0f, 0.0f, -1.0f, { "LP", "HP", "BP" } },
                  { "cutoff", "Cutoff", " Hz", 20.0f, 20000.0f, 2000.0f, 1000.0f },
@@ -623,6 +627,43 @@ namespace
 
    #endif
 
+    /** The master bus's limiter: the peaks of both channels (linked) are kept under the threshold, with a fast attack
+        (0.5 ms) and the release; what still goes over (the attack) is clipped. gainReduction is the block's largest
+        reduction (dB). */
+    class LimiterEffect : public AudioEffectModule
+    {
+    public:
+        void prepare (double newSampleRate, int) override { sampleRate = newSampleRate; reset(); }
+        void reset() override { envelope = 1.0f; }
+        void process (juce::AudioBuffer<float>& buffer, int numSamples) override
+        {
+            const float threshold = juce::Decibels::decibelsToGain (getParameter (0));
+            const float attack = 1.0f - std::exp (-1.0f / (float) (sampleRate * 0.0005));
+            const float release = 1.0f - std::exp (-1.0f / (float) (sampleRate * juce::jmax (1.0f, getParameter (1)) * 0.001));
+            const int channels = juce::jmin (2, buffer.getNumChannels());
+            float lowest = 1.0f;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                float peak = 0.0f;
+                for (int c = 0; c < channels; ++c)
+                    peak = juce::jmax (peak, std::abs (buffer.getSample (c, i)));
+                const float target = peak > threshold ? threshold / peak : 1.0f;
+                envelope += (target - envelope) * (target < envelope ? attack : release);
+                lowest = juce::jmin (lowest, envelope);
+                for (int c = 0; c < channels; ++c)
+                {
+                    auto* data = buffer.getWritePointer (c);
+                    data[i] = juce::jlimit (-threshold, threshold, data[i] * envelope);
+                }
+            }
+            gainReduction = -juce::Decibels::gainToDecibels (lowest, -60.0f);
+        }
+        float gainReduction = 0.0f;
+    private:
+        double sampleRate = 44100.0;
+        float envelope = 1.0f;
+    };
+
     std::unique_ptr<AudioEffectModule> createBuiltInEffect (const juce::String& type)
     {
         if (MidiEffects::isMidiType (type)) return MidiEffects::create (type);
@@ -749,6 +790,9 @@ struct TrackAudioEngine::TrackRender
 TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDeviceManager& deviceManagerToUse)
     : sequencer (sequencerToUse), deviceManager (deviceManagerToUse)
 {
+    masterEq = createBuiltInEffect ("eq");
+    masterLimiter = std::make_unique<LimiterEffect>();
+    updateMasterEffects();
     juce::addDefaultFormatsToManager (formatManager);
     scanPlugins();
     state = sequencer.getState();
@@ -897,6 +941,10 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     inputCopy.setSize (32, currentBlockSize, false, true, false);
     trackBuffer.setSize (2, currentBlockSize, false, true, false);
     smoothedMasterGain.reset (sampleRate, 0.05);
+    masterGains.assign ((size_t) currentBlockSize, 1.0f);
+    masterExtras.setSize (2, currentBlockSize, false, true, false);
+    masterEq->prepare (sampleRate, currentBlockSize);
+    masterLimiter->prepare (sampleRate, currentBlockSize);
     sessionRecorder.prepare (sampleRate, currentBlockSize);
     for (auto& track : renderTracks)
     {
@@ -1115,13 +1163,34 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             recordTrackInput (*track, *renderTracks[(size_t) track->inputTrack]->tap, { 0, 1 }, 2, numSamples);
     }
 
-    // The session recording: the tracks' mix with the master volume (not the metronome or the preview)
+    // The master bus, on the tracks' mix: EQ, volume and limiter
+    {
+        juce::AudioBuffer<float> mix (buffer.getArrayOfWritePointers(), outputs, startSample, numSamples);
+        if (masterEqOn.load())
+            masterEq->process (mix, numSamples);
+        smoothedMasterGain.setTargetValue (masterGain.load());
+        for (int i = 0; i < numSamples; ++i)
+            masterGains[(size_t) i] = smoothedMasterGain.getNextValue();
+        for (int ch = 0; ch < outputs; ++ch)
+            juce::FloatVectorOperations::multiply (mix.getWritePointer (ch), masterGains.data(), numSamples);
+        if (masterLimiterOn.load())
+        {
+            masterLimiter->process (mix, numSamples);
+            const float reduction = static_cast<LimiterEffect*> (masterLimiter.get())->gainReduction;
+            if (reduction > limiterReduction.load())
+                limiterReduction.store (reduction);
+        }
+    }
+
+    // The session recording: the mix after the master bus (not the metronome or the preview)
     if (recordingSession)
     {
-        sessionRecorder.addMix (buffer, startSample, numSamples, outputs, masterGain.load());
+        sessionRecorder.addMix (buffer, startSample, numSamples, outputs, 1.0f);
         sessionRecorder.endBlock (numSamples);
     }
 
+    // The metronome and the preview, with the master volume (not the EQ or the limiter)
+    masterExtras.clear (0, numSamples);
     // Metronome: a click for each tick of the sequencer's metronome (its MIDI notes; the high one is above 72)
     int position = 0;
     for (const auto metadata : sequencer.getLastSliceMetronomeMidiBuffer())
@@ -1130,11 +1199,11 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
         if (! message.isNoteOn())
             continue;
         const int tickPosition = juce::jlimit (0, numSamples, metadata.samplePosition);
-        metronomeClick.render (buffer, startSample + position, tickPosition - position, outputs, metronomeGain.load());
+        metronomeClick.render (masterExtras, position, tickPosition - position, outputs, metronomeGain.load());
         position = tickPosition;
         metronomeClick.start (message.getNoteNumber() > 72, currentSampleRate);
     }
-    metronomeClick.render (buffer, startSample + position, numSamples - position, outputs, metronomeGain.load());
+    metronomeClick.render (masterExtras, position, numSamples - position, outputs, metronomeGain.load());
 
     // The preview (resampled to the output's rate)
     if (preview != nullptr && previewPlaying.load())
@@ -1154,27 +1223,14 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
             for (int c = 0; c < outputs; ++c)
             {
                 const auto* in = audio.getReadPointer (juce::jmin (c, audio.getNumChannels() - 1));
-                buffer.getWritePointer (c, startSample)[i] += in[index] + fraction * (in[index + 1] - in[index]);
+                masterExtras.getWritePointer (c)[i] += in[index] + fraction * (in[index + 1] - in[index]);
             }
         }
     }
+    for (int ch = 0; ch < outputs; ++ch)
+        juce::FloatVectorOperations::addWithMultiply (buffer.getWritePointer (ch, startSample), masterExtras.getReadPointer (ch), masterGains.data(), numSamples);
 
-    // Master volume and level
-    smoothedMasterGain.setTargetValue (masterGain.load());
-    if (smoothedMasterGain.isSmoothing())
-    {
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const float g = smoothedMasterGain.getNextValue();
-            for (int ch = 0; ch < outputs; ++ch)
-                buffer.getWritePointer (ch, startSample)[i] *= g;
-        }
-    }
-    else
-    {
-        for (int ch = 0; ch < outputs; ++ch)
-            buffer.applyGain (ch, startSample, numSamples, smoothedMasterGain.getTargetValue());
-    }
+    // Master level
     const float masterLeft = buffer.getMagnitude (0, startSample, numSamples);
     const float masterRight = buffer.getMagnitude (outputs > 1 ? 1 : 0, startSample, numSamples);
     if (masterLeft > masterPeakLeft.load()) masterPeakLeft.store (masterLeft);
@@ -2546,6 +2602,7 @@ void TrackAudioEngine::rebuild()
     oldTaps.clear();
     masterGain = juce::Decibels::decibelsToGain (getMasterGain(), -80.0f);
     metronomeGain = juce::Decibels::decibelsToGain (getMetronomeVolume(), -60.0f);
+    updateMasterEffects();
     renderTracksByUuid = std::move (newByUuid);
     pluginSlots = std::move (usedSlots);
     builtInEffects = std::move (usedEffects);
@@ -2748,6 +2805,81 @@ void TrackAudioEngine::setMetronomeVolume (float decibels)
 float TrackAudioEngine::getMetronomeVolume() const
 {
     return sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (ShepherdIDs::metronomeVolume, 0.0f);
+}
+
+namespace
+{
+    bool isMasterEffect (const juce::String& effect) { return effect == "eq" || effect == "limiter"; }
+}
+
+float TrackAudioEngine::getMasterEffectValue (const juce::String& effect, const juce::String& parameter) const
+{
+    const auto json = juce::JSON::parse (sequencer.getState().getChildWithName (ShepherdIDs::SESSION).getProperty (TrackAudioIDs::masterEffects).toString());
+    const auto value = json[juce::Identifier (effect)][juce::Identifier (parameter)];
+    if (! value.isVoid())
+        return (float) value;
+    if (parameter == "on")
+        return 0.0f;
+    for (const auto& spec : BuiltInEffects::getParameters (effect))
+        if (spec.id == parameter)
+            return spec.defaultValue;
+    return 0.0f;
+}
+
+ActionResult TrackAudioEngine::setMasterEffect (const juce::String& effect, const juce::String& parameter, float value)
+{
+    if (! isMasterEffect (effect))
+        return ActionResult::fail ("No master effect " + effect + " (eq or limiter)");
+    const auto specs = BuiltInEffects::getParameters (effect);
+    const auto spec = std::find_if (specs.begin(), specs.end(), [&] (const auto& s) { return s.id == parameter; });
+    if (parameter == "on")
+        value = value > 0.5f ? 1.0f : 0.0f;
+    else if (spec == specs.end())
+        return ActionResult::fail ("No parameter " + parameter + " in the master " + effect);
+    else
+        value = juce::jlimit (spec->minimum, spec->maximum, value);
+    auto session = sequencer.getState().getChildWithName (ShepherdIDs::SESSION);
+    if (! session.isValid())
+        return ActionResult::fail ("No session");
+    auto json = juce::JSON::parse (session.getProperty (TrackAudioIDs::masterEffects).toString());
+    if (! json.isObject())
+        json = new juce::DynamicObject();
+    auto values = json[juce::Identifier (effect)];
+    if (! values.isObject())
+    {
+        values = new juce::DynamicObject();
+        json.getDynamicObject()->setProperty (effect, values);
+    }
+    values.getDynamicObject()->setProperty (parameter, value);
+    session.setProperty (TrackAudioIDs::masterEffects, juce::JSON::toString (json, true), nullptr);
+    updateMasterEffects();
+    return ActionResult::ok();
+}
+
+float TrackAudioEngine::getLimiterReductionForDisplay()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const double elapsed = now - limiterReductionTime;
+    if (elapsed >= 30.0)
+    {
+        limiterReductionTime = now;
+        const float peak = masterLimiterOn.load() ? limiterReduction.exchange (0.0f) : 0.0f;
+        limiterReductionShown = juce::jmax (peak, limiterReductionShown - (float) (elapsed * 0.02));
+    }
+    return limiterReductionShown;
+}
+
+void TrackAudioEngine::updateMasterEffects()
+{
+    // The modules' parameters (atomics) from the session
+    for (const auto& [effect, module] : { std::pair<juce::String, AudioEffectModule*> { "eq", masterEq.get() }, { "limiter", masterLimiter.get() } })
+    {
+        const auto specs = BuiltInEffects::getParameters (effect);
+        for (int i = 0; i < (int) specs.size(); ++i)
+            module->setParameter (i, getMasterEffectValue (effect, specs[(size_t) i].id));
+    }
+    masterEqOn = isMasterEffectOn ("eq");
+    masterLimiterOn = isMasterEffectOn ("limiter");
 }
 
 float TrackAudioEngine::getMasterGain() const

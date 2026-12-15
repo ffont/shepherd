@@ -130,6 +130,7 @@
 #define ACTION_ADDRESS_SESSION_UNDO "/session/undo"          // Result: done (false if there was nothing to undo)
 #define ACTION_ADDRESS_SESSION_REDO "/session/redo"
 #define ACTION_ADDRESS_SESSION_SET_MASTER_GAIN "/session/setMasterGain"  // dB
+#define ACTION_ADDRESS_SESSION_SET_MASTER_EFFECT "/session/setMasterEffect"  // eq or limiter, parameter ("on" or one of its own), value
 
 #define ACTION_ADDRESS_METRONOME "/metronome"
 #define ACTION_ADDRESS_METRONOME_ON "/metronome/on"

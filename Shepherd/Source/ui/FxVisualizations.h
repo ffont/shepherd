@@ -19,6 +19,11 @@
       current input level.
     - Compressor: transfer curve (input level -> output level, with the
       threshold, ratio and makeup gain) and a dot at the current input level.
+    - Limiter (the master bus's): the threshold on a level scale, and the gain
+      reduction as a bar from the right (not when compact).
+
+    Compact (setCompact): smaller, without labels or handles, as in the
+    mixer's master strip.
 
     They only draw: the track panel sets their values from the effect's state
     and the input levels measured by the audio engine. Adapted from the FX
@@ -41,11 +46,12 @@ public:
     explicit FxVisualization (juce::Colour accentColour) : accent (accentColour) { setInterceptsMouseClicks (false, false); }
 
     void setEffectOn (bool on) { if (on != effectOn) { effectOn = on; repaint(); } }
+    void setCompact (bool shouldBeCompact) { compact = shouldBeCompact; repaint(); }
 
 protected:
     juce::Colour curveColour() const { return effectOn ? accent : ShepherdColours::dimText; }
     juce::Colour gridColour() const { return ShepherdColours::control.withAlpha (0.7f); }
-    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (6.0f, 6.0f); }
+    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (compact ? 3.0f : 6.0f); }
 
     void drawBackground (juce::Graphics& g) const
     {
@@ -55,6 +61,8 @@ protected:
 
     void drawLabel (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, juce::Justification justification) const
     {
+        if (compact)
+            return;
         g.setColour (ShepherdColours::dimText.withAlpha (0.85f));
         g.setFont (juce::Font (juce::FontOptions (10.0f)));
         g.drawText (text, area, justification, false);
@@ -96,7 +104,7 @@ protected:
     }
 
     juce::Colour accent;
-    bool effectOn = true;
+    bool effectOn = true, compact = false;
 };
 
 
@@ -233,7 +241,7 @@ public:
         g.strokePath (curve, juce::PathStrokeType (2.0f));
 
         // Handles (numbered)
-        for (int b = 0; b < (int) bands.size(); ++b)
+        for (int b = 0; b < (int) bands.size() && ! compact; ++b)
         {
             const auto area = juce::Rectangle<float> (handleSize, handleSize).withCentre (handlePosition (b));
             g.setColour (b == selectedBand ? ShepherdColours::white : curveColour());
@@ -311,12 +319,14 @@ private:
     float yFor (float db) const
     {
         const auto plot = plotArea();
-        return juce::jmap (juce::jlimit (-maxGainDb - 2.0f, maxGainDb + 2.0f, db), -maxGainDb, maxGainDb, plot.getBottom() - 8.0f, plot.getY() + 8.0f);
+        const float margin = compact ? 1.0f : 8.0f;
+        return juce::jmap (juce::jlimit (-maxGainDb - 2.0f, maxGainDb + 2.0f, db), -maxGainDb, maxGainDb, plot.getBottom() - margin, plot.getY() + margin);
     }
     float gainFor (float y) const
     {
         const auto plot = plotArea();
-        return juce::jmap (y, plot.getBottom() - 8.0f, plot.getY() + 8.0f, -maxGainDb, maxGainDb);
+        const float margin = compact ? 1.0f : 8.0f;
+        return juce::jmap (y, plot.getBottom() - margin, plot.getY() + margin, -maxGainDb, maxGainDb);
     }
     juce::Point<float> handlePosition (int b) const
     {
@@ -590,6 +600,59 @@ public:
 
 private:
     float threshold = -18.0f, ratio = 4.0f, makeup = 0.0f, inputLevel = -100.0f;
+};
+
+
+//==============================================================================
+class LimiterVisualization : public FxVisualization
+{
+public:
+    using FxVisualization::FxVisualization;
+
+    static constexpr float minDb = -24.0f, maxReductionDb = 12.0f;
+
+    void setThreshold (float db) { setValue (threshold, db); }
+    /** The gain reduction (dB, 0 or more). */
+    void setReduction (float db)
+    {
+        if (std::abs (db - reduction) > 0.05f)
+            setValue (reduction, db);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawBackground (g);
+        const auto plot = plotArea();
+        // The level scale (minDb to 0 dB) with the threshold, and the part over it
+        const float x = juce::jmap (threshold, minDb, 0.0f, plot.getX(), plot.getRight());
+        auto bar = compact ? plot.withTrimmedTop (plot.getHeight() * 0.5f) : plot.withTrimmedTop (plot.getHeight() - 16.0f);
+        g.setColour (gridColour());
+        g.fillRoundedRectangle (bar, 2.0f);
+        g.setColour (curveColour().withAlpha (0.5f));
+        g.fillRoundedRectangle (bar.withLeft (x), 2.0f);
+        g.setColour (curveColour());
+        g.fillRect (juce::Rectangle<float> (x - 1.0f, bar.getY() - 2.0f, 2.0f, bar.getHeight() + 2.0f));
+        // The gain reduction, from the right of the area above the scale
+        auto above = plot.withBottom (bar.getY() - 2.0f);
+        if (effectOn && reduction > 0.05f && ! compact)  // (compact: the mixer shows it next to the meter)
+        {
+            g.setColour (ShepherdColours::orange);
+            const float width = above.getWidth() * juce::jmin (1.0f, reduction / maxReductionDb);
+            g.fillRect (above.withLeft (above.getRight() - width).reduced (0.0f, above.getHeight() * 0.3f));
+        }
+        g.setColour (effectOn ? ShepherdColours::white : ShepherdColours::dimText);
+        g.setFont (juce::Font (juce::FontOptions (compact ? 10.0f : 12.0f)));
+        const auto text = (compact ? "Lim " : "Threshold ") + juce::String (threshold, 1) + " dB";
+        g.drawText (text, above.reduced (2.0f, 0.0f), juce::Justification::centredLeft, false);
+        if (! compact)
+        {
+            drawLabel (g, "Reduction " + juce::String (effectOn ? reduction : 0.0f, 1) + " dB", above.reduced (2.0f, 0.0f), juce::Justification::centredRight);
+            drawLabel (g, juce::String ((int) minDb) + " dB", bar.translated (2.0f, -14.0f), juce::Justification::topLeft);
+        }
+    }
+
+private:
+    float threshold = -1.0f, reduction = 0.0f;
 };
 
 

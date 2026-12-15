@@ -31,6 +31,7 @@ action. Actions marked *long* reply `started` before they finish.
 | `/session/undo` | result `{"done": bool}` (false if there was nothing to undo) | `Session.undo` |
 | `/session/redo` | result `{"done": bool}` | `Session.redo` |
 | `/session/setMasterGain` | dB | `Session.set_master_gain` |
+| `/session/setMasterEffect` | `eq` or `limiter`, parameter (`on`, or the EQ's `lowFreq`, `lowGain`, `lowQ`, `mid1Freq`... or the limiter's `threshold`, `release`), value | `Session.set_master_effect` |
 
 `/settings/new`, `/settings/load` and `/settings/save` are the same as `/session/new`, `/session/load` and
 `/session/save`.

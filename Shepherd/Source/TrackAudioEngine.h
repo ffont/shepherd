@@ -56,6 +56,7 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (masterKnobNames)    // Their names, if renamed ("|"-separated; "": the parameter's)
     DECLARE_TRACK_AUDIO_ID (masterKnobsSource)  // What they started from (see TrackControllers::getSourceSignature)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
+    DECLARE_TRACK_AUDIO_ID (masterEffects)      // The master bus's EQ and limiter (SESSION, JSON: see TrackAudioEngine::setMasterEffect)
     DECLARE_TRACK_AUDIO_ID (preset)             // Built-in effects: the preset chosen last (index)
     DECLARE_TRACK_AUDIO_ID (userPreset)         // The instrument (TRACK_AUDIO) or effect: the user preset chosen last (its name)
     DECLARE_TRACK_AUDIO_ID (presetModified)     // The instrument (TRACK_AUDIO) or effect: a control changed since its preset was chosen
@@ -195,6 +196,15 @@ public:
     void setSolo (int trackIndex, bool shouldBeSoloed);
     void setMasterGain (float decibels);
     float getMasterGain() const;  // dB
+    /** The master bus's effects, on the tracks' mix (not the metronome or the preview): an EQ ("eq", the parameters
+        of the built-in EQ), then the master volume, then a limiter ("limiter": threshold and release). Their
+        parameters, and "on" (0 or 1, off by default), are kept in the session's masterEffects property as JSON
+        ({"eq": {"on": 1, "lowGain": 3, ...}, "limiter": {...}}; missing values are the defaults). */
+    ActionResult setMasterEffect (const juce::String& effect, const juce::String& parameter, float value);
+    float getMasterEffectValue (const juce::String& effect, const juce::String& parameter) const;
+    bool isMasterEffectOn (const juce::String& effect) const { return getMasterEffectValue (effect, "on") > 0.5f; }
+    /** The limiter's gain reduction for the meters (dB, 0 or more; message thread): the peak, falling 20 dB/s. */
+    float getLimiterReductionForDisplay();
     /** The metronome's volume (dB, -60: silent, up to +6; a property of the session, not an undo step). */
     void setMetronomeVolume (float decibels);
     float getMetronomeVolume() const;
@@ -455,6 +465,14 @@ private:
     std::atomic<bool> previewPlaying { false };
 
     // Master bus
+    std::unique_ptr<AudioEffectModule> masterEq, masterLimiter;  // Their parameters set on the message thread (atomics)
+    std::atomic<bool> masterEqOn { false }, masterLimiterOn { false };
+    std::atomic<float> limiterReduction { 0.0f };  // The peak since the display read it
+    float limiterReductionShown = 0.0f;
+    double limiterReductionTime = 0.0;
+    std::vector<float> masterGains;               // The master volume of each sample of the block (smoothed)
+    juce::AudioBuffer<float> masterExtras;        // The metronome and the preview, before the master volume
+    void updateMasterEffects();                   // From the session
     std::atomic<float> masterGain { 1.0f }, metronomeGain { 1.0f };
     juce::SmoothedValue<float> smoothedMasterGain { 1.0f };
     std::atomic<float> masterPeakLeft { 0.0f }, masterPeakRight { 0.0f };

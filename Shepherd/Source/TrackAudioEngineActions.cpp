@@ -130,6 +130,13 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
         setMetronomeVolume (parameters[0].getFloatValue());
         return ActionResult::ok();
     }
+    if (action == ACTION_ADDRESS_SESSION_SET_MASTER_EFFECT)
+    {
+        if (parameters.size() < 3 || ! isNumber (parameters[2]))
+            return ActionResult::fail ("Missing the effect (eq or limiter), the parameter and the value");
+        return setMasterEffect (parameters[0], parameters[1], parameters[2].getFloatValue());
+    }
+
     if (action == ACTION_ADDRESS_SESSION_SET_MASTER_GAIN)
     {
         if (parameters.size() < 1 || ! isNumber (parameters[0]))

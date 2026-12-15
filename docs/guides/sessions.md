@@ -98,7 +98,15 @@ session.set_fix_length_recording_bars(4)   # Clips recorded from empty are 4 bar
 session.set_fixed_velocity(100)            # Notes from the inputs at velocity 100 (-1: their own)
 session.set_record_automation_on_off()     # Record parameter changes into the clips that record
 session.set_master_gain(-3.0)              # The master volume (dB)
+session.set_master_effect('eq', 'on', 1)   # The master EQ (the track EQ's parameters) and limiter, both off at first
+session.set_master_effect('eq', 'lowGain', 3)
+session.set_master_effect('limiter', 'on', 1)
+session.set_master_effect('limiter', 'threshold', -1.0)   # dB; and 'release' (ms)
 ```
+
+The master bus has an EQ (before the master volume) and a limiter (after it), on the tracks' mix (not the
+metronome or the preview). In the mixer, the master strip shows the EQ's curve and the limiter's threshold: tap them
+to edit them. The limiter's gain reduction is the orange bar next to the master meter.
 
 ## Recording the session
 
@@ -121,5 +129,5 @@ state.get_session_recording()
 state.set_session_recording_armed(False)  # Disarming stops a recording too
 ```
 
-The status is `'off'`, `'armed'` or `'recording'`. The mix is recorded after the master volume, without the
+The status is `'off'`, `'armed'` or `'recording'`. The mix is recorded after the master bus (EQ, volume, limiter), without the
 metronome; each track after its gain and pan. The folder and multitrack are kept for the next launches.

@@ -50,6 +50,7 @@ that has never been set may be missing from its node (pyshepherd then has no att
 | `doingCountIn`, `countInPlayheadPositionInBeats` | `doing_count_in`, `count_in_playhead_position_in_beats` | *Playback*: the count in before recording. |
 | `metronomeOn` | `metronome_on` | |
 | `masterGain` | `master_gain` | dB. |
+| `masterEffects` | `master_effects` | The master EQ and limiter, JSON: `{"eq": {"on": 1, "lowGain": 3}, "limiter": {...}}` (missing: the defaults; `Session.master_effect`). |
 | `fixedLengthRecordingBars` | `fixed_length_recording_bars` | 0: clips record until stopped. |
 | `fixedVelocity` | `fixed_velocity` | -1: off. |
 | `recordAutomationEnabled` | `record_automation_enabled` | |
