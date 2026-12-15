@@ -273,6 +273,69 @@ private:
 /** Cancels the press of a button when the touch scrolls what it is in: if the button moves on the screen while it is
     pressed (a viewport or a list scrolled by dragging), it is released without a tap. One global mouse listener for
     all buttons (juce::Button, LedButton, TrackButton); install one for the window. */
+/** A viewport that scrolls as the clip editor does with a wheel or a trackpad: wheelPixels per unit of the delta (a
+    juce::Viewport scrolls 14 single steps per unit, too fast on a trackpad). With only one direction to scroll, both
+    of the wheel's move it. */
+class SmoothViewport : public juce::Viewport
+{
+public:
+    static constexpr float wheelPixels = 200.0f;
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        const bool horizontal = canScrollHorizontally(), vertical = canScrollVertically();
+        if (! horizontal && ! vertical)
+        {
+            juce::Component::mouseWheelMove (e, wheel);  // To the parent
+            return;
+        }
+        auto delta = next (wheel);
+        if (! vertical)
+            delta = { delta.x != 0.0f ? delta.x : delta.y, 0.0f };
+        else if (! horizontal)
+            delta = { 0.0f, delta.y != 0.0f ? delta.y : delta.x };
+        remainder += delta * wheelPixels;
+        const juce::Point<int> pixels ((int) remainder.x, (int) remainder.y);  // Towards zero; the rest adds up
+        remainder -= pixels.toFloat();
+        if (! pixels.isOrigin())
+            setViewPosition (getViewPosition() - pixels);
+    }
+
+private:
+    juce::Point<float> next (const juce::MouseWheelDetails& wheel)
+    {
+       #if JUCE_IOS
+        // iPad trackpads give the gesture's total so far: a new gesture (after a pause, near zero again) or the same one
+        const juce::Point<float> newTotal { wheel.deltaX, wheel.deltaY };
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (now - lastTime > 150.0 && newTotal.getDistanceFrom (total) > newTotal.getDistanceFromOrigin())
+            total = {};
+        lastTime = now;
+        const auto delta = newTotal - total;
+        total = newTotal;
+        return delta;
+       #else
+        return { wheel.deltaX, wheel.deltaY };
+       #endif
+    }
+
+    juce::Point<float> remainder, total;
+    double lastTime = 0.0;
+};
+
+/** A list that scrolls as SmoothViewport does (a juce::ListBox scrolls 14 rows per unit of a wheel's delta): its
+    viewport's step, which the list sets to a row when it is resized, is set again. */
+class SmoothListBox : public juce::ListBox
+{
+public:
+    using juce::ListBox::ListBox;
+    void resized() override
+    {
+        juce::ListBox::resized();
+        getViewport()->setSingleStepSizes (20, juce::roundToInt (SmoothViewport::wheelPixels / 14.0f));  // (14 steps per unit)
+    }
+};
+
 class ScrollTapGuard : private juce::MouseListener
 {
 public:

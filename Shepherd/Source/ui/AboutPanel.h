@@ -230,7 +230,7 @@ private:
 
     juce::TextEditor remoteAddress;
     WrappedText licensesView;
-    juce::Viewport licenses;
+    SmoothViewport licenses;
     juce::Rectangle<int> logoArea, titleArea, developedArea, sourceArea, remoteArea, licensesLabelArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AboutPanel)

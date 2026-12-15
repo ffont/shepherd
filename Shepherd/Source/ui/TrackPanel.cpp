@@ -73,12 +73,14 @@ void FloatingPanel::fitToContent (bool centre)
     // Opened at most at 80% of the window; resized by the user, up to all of it
     const auto maximum = sizedByUser ? limits.withZeroOrigin()
                                      : parent->getLocalBounds().toFloat().getProportion (juce::Rectangle<float> (0.0f, 0.0f, 0.8f, 0.8f)).toNearestInt();
-    if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (content.get()))
-        // Plugin UIs are native views that a viewport does not clip: make them fit (AUv3 views adapt to their size)
-        if (editor->getWidth() > maximum.getWidth() - 12 || editor->getHeight() > maximum.getHeight() - titleHeight - 12)
-            editor->setSize (juce::jmin (editor->getWidth(), maximum.getWidth() - 12), juce::jmin (editor->getHeight(), maximum.getHeight() - titleHeight - 12));
-    const int width = juce::jlimit (200, maximum.getWidth(), content->getWidth() + 12);
-    const int height = juce::jlimit (120, maximum.getHeight(), content->getHeight() + titleHeight + 12);
+    // Plugin UIs are native views that a viewport does not clip, and the bundled instruments' editors lay out at any
+    // size: make them fit (AUv3 views adapt to their size)
+    if (dynamic_cast<juce::AudioProcessorEditor*> (content.get()) != nullptr || dynamic_cast<BundledInstrumentEditor*> (content.get()) != nullptr)
+        if (content->getWidth() > maximum.getWidth() - marginWidth || content->getHeight() > maximum.getHeight() - marginHeight)
+            content->setSize (juce::jmin (content->getWidth(), maximum.getWidth() - marginWidth), juce::jmin (content->getHeight(), maximum.getHeight() - marginHeight));
+    // The content's whole size, without scroll bars (if it fits)
+    const int width = juce::jlimit (200, maximum.getWidth(), content->getWidth() + marginWidth);
+    const int height = juce::jlimit (120, maximum.getHeight(), content->getHeight() + marginHeight);
     if (centre)
         setBounds (juce::Rectangle<int> (width, height).withCentre (limits.getCentre()));
     else
@@ -120,7 +122,7 @@ void FloatingPanel::resizeByUser (int width, int height)
     const auto limits = parent->getLocalBounds().reduced (10);
     width = juce::jlimit (200, juce::jmax (200, limits.getRight() - getX()), width);
     height = juce::jlimit (120, juce::jmax (120, limits.getBottom() - getY()), height);
-    int contentWidth = width - 12, contentHeight = height - titleHeight - 12;
+    int contentWidth = width - marginWidth, contentHeight = height - marginHeight;
     if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (content.get()))
     {
         if (auto* constrainer = editor->getConstrainer())
@@ -175,10 +177,48 @@ public:
     std::function<void()> refresh;  // Called at 30 Hz (values changed elsewhere, levels)
     int width = 200;
     bool dimmed = false;
+    // Collapsed: a narrow bar with the title written sideways, its controls hidden. A tap on the title (on a
+    // collapsed card: anywhere) calls onTitleTap. A button card is a narrow bar too, drawn as a button.
+    bool collapsed = false, button = false;
+    std::function<void()> onTitleTap;
+    static constexpr int collapsedWidth = 36;
+
+    void collapse()
+    {
+        collapsed = true;
+        width = collapsedWidth;
+        for (auto* item : items)
+            item->setVisible (false);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (onTitleTap && e.mouseWasClicked() && (collapsed || button || titleArea.contains (e.getPosition())))
+            onTitleTap();
+    }
 
     void paint (juce::Graphics& g) override
     {
         const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
+        if (collapsed || button)
+        {
+            g.setColour (button ? ShepherdColours::control.withAlpha (isEnabled() ? 1.0f : 0.4f) : ShepherdColours::panel);
+            g.fillRoundedRectangle (bounds, 6.0f);
+            if (! button)
+            {
+                g.setColour (colour.withAlpha (dimmed ? 0.3f : 0.9f));
+                g.fillRoundedRectangle (bounds.withHeight (4.0f), 2.0f);
+            }
+            // The title sideways (read from the bottom), from the top (a button's in the middle)
+            const auto area = bounds.withTrimmedTop (8.0f).reduced (0.0f, 6.0f);
+            juce::Graphics::ScopedSaveState state (g);
+            g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, area.getCentreX(), area.getCentreY()));
+            g.setColour (dimmed || ! isEnabled() ? ShepherdColours::dimText : ShepherdColours::white);
+            g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+            g.drawText (title, juce::Rectangle<float> (area.getHeight(), area.getWidth()).withCentre (area.getCentre()),
+                        button ? juce::Justification::centred : juce::Justification::centredRight, true);
+            return;
+        }
         g.setColour (ShepherdColours::panel);
         g.fillRoundedRectangle (bounds, 6.0f);
         g.setColour (colour.withAlpha (dimmed ? 0.3f : 0.9f));
@@ -186,7 +226,7 @@ public:
         g.setColour (dimmed ? ShepherdColours::dimText : ShepherdColours::white);
         g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
         // The title, left of the header's buttons (cut short if it doesn't fit)
-        auto titleArea = getLocalBounds().reduced (10, 0).withTrimmedTop (8).withHeight (22);
+        titleArea = getLocalBounds().reduced (10, 0).withTrimmedTop (8).withHeight (22);
         for (auto* child : getChildren())
             if (child->isVisible() && child->getY() < titleArea.getBottom() && child->getX() > titleArea.getX() + 20)
                 titleArea.setRight (juce::jmin (titleArea.getRight(), child->getX() - 6));
@@ -195,6 +235,8 @@ public:
 
     void resized() override
     {
+        if (collapsed || button)
+            return;
         auto b = getLocalBounds().reduced (8, 6);
         auto header = b.removeFromTop (26).withTrimmedTop (2);
         b.removeFromTop (4);
@@ -206,6 +248,7 @@ private:
     juce::String title;
     juce::Colour colour;
     juce::OwnedArray<juce::Component> items;
+    juce::Rectangle<int> titleArea;  // Where the title is drawn (a tap there collapses the card)
 };
 
 namespace
@@ -413,7 +456,6 @@ void TrackPanel::rebuildCards()
 {
     structureSignature = getStructureSignature();
     const auto scroll = viewport.getViewPosition();
-    const int effectsScroll = addEffectsViewport != nullptr ? addEffectsViewport->getViewPositionY() : 0;
     retiredCards.clear();
     for (auto* card : cards)
         card->setVisible (false);
@@ -425,6 +467,18 @@ void TrackPanel::rebuildCards()
     const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
     const bool usePlugin = source == "plugin", useAudio = source == "audio", useNone = source == "none";
     juce::Component::SafePointer<TrackPanel> safe (this);
+    // Cards collapse and expand with a tap on their title (remembered by key: the source's by track, the effects' by uuid)
+    auto collapsible = [this] (Card* card, const juce::String& key)
+    {
+        card->onTitleTap = [this, key]
+        {
+            if (! collapsedPanels.erase (key))
+                collapsedPanels.insert (key);
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TrackPanel> (this)] { if (safe != nullptr) safe->rebuildCards(); });
+        };
+        if (collapsedPanels.count (key) > 0)
+            card->collapse();
+    };
 
     // Source ------------------------------------------------------------------------------------------------------
     {
@@ -817,6 +871,7 @@ void TrackPanel::rebuildCards()
                 body.removeFromTop (isLabel ? 0 : 6);
             }
         };
+        collapsible (card, "source:" + trackUuid);
     }
 
     // Effects --------------------------------------------------------------------------------------------------------
@@ -836,8 +891,11 @@ void TrackPanel::rebuildCards()
             slot = engine.getEffectPluginSlot (track, uuid);
             name = slot != nullptr ? slot->description.name : juce::String ("Plugin");
         }
-        int width = type == "plugin" ? 230 : type == "eq" ? 400 : juce::jmax (270, 20 + 84 * (int) specs.size());
-        auto* card = cards.add (new Card (MidiEffects::isMidiType (type) ? "MIDI: " + name.toUpperCase() : name.toUpperCase(), colour, width));
+        const bool midi = MidiEffects::isMidiType (type);
+        // MIDI effects (no visualization): their controls in rows of 2 or 3, so that the card is narrow
+        const int gridColumns = midi ? ((int) specs.size() <= 4 ? 2 : 3) : 0;
+        int width = type == "plugin" ? 230 : type == "eq" ? 400 : midi ? juce::jmax (230, 20 + 84 * gridColumns) : juce::jmax (270, 20 + 84 * (int) specs.size());
+        auto* card = cards.add (new Card (name.toUpperCase(), colour, width));
         card->dimmed = bypassed;
         if (MidiEffects::isMidiType (type))
             midiCards.push_back (card);
@@ -1060,7 +1118,7 @@ void TrackPanel::rebuildCards()
                 refreshPluginParameterKnobs (pluginKnobs, *slot);
         };
         card->refresh();
-        card->layout = [left, right, bypass, remove, controls, rows, visualization, pluginKnobs, pluginPages] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [left, right, bypass, remove, controls, rows, visualization, pluginKnobs, pluginPages, gridColumns] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             remove->setBounds (header.removeFromRight (30));
             header.removeFromRight (4);
@@ -1105,6 +1163,34 @@ void TrackPanel::rebuildCards()
             }
             if (controls.empty())
                 return;
+            if (gridColumns > 0)
+            {
+                // In rows (MIDI effects): rows of menus as tall as they need, rows with knobs share the rest
+                const int gridRows = ((int) controls.size() + gridColumns - 1) / gridColumns;
+                constexpr int menuRowHeight = 54;
+                std::vector<bool> hasKnob ((size_t) gridRows, false);
+                for (int i = 0; i < (int) controls.size(); ++i)
+                    if (dynamic_cast<juce::ComboBox*> (controls[(size_t) i].first) == nullptr)
+                        hasKnob[(size_t) (i / gridColumns)] = true;
+                const int knobRows = (int) std::count (hasKnob.begin(), hasKnob.end(), true);
+                const int knobRowHeight = knobRows > 0 ? juce::jmax (menuRowHeight, (body.getHeight() - menuRowHeight * (gridRows - knobRows)) / knobRows) : 0;
+                std::vector<int> rowY ((size_t) gridRows + 1, body.getY());
+                for (int r = 0; r < gridRows; ++r)
+                    rowY[(size_t) r + 1] = rowY[(size_t) r] + (hasKnob[(size_t) r] ? knobRowHeight : menuRowHeight);
+                const int cellWidth = body.getWidth() / gridColumns;
+                for (int i = 0; i < (int) controls.size(); ++i)
+                {
+                    const int r = i / gridColumns;
+                    auto cell = juce::Rectangle<int> (body.getX() + cellWidth * (i % gridColumns), rowY[(size_t) r], cellWidth, rowY[(size_t) r + 1] - rowY[(size_t) r]).reduced (2, 2);
+                    const auto& [control, label] = controls[(size_t) i];
+                    label->setBounds (cell.removeFromTop (16));
+                    if (dynamic_cast<juce::ComboBox*> (control) != nullptr)
+                        control->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 30)));
+                    else
+                        control->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 100)));
+                }
+                return;
+            }
             const int controlWidth = body.getWidth() / (int) controls.size();
             for (const auto& [control, label] : controls)
             {
@@ -1116,101 +1202,70 @@ void TrackPanel::rebuildCards()
                     control->setBounds (column.removeFromTop (juce::jmin (column.getHeight(), 100)));
             }
         };
+        // A MIDI effect does nothing with an audio source: its controls are disabled (it can still be removed)
+        if (midi && useAudio)
+        {
+            card->dimmed = true;
+            for (auto* child : card->getChildren())
+                if (child != remove)
+                    child->setEnabled (false);
+        }
+        collapsible (card, uuid);
     }
 
     for (int i = 0; i < (int) midiCards.size(); ++i)
         cards.move (cards.indexOf (midiCards[(size_t) i]), i);
 
-    // Add effects ----------------------------------------------------------------------------------------------------
+    // Add effects: "+ Note effect" right of the MIDI effects (left of the source: where a new one goes), and
+    // "+ Audio effect" after the audio effects. They show the effects to choose from.
     {
-        auto* card = cards.add (new Card ("ADD EFFECT", ShepherdColours::grayDark, 170));
-        addEffectsViewport = card->add (std::make_unique<juce::Viewport>());
-        addEffectsViewport->setScrollBarsShown (true, false, true, false);
-        addEffectsViewport->setScrollBarThickness (7);
-        addEffectsViewport->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
-        struct EffectList : juce::Component
+        auto addBar = [this] (const juce::String& title, bool forMidi)
         {
-            LedButton* add (std::unique_ptr<LedButton> button) { return static_cast<LedButton*> (addComponent (button.release())); }
-            juce::Component* add (std::unique_ptr<juce::Label> label) { return addComponent (label.release()); }
-            juce::Component* addComponent (juce::Component* component)
-            {
-                children.add (component);
-                addAndMakeVisible (component);
-                return component;
-            }
-            juce::OwnedArray<juce::Component> children;
+            auto* bar = new Card (title, ShepherdColours::grayDark, Card::collapsedWidth);
+            bar->button = true;
+            bar->onTitleTap = [this, bar, forMidi] { showAddEffectMenu (forMidi, bar); };
+            return bar;
         };
-        auto* list = new EffectList;
-        addEffectsViewport->setViewedComponent (list, true);
-        std::vector<juce::Component*> buttons;  // And the dividers (labels)
-        auto divider = [list, &buttons] (const juce::String& text)
-        {
-            auto label = std::make_unique<juce::Label> (juce::String(), text);
-            label->setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-            label->setColour (juce::Label::textColourId, ShepherdColours::dimText);
-            label->setInterceptsMouseClicks (false, false);
-            buttons.push_back (list->add (std::move (label)));
-        };
-        // The MIDI effects first (they play before the instrument), then the audio effects
-        const std::pair<const char*, juce::StringArray> groups[] { { "MIDI EFFECTS", MidiEffects::getTypes() }, { "AUDIO EFFECTS", BuiltInEffects::getTypes() } };
-        for (const auto& [title, group] : groups)
-        {
-            divider (title);
-            for (const auto& type : group)
-                buttons.push_back (list->add (makeButton (BuiltInEffects::getName (type), [this, type]
-                {
-                    juce::MessageManager::callAsync ([this, safe = juce::Component::SafePointer<TrackPanel> (this), type]
-                    {
-                        if (safe != nullptr)
-                            engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { type });
-                    });
-                })));
-        }
-        auto* pluginButton = list->add (makeButton ("Plugin...", {}));
-        pluginButton->onTap = [this, pluginButton]
-        {
-            juce::PopupMenu menu;
-            menu.setLookAndFeel (lookAndFeel.get());
-            const auto& plugins = engine.getEffectPlugins();
-            if (plugins.empty())
-                menu.addItem ("No effect plugins found", false, false, nullptr);
-            for (const auto& description : plugins)
-            {
-                menu.addItem (pluginLabel (description), [this, safe = juce::Component::SafePointer<TrackPanel> (this), description]
-                {
-                    if (safe != nullptr)
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, { "plugin", description.createIdentifierString() });
-                });
-            }
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pluginButton).withParentComponent (getTopLevelComponent()));
-        };
-        buttons.push_back (pluginButton);
-        card->layout = [view = addEffectsViewport, list, buttons] (juce::Rectangle<int> body, juce::Rectangle<int>)
-        {
-            // Buttons, and the dividers (labels) lower
-            constexpr int height = 36, dividerHeight = 22, gap = 4;
-            auto heightOf = [] (juce::Component* c) { return dynamic_cast<juce::Label*> (c) != nullptr ? dividerHeight : height; };
-            int contentHeight = -gap;
-            for (auto* c : buttons)
-                contentHeight += heightOf (c) + gap;
-            view->setBounds (body);
-            const int width = juce::jmax (0, body.getWidth() - (contentHeight > body.getHeight() ? view->getScrollBarThickness() + 3 : 0));
-            list->setSize (width, contentHeight);
-            view->setSingleStepSizes (0, height + gap);
-            int y = 0;
-            for (auto* c : buttons)
-            {
-                c->setBounds (0, y, width, heightOf (c));
-                y += heightOf (c) + gap;
-            }
-        };
+        auto* noteBar = addBar ("+ NOTE EFFECT", true);
+        noteBar->setEnabled (! useAudio);  // (MIDI effects do nothing before an audio source)
+        cards.insert ((int) midiCards.size(), noteBar);
+        cards.add (addBar ("+ AUDIO EFFECT", false));
     }
 
     for (auto* card : cards)
         cardsHolder.addAndMakeVisible (card);
     layoutCards();
     viewport.setViewPosition (scroll);
-    addEffectsViewport->setViewPosition (0, effectsScroll);
+}
+
+void TrackPanel::showAddEffectMenu (bool midi, juce::Component* target)
+{
+    // The MIDI effects, or the built-in audio effects and the effect plugins
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (lookAndFeel.get());
+    juce::Component::SafePointer<TrackPanel> safe (this);
+    auto add = [this, safe] (juce::StringArray parameters)
+    {
+        juce::MessageManager::callAsync ([this, safe, parameters]
+        {
+            if (safe != nullptr)
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, track, parameters);
+        });
+    };
+    menu.addSectionHeader (midi ? "Add a note (MIDI) effect" : "Add an audio effect");
+    for (const auto& type : midi ? MidiEffects::getTypes() : BuiltInEffects::getTypes())
+        menu.addItem (BuiltInEffects::getName (type), [add, type] { add ({ type }); });
+    if (! midi)
+    {
+        juce::PopupMenu plugins;
+        if (engine.getEffectPlugins().empty())
+            plugins.addItem ("No effect plugins found", false, false, nullptr);
+        for (const auto& description : engine.getEffectPlugins())
+            plugins.addItem (pluginLabel (description), [add, identifier = description.createIdentifierString()] { add ({ "plugin", identifier }); });
+        menu.addSeparator();
+        menu.addSubMenu ("Plugin", plugins);
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
 std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour)

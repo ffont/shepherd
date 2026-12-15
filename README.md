@@ -114,7 +114,7 @@ and wildcard provisioning profiles don't allow: with those, build with `CMAKE_AR
 
 | Option | Default | Adds |
 | --- | --- | --- |
-| `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in Add Effect |
+| `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in + Audio effect |
 | `SHEPHERD_CA72` | `ON` | Ladder Synth in Source → Plugin (requires Rust/Cargo) |
 | `SHEPHERD_PLAITS` | `ON` | Macro Oscillator, Macro Drums and FM Six in Source → Plugin |
 | `SHEPHERD_SOUNDFONT` | `ON` | SoundFont Player in Source → Plugin |
@@ -148,7 +148,8 @@ A few things that help:
 - Long press a scene for its menu: its length (then the next scene plays after it, or the clips
   stop after the last one), move, duplicate, remove. "+ Add
   scene" adds one at the end; drag the scene buttons (or an empty pad), or scroll, to see the others.
-- Tap the selected track's button to open its track panel (instrument, effects, gain).
+- Tap the selected track's button to open its track panel (instrument, effects, gain): "+ Note effect" and "+ Audio
+  effect" add effects, and a tap on a panel's title collapses it.
 - Delete, ×2, Quantize, Rec and Duplicate work while held: hold one and tap a clip (or a scene, for Duplicate).
 - A tap on Rec records in the selected track's clip (another tap stops); Fix len sets the length of new recordings.
   An audio track records an audio input or another track (after its effects): choose it in its track panel.

@@ -55,7 +55,7 @@ private:
     std::vector<Row> rows;
     juce::TextEditor nameEditor;
     LedButton saveButton { "Save" }, closeButton { "Cancel" }, addControlButton { "+ Control" }, addSectionButton { "+ Section" };
-    juce::ListBox list { "Controls", this };
+    SmoothListBox list { "Controls", this };
     juce::Rectangle<int> titleArea, nameLabelArea, headerArea, hintArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DefinitionEditor)

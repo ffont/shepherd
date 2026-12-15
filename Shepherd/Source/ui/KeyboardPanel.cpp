@@ -26,8 +26,8 @@ public:
 
     std::bitset<128> playing;
 
-    // Each touch plays the key where it started; dragging it up gives pressure (polyphonic aftertouch), and with MPE
-    // dragging it left or right bends it
+    // Each touch plays the key where it started; dragging it up gives pressure (polyphonic aftertouch). Dragging it
+    // left or right plays the keys it slides onto (glissando), or with MPE bends its note
     void mouseDown (const juce::MouseEvent& e) override
     {
         const auto noteAndVelocity = getNoteAndVelocityAtPosition (e.position);
@@ -43,6 +43,18 @@ public:
         const auto it = touches.find (e.source.getIndex());
         if (it == touches.end())
             return;
+        if (! owner.mpe)
+        {
+            // Glissando: the key under the finger plays instead
+            const auto under = getNoteAndVelocityAtPosition (e.position);
+            if (under.note >= 0 && under.note != it->second.note)
+            {
+                keyboardState.noteOff (KeyboardPanel::midiChannel, it->second.note, 0.0f);
+                it->second = { under.note, e.position };
+                keyboardState.noteOn (KeyboardPanel::midiChannel, under.note, under.velocity);
+                return;
+            }
+        }
         const auto& touch = it->second;
         // Bend (MPE): to the pitch of the key under the finger (after a few pixels, so that a press doesn't bend)
         const float dx = e.position.x - touch.start.x;
@@ -244,11 +256,30 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (! owner.mpe)
-            return;
         const auto it = touches.find (e.source.getIndex());
         if (it == touches.end())
             return;
+        if (! owner.mpe)
+        {
+            // Glissando: the pad under the finger plays instead
+            const auto area = gridArea();
+            if (! area.contains (e.position))
+                return;
+            const auto size = padSize();
+            const int column = juce::jlimit (0, columns - 1, (int) ((e.position.x - area.getX()) / size.x));
+            const int row = juce::jlimit (0, rows - 1, (int) ((e.position.y - area.getY()) / size.y));
+            const int note = owner.padNote (column, rows - 1 - row);
+            if (! juce::isPositiveAndBelow (note, 128) || note == it->second.note)
+                return;
+            const auto pad = juce::Rectangle<float> (area.getX() + size.x * (float) column, area.getY() + size.y * (float) row, size.x, size.y);
+            if (onNoteOff)
+                onNoteOff (it->second.note);
+            it->second = { note, pad, e.position };
+            if (onNoteOn)
+                onNoteOn (note, juce::jlimit (0.3f, 1.0f, 0.3f + 0.7f * (e.position.y - pad.getY()) / size.y));
+            repaint();
+            return;
+        }
         if (columns == 4)
         {
             sendPadExpression (it->second, e.position);

@@ -80,7 +80,7 @@ private:
     LedButton searchButton { "Search" }, luckyButton { "Just get me a sound" }, addFilterButton { "+ Filter" }, closeButton { "Close" },
               previousButton { "<" }, nextButton { ">" };
     juce::OwnedArray<FilterRow> filters;
-    juce::ListBox list { "Sounds", this };
+    SmoothListBox list { "Sounds", this };
     juce::Rectangle<int> logoArea, titleArea, statusArea, optionsLabels[3];
 
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

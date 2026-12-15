@@ -135,10 +135,10 @@ private:
     Callbacks callbacks;
     std::vector<SessionFile> sessions;
     juce::File shownCurrent;
-    juce::ListBox list { "Sessions", this };
+    SmoothListBox list { "Sessions", this };
     juce::Array<juce::var> devices;  // The definitions (objects)
     DeviceList deviceListModel { *this };
-    juce::ListBox deviceList { "Hardware devices", &deviceListModel };
+    SmoothListBox deviceList { "Hardware devices", &deviceListModel };
     LedButton closeButton { "Close" }, newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." },
               addOutputButton { "+ Output" }, addInputButton { "+ Input" }, bluetoothButton { "Bluetooth" };
     juce::MidiDeviceListConnection midiDeviceListConnection;  // The devices' dots follow the ports connected

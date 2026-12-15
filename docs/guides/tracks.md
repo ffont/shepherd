@@ -158,7 +158,10 @@ delay.remove()
 
 MIDI effects change the track's notes (its clips' and what is played into it) before its instrument or its MIDI
 device. They are added, moved, bypassed and changed as the other effects, and go before the audio effects. What is
-recorded into clips is what was played, not what the effects made of it.
+recorded into clips is what was played, not what the effects made of it. In the desktop track panel, **+ Note
+effect** (left of the source) and **+ Audio effect** (after the effects) add one from a menu; a tap on a card's
+title collapses it to a narrow bar (and expands it again). With an audio source, the MIDI effects do nothing and
+their controls are disabled.
 
 ```python
 arp = track.add_effect('arpeggiator')

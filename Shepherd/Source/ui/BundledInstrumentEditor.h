@@ -317,8 +317,8 @@ public:
                 addAndMakeVisible (tab);
             }
         }
-        const int rows = ((tabbed() ? maxPagesInTab : (int) juce::jmax ((size_t) 1, pages.size())) + columns() - 1) / columns();
-        setSize (columnWidth * columns(), headerHeight + (tabbed() ? tabsHeight : 0) + rowHeight * rows + 16);
+        rows = ((tabbed() ? maxPagesInTab : (int) juce::jmax ((size_t) 1, pages.size())) + columns() - 1) / columns();
+        setSize (columnWidth * columns(), headerHeight + (tabbed() ? tabsHeight : 0) + rowHeight * rows + 16);  // Its size by default
         if (tabbed())
             showTab (0);
         timerCallback();
@@ -397,7 +397,14 @@ private:
         std::unique_ptr<juce::Slider> knob;
         std::unique_ptr<juce::ComboBox> selector;
     };
-    static constexpr int headerHeight = 50, rowHeight = 184, columnWidth = 580, titleHeight = 24;
+    // The default size of a column and a row; at other sizes the columns and rows share the editor (rows at least
+    // minimumRowHeight)
+    static constexpr int headerHeight = 50, rowHeight = 184, columnWidth = 580, titleHeight = 24, minimumRowHeight = 150;
+    int rows = 1;
+    int currentRowHeight() const
+    {
+        return juce::jmax (minimumRowHeight, (getHeight() - headerHeight - (tabbed() ? tabsHeight : 0) - 16) / juce::jmax (1, rows));
+    }
     int columns() const { return tabbed() ? (maxPagesInTab > 1 ? 2 : 1) : pages.size() > 3 ? 2 : 1; }
     static constexpr int tabsHeight = 34;
     bool tabbed() const { return pages.size() > 8; }
@@ -433,7 +440,8 @@ private:
         const int width = (getWidth() - 32 + 8) / columns(), left = 16 + column * width;
         const int x = left + width * before / total;
         const int w = width * ((int) groups[group].parameters.size() + 1) / total;
-        return { x, top + rowHeight * row, w - 8, rowHeight - 10 };
+        const int height = currentRowHeight();
+        return { x, top + height * row, w - 8, height - 10 };
     }
     int graphHeight (size_t page, size_t group) const
     {

@@ -15,6 +15,8 @@
       where the key is touched (stronger towards the bottom), and dragging a
       key up gives pressure (polyphonic aftertouch, also without MPE: half
       the key's length is full pressure). Octave -/+ move it by octaves.
+    - Sliding a finger (or the mouse) across the keys or pads plays the
+      ones it reaches (glissando), without MPE.
     - 4x4 pads: drum pads (as the Push 2 rhythmic mode: 36..51 from the bottom
       left); Octave -/+ move them by banks of 16.
     - Melodic pads: 8 rows of square pads, as many columns as fit (8 to 16) (as the Push 2 melodic mode: rows a fourth apart from

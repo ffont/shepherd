@@ -12,10 +12,14 @@
       definition's sections; see DeviceDefinitions), or an instrument plugin
       (AUv3 / Audio Unit), with a button to show its UI and knobs for its
       parameters, a page of 8 at a time.
-    - The audio effects: built-in ones (filter, EQ, delay, reverb, drive,
-      compressor), each with a visualization (FxVisualizations.h), and effect
-      plugins, which can be bypassed, moved and removed; and buttons to add
-      more. With many effects the row scrolls.
+    - The MIDI (note) effects first, their controls in rows, then "+ Note
+      effect" (a narrow bar: a menu of them), the source, the audio effects:
+      built-in ones (filter, EQ, delay, reverb, drive, compressor...), each
+      with a visualization (FxVisualizations.h), and effect plugins, and
+      "+ Audio effect". Effects can be bypassed, moved and removed. A tap on
+      a card's title collapses it to a bar with its title sideways (and back),
+      remembered while the app runs. With an audio source, the MIDI effects
+      are disabled. With many effects the row scrolls.
     - The output: the track's strip of the mixer without its name (pan, mute,
       solo, volume fader and level meter), always visible on the right.
 
@@ -61,6 +65,8 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override;
 
     static constexpr int titleHeight = 34;
+    // Around the content: the borders, and the title bar and the resize corner's strip (see resized)
+    static constexpr int marginWidth = 12, marginHeight = titleHeight + 12 + 16;
 
 private:
     class ResizeCorner;
@@ -70,7 +76,7 @@ private:
     juce::String title;
     std::shared_ptr<PluginSlot> slot;  // Keeps the plugin alive while its UI is shown (declared before the content)
     std::unique_ptr<juce::Component> content;
-    juce::Viewport viewport;
+    SmoothViewport viewport;
     LedButton closeButton { "Close" };
     std::unique_ptr<juce::Component> resizeCorner;
     juce::ComponentDragger dragger;
@@ -102,6 +108,10 @@ private:
     class Card;
 
     void rebuildCards();
+    /** The effects that can be added (MIDI or audio), as a menu next to the target. */
+    void showAddEffectMenu (bool midi, juce::Component* target);
+    /** The cards collapsed (see rebuildCards), while the app runs. */
+    static inline std::set<juce::String> collapsedPanels;
     juce::String getStructureSignature() const;
     void sliderValueChanged (juce::Slider* slider) override;
     void layoutCards();
@@ -131,8 +141,7 @@ private:
     std::map<juce::String, int> eqSelectedBands;  // The band shown by each EQ card (by effect uuid)
 
     LedButton closeButton { "Close" };
-    juce::Viewport viewport;
-    juce::Viewport* addEffectsViewport = nullptr;  // Owned by the Add Effect card.
+    SmoothViewport viewport;
     juce::Component cardsHolder;
     juce::OwnedArray<Card> cards;
     juce::OwnedArray<Card> retiredCards;  // Replaced cards, hidden until the next rebuild (deleting the component
