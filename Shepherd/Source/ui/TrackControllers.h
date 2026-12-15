@@ -5,7 +5,7 @@
 
     The parameters of a track by their controller strings: the ones of
     TrackAudioEngine (see parameterChangedByUser: "param:<index>",
-    "fx:<effect uuid>:<index or id>", "synth:<id>") and the MIDI CCs of the
+    "fx:<effect uuid>:<index or id>") and the MIDI CCs of the
     track's external device ("cc:<number>", named by its device definition).
     Used by the 8 knobs at the top (the master knobs: a parameter assigned to
     each) and the track panel (to assign them).

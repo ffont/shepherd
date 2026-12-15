@@ -69,16 +69,21 @@
 #define ACTION_ADDRESS_TRACK_SET_KEYBOARD_LAYOUT "/track/setKeyboardLayout"
 #define ACTION_ADDRESS_TRACK_SET_FIXED_VELOCITY "/track/setFixedVelocity"
 // The track's audio (handled by the audio engine, see TrackAudioEngine::performAction)
-#define ACTION_ADDRESS_TRACK_SET_SOURCE "/track/setSource"                    // none, device, plugin, synth or audio
+#define ACTION_ADDRESS_TRACK_SET_SOURCE "/track/setSource"                    // none, device, plugin or audio
 #define ACTION_ADDRESS_TRACK_SET_INSTRUMENT "/track/setInstrument"            // Plugin identifier; long
 #define ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE "/track/setInstrumentMpe"
 #define ACTION_ADDRESS_TRACK_SET_GAIN "/track/setGain"                        // dB
 #define ACTION_ADDRESS_TRACK_SET_PAN "/track/setPan"                          // -1..1
 #define ACTION_ADDRESS_TRACK_SET_MUTE "/track/setMute"
 #define ACTION_ADDRESS_TRACK_SET_SOLO "/track/setSolo"
-#define ACTION_ADDRESS_TRACK_SET_PARAMETER "/track/setParameter"              // Controller (param:, fx:, synth:), 0..1
+#define ACTION_ADDRESS_TRACK_SET_PARAMETER "/track/setParameter"              // Controller (param:, fx:), 0..1
 #define ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE "/track/setParameterPage"     // Effect uuid ("" for the instrument), page
 #define ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM "/track/setPluginProgram"   // Effect uuid ("" for the instrument), zero-based program
+#define ACTION_ADDRESS_TRACK_LIST_PRESETS "/track/listPresets"            // Effect uuid ("" for the instrument); result: presets (user presets)
+#define ACTION_ADDRESS_TRACK_SAVE_PRESET "/track/savePreset"              // Effect uuid ("" for the instrument), name (replaces one of that name)
+#define ACTION_ADDRESS_TRACK_LOAD_PRESET "/track/loadPreset"              // Effect uuid ("" for the instrument), name
+#define ACTION_ADDRESS_TRACK_RENAME_PRESET "/track/renamePreset"          // Effect uuid ("" for the instrument), name, new name
+#define ACTION_ADDRESS_TRACK_DELETE_PRESET "/track/deletePreset"          // Effect uuid ("" for the instrument), name
 #define ACTION_ADDRESS_TRACK_ADD_EFFECT "/track/addEffect"                    // Type, plugin identifier (plugin); result: effect
 #define ACTION_ADDRESS_TRACK_REMOVE_EFFECT "/track/removeEffect"
 #define ACTION_ADDRESS_TRACK_MOVE_EFFECT "/track/moveEffect"                  // Effect uuid, delta

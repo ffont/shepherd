@@ -422,7 +422,7 @@ void TrackPanel::rebuildCards()
     const auto trackUuid = trackState.getProperty (ShepherdIDs::uuid).toString();
     const auto audio = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
     const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
-    const bool usePlugin = source == "plugin", useTestSynth = source == "synth", useAudio = source == "audio", useNone = source == "none";
+    const bool usePlugin = source == "plugin", useAudio = source == "audio", useNone = source == "none";
     juce::Component::SafePointer<TrackPanel> safe (this);
 
     // Source ------------------------------------------------------------------------------------------------------
@@ -432,7 +432,6 @@ void TrackPanel::rebuildCards()
         juce::Component* parametersButton = nullptr;  // The page selector of the plugin's parameters
         bool deviceControls = false;  // External device: the CC knobs of its definition (on the right)
         juce::Component* sectionBox = nullptr;
-        bool knobsBelow = false;  // Test Synth: its knobs below the rows (the card isn't wider)
         std::vector<std::pair<juce::Component*, juce::Component*>> rowButtons;  // A button at the right of a row (MPE)
         auto makeMpeButton = [&] (bool on, std::function<void()> toggle)
         {
@@ -446,25 +445,22 @@ void TrackPanel::rebuildCards()
         auto* pluginButton = card->add (makeButton ("Plugin", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "plugin" }); }));
         auto* audioButton = card->add (makeButton ("Audio", [this] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "audio" }); }));
         noneButton->setLed (useNone ? colour.darker (0.2f) : ShepherdColours::control);
-        deviceButton->setLed (! usePlugin && ! useTestSynth && ! useAudio && ! useNone ? colour.darker (0.2f) : ShepherdColours::control);
-        pluginButton->setLed (usePlugin || useTestSynth ? colour.darker (0.2f) : ShepherdColours::control);  // (the test synth is one of its choices)
+        deviceButton->setLed (! usePlugin && ! useAudio && ! useNone ? colour.darker (0.2f) : ShepherdColours::control);
+        pluginButton->setLed (usePlugin ? colour.darker (0.2f) : ShepherdColours::control);
         audioButton->setLed (useAudio ? colour.darker (0.2f) : ShepherdColours::control);
         std::vector<juce::Component*> rows;
-        // The instrument: the test synth (built in, first) or a plugin
-        auto addInstrumentChoice = [this, card, &rows, &audio, useTestSynth]
+        // The instrument: a bundled one or a plugin
+        auto addInstrumentChoice = [this, card, &rows, &audio]
         {
-            rows.push_back (card->add (makeLabel ("Instrument (the test synth, or an Audio Unit / AUv3)")));
+            rows.push_back (card->add (makeLabel ("Instrument (bundled, or an Audio Unit / AUv3)")));
             auto* plugins = card->add (std::make_unique<juce::ComboBox>());
             const auto& available = engine.getInstrumentPlugins();
             plugins->setTextWhenNothingSelected ("Choose an instrument");
-            plugins->addItem ("Test synth", testSynthItem);
-            if (useTestSynth)
-                plugins->setSelectedId (testSynthItem, juce::dontSendNotification);
             const auto description = audio.getProperty (TrackAudioIDs::pluginDescription).toString();
             for (int i = 0; i < (int) available.size(); ++i)
             {
                 plugins->addItem (pluginLabel (available[(size_t) i]), i + 1);
-                if (! useTestSynth && description.contains (available[(size_t) i].fileOrIdentifier))
+                if (description.contains (available[(size_t) i].fileOrIdentifier))
                     plugins->setSelectedId (i + 1, juce::dontSendNotification);
             }
             plugins->onChange = [this, plugins]
@@ -474,9 +470,7 @@ void TrackPanel::rebuildCards()
                 {
                     if (safe == nullptr)
                         return;
-                    if (id == testSynthItem)
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, track, { "synth" });
-                    else if (juce::isPositiveAndBelow (id - 1, (int) engine.getInstrumentPlugins().size()))
+                    if (juce::isPositiveAndBelow (id - 1, (int) engine.getInstrumentPlugins().size()))
                         engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { engine.getInstrumentPlugins()[(size_t) (id - 1)].createIdentifierString() });
                 });
             };
@@ -485,7 +479,7 @@ void TrackPanel::rebuildCards()
         };
         if (useNone)
         {
-            rows.push_back (card->add (makeLabel ("No source: the track plays nothing. Choose a device, an instrument (a plugin or the test synth) or audio clips", 12.0f)));
+            rows.push_back (card->add (makeLabel ("No source: the track plays nothing. Choose a device, an instrument (bundled or a plugin) or audio clips", 12.0f)));
         }
         else if (useAudio)
         {
@@ -545,49 +539,6 @@ void TrackPanel::rebuildCards()
             mode->setSelectedId (engine.getAudioRecordMode (track) == "overdub" ? 2 : 1, juce::dontSendNotification);
             mode->onChange = [this, mode] { engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE, track, { mode->getSelectedId() == 2 ? "overdub" : "replace" }); };
             rows.push_back (mode);
-        }
-        else if (useTestSynth)
-        {
-            // Oscillator, filter and envelope: its parameters (MPE: a button, as for devices and plugins)
-            addInstrumentChoice();
-            auto* description = card->add (makeLabel ("Oscillator, low-pass filter (pressure opens it), envelope", 12.0f));
-            rows.push_back (description);
-            {
-                const bool mpe = engine.getTestSynthParameter (track, "mpe") > 0.5f;
-                rowButtons.push_back ({ description, makeMpeButton (mpe, [this, mpe]
-                {
-                    engine.setParameterAction (track, "synth:mpe", mpe ? 0.0f : 1.0f);
-                    if (notify)
-                        notify (juce::String ("Test Synth: ") + (mpe ? "standard MIDI" : "MPE"));
-                    rebuildCards();
-                }) });
-            }
-            for (const auto& spec : TestSynthSpec::getParameters())
-            {
-                if (spec.id == "mpe")
-                    continue;
-                auto* slider = card->add (std::make_unique<AssignableSlider>());
-                makeAssignable (*slider, "synth:" + spec.id);
-                slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-                slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-                slider->setColour (juce::Slider::textBoxTextColourId, ShepherdColours::white);
-                slider->setColour (juce::Slider::rotarySliderFillColourId, colour);
-                slider->setColour (juce::Slider::rotarySliderOutlineColourId, ShepherdColours::control);
-                slider->setTextBoxStyle (juce::Slider::TextBoxBelow, true, 76, 16);
-                slider->setRange (spec.minimum, spec.maximum, spec.choices.isEmpty() ? 0.0 : 1.0);
-                if (spec.isSkewed())
-                    slider->setSkewFactorFromMidPoint (spec.centre);
-                slider->textFromValueFunction = [spec] (double value) { return TestSynthSpec::valueText (spec, (float) value); };
-                slider->setDoubleClickReturnValue (true, spec.defaultValue);
-                slider->setValue (engine.getTestSynthParameter (track, spec.id), juce::dontSendNotification);
-                slider->updateText();
-                const auto id = spec.id;
-                slider->onValueChange = [this, slider, id] { engine.setParameterAction (track, "synth:" + id, (float) slider->getValue()); };
-                auto* label = card->add (makeLabel (spec.name + knobSuffix ("synth:" + spec.id), 11.0f));
-                label->setJustificationType (juce::Justification::centred);
-                parameterKnobs.push_back ({ slider, label });
-            }
-            knobsBelow = true;
         }
         else if (! usePlugin)
         {
@@ -793,8 +744,12 @@ void TrackPanel::rebuildCards()
                 for (const auto& knob : addPluginParameterKnobs (*card, slot, {}, colour))
                     parameterKnobs.push_back (knob);
                 std::function<void()> refreshPresets;
-                if (auto* presets = makePresetBox (*card, {}, slot, {}, refreshPresets))
+                if (auto* presets = makePresetBox (*card, {}))
+                {
                     rows.push_back (presets);
+                    refreshPresets = [this, presets] { refreshPresetBox (presets, {}); };
+                    refreshPresets();
+                }
                 parametersButton = makePageBox (*card, slot, {});
                 card->width = 310 + (parameterKnobs.empty() ? 0 : 84 * (parametersButton != nullptr ? 4 : juce::jmin (4, (int) parameterKnobs.size())) + 6);
                 card->refresh = [parameterKnobs, slot, refreshPresets]
@@ -805,7 +760,7 @@ void TrackPanel::rebuildCards()
                 };
             }
         }
-        card->layout = [noneButton, deviceButton, pluginButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, knobsBelow, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
+        card->layout = [noneButton, deviceButton, pluginButton, audioButton, rows, parameterKnobs, parametersButton, deviceControls, sectionBox, rowButtons] (juce::Rectangle<int> body, juce::Rectangle<int> header)
         {
             if (deviceControls)
             {
@@ -823,7 +778,7 @@ void TrackPanel::rebuildCards()
                     parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 90)));
                 }
             }
-            else if (! parameterKnobs.empty() && ! knobsBelow)
+            else if (! parameterKnobs.empty())
             {
                 // The parameters on the right, in up to 4 columns and 2 rows, under their page selector (if they have pages)
                 const int columns = parametersButton != nullptr ? 4 : juce::jmin (4, (int) parameterKnobs.size()), numRows = parameterKnobs.size() > 4 ? 2 : 1;
@@ -859,21 +814,6 @@ void TrackPanel::rebuildCards()
                         button->setBounds (r.removeFromRight (64).reduced (2, 0));
                 row->setBounds (r.reduced (2, 0));
                 body.removeFromTop (isLabel ? 0 : 6);
-            }
-            if (knobsBelow && ! parameterKnobs.empty())
-            {
-                // Rows of up to 4 knobs below the rows
-                body.removeFromTop (4);
-                const int columns = juce::jmin (4, (int) parameterKnobs.size());
-                const int numRows = ((int) parameterKnobs.size() + columns - 1) / columns;
-                const int rowHeight = juce::jmin (110, body.getHeight() / numRows);
-                const int cellWidth = body.getWidth() / columns;
-                for (int i = 0; i < (int) parameterKnobs.size(); ++i)
-                {
-                    auto cell = juce::Rectangle<int> (body.getX() + cellWidth * (i % columns), body.getY() + rowHeight * (i / columns), cellWidth, rowHeight).reduced (2, 1);
-                    parameterKnobs[(size_t) i].second->setBounds (cell.removeFromTop (14));
-                    parameterKnobs[(size_t) i].first->setBounds (cell.removeFromTop (juce::jmin (cell.getHeight(), 96)));
-                }
             }
         };
     }
@@ -1090,8 +1030,12 @@ void TrackPanel::rebuildCards()
         }
         // Its presets, at the top
         std::function<void()> refreshPresets;
-        if (auto* presets = makePresetBox (*card, uuid, slot, effect, refreshPresets))
+        if (auto* presets = makePresetBox (*card, uuid))
+        {
             rows.insert (rows.begin(), presets);
+            refreshPresets = [this, presets, uuid] { refreshPresetBox (presets, uuid); };
+            refreshPresets();
+        }
         if (visualization != nullptr)
             visualization->setEffectOn (! bypassed);
         card->refresh = [sliders, effect, refreshVisualization, slot, pluginKnobs, refreshPresets]
@@ -1458,52 +1402,28 @@ void TrackPanel::resized()
     layoutCards();
 }
 
-juce::ComboBox* TrackPanel::makePresetBox (Card& card, const juce::String& effectUuid, std::shared_ptr<PluginSlot> slot,
-                                           const juce::ValueTree& effect, std::function<void()>& refresh)
+juce::Component* TrackPanel::makePresetBox (Card& card, const juce::String& effectUuid)
 {
-    juce::StringArray names;
-    std::function<int()> current;
-    if (effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
-    {
-        for (const auto& preset : BuiltInEffects::getPresets (effect.getProperty (TrackAudioIDs::effectType).toString()))
-            names.add (preset.name);
-        current = [effect] { return BuiltInEffects::findPreset (effect); };
-    }
-    else if (slot != nullptr && slot->instance != nullptr)
-    {
-        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-        const int count = slot->instance->getNumPrograms();
-        for (int i = 0; i < count && count > 1; ++i)
-        {
-            const auto name = slot->instance->getProgramName (i).trim();
-            names.add (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1));
-        }
-        current = [slot]
-        {
-            const juce::ScopedLock lock (ShepherdHelpers::getEngineLock());
-            return slot->instance != nullptr ? slot->instance->getCurrentProgram() : -1;
-        };
-    }
-    if (names.isEmpty())
+    // The preset chosen (with a "*" once modified); its menu: the factory and user presets, save, rename, delete
+    if (engine.getUserPresetsFolder (track, effectUuid) == juce::File())
         return nullptr;
-    auto* box = card.add (std::make_unique<juce::ComboBox>());
-    box->addItemList (names, 1);
-    box->setTextWhenNothingSelected ("Presets");
-    box->setTooltip ("Presets");
-    box->onChange = [this, box, effectUuid]
+    auto* button = card.add (std::make_unique<juce::TextButton>());
+    button->setTooltip ("Presets");
+    button->onClick = [this, button, effectUuid]
     {
-        if (box->getSelectedId() > 0)
-        {
-            const auto result = engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, track, { effectUuid, juce::String (box->getSelectedId() - 1) });
-            if (! result.isOk() && notify)
-                notify (result.error);
-        }
+        if (showPresetMenu)
+            showPresetMenu (track, effectUuid, button->getScreenBounds());
     };
-    refresh = [box, current]
+    return button;
+}
+
+void TrackPanel::refreshPresetBox (juce::Component* box, const juce::String& effectUuid)
+{
+    if (auto* button = dynamic_cast<juce::TextButton*> (box))
     {
-        if (! box->isPopupActive())
-            box->setSelectedId (current() + 1, juce::dontSendNotification);
-    };
-    refresh();
-    return box;
+        const auto label = engine.getPresetLabel (track, effectUuid);
+        const auto text = (label.isNotEmpty() ? label : juce::String ("Presets")) + juce::String::fromUTF8 ("  \u25be");
+        if (button->getButtonText() != text)
+            button->setButtonText (text);
+    }
 }

@@ -81,7 +81,6 @@ The track's audio settings. It has no uuid: updates name it by its track's.
 | `parameterPage` | `parameter_page` | |
 | `masterKnobs`, `masterKnobNames`, `masterKnobsSource` | `master_knobs`, ... | The 8 knobs' controllers and names, separated by &#124;. |
 | `audioInput`, `audioRecordMode` | `audio_input`, `audio_record_mode` | Audio tracks. |
-| `synth_<id>` | `synth_<id>` | The test synth's parameters (e.g. `synth_cutoff`, in Hz). |
 
 ### AUDIO_EFFECT
 

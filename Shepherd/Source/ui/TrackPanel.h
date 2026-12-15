@@ -19,7 +19,7 @@
     - The output: the track's strip of the mixer without its name (pan, mute,
       solo, volume fader and level meter), always visible on the right.
 
-    The knobs of the parameters (of plugins, effects and the test synth) can be
+    The knobs of the parameters (of plugins and effects) can be
     assigned to the 8 knobs at the top (right click or long press on one).
 
     And a floating panel (for plugin UIs and the audio settings).
@@ -78,7 +78,6 @@ private:
 };
 
 
-static constexpr int testSynthItem = 10000;  // The test synth in the instrument choice (plugins: 1 to n)
 
 class TrackPanel : public BottomSheet,
                    private juce::Slider::Listener
@@ -91,6 +90,7 @@ public:
 
     std::function<void (std::shared_ptr<PluginSlot>, const juce::String& title)> showPluginEditor;
     std::function<void (PluginSlot*)> closePluginEditor;
+    std::function<void (int track, const juce::String& effectUuid, juce::Rectangle<int> screenTarget)> showPresetMenu;
 
     void update() override;
     /** Debug: the master knob menu of a parameter knob (by its order in the panel), as a right click on it. */
@@ -110,8 +110,8 @@ private:
     juce::Component* makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid);
     /** The presets of a built-in effect (effect: its state) or a plugin (slot; effectUuid empty: the instrument), as a
         menu (nullptr if it has none); refresh shows the current one. */
-    juce::ComboBox* makePresetBox (Card& card, const juce::String& effectUuid, std::shared_ptr<PluginSlot> slot,
-                                   const juce::ValueTree& effect, std::function<void()>& refresh);
+    juce::Component* makePresetBox (Card& card, const juce::String& effectUuid);
+    void refreshPresetBox (juce::Component* box, const juce::String& effectUuid);
     /** Parameter knobs can be assigned to the 8 knobs at the top (right click or long press): their menu. */
     void makeAssignable (juce::Slider& slider, const juce::String& controller);
     void showAssignMenu (const juce::String& controller, juce::Component* target);

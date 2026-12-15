@@ -3,7 +3,7 @@
 
     BundledInstrumentEditor.h
 
-    The editor of the bundled instruments (FM Six, Macro Oscillator, Daisy
+    The editor of the bundled instruments (FM Six, Macro Oscillator, Macro
     Drums) and Ladder Synth: their presets, and all their controls, a row per
     page of BundledInstruments::getControlPages (the pages of the Push), in
     groups with a graph (drawControlGraph, which the Push page draws too).
@@ -15,12 +15,13 @@
 
 #include <JuceHeader.h>
 #include "BundledInstruments.h"
+#include "ShepherdWidgets.h"
 
 class BundledInstrumentEditor final : public juce::Component, private juce::Timer
 {
 public:
     using ParameterChange = std::function<void (int, float)>;
-    using ProgramChange = std::function<void (int)>;
+    using ShowPresets = std::function<void (juce::Component& button)>;  // The host's preset menu, at the button
 
     static bool supports (const juce::PluginDescription& description)
     {
@@ -168,13 +169,6 @@ public:
                 });
                 break;
             }
-            case Graph::drum:
-                plot ([&] (float t)
-                {
-                    return 0.5f + 0.43f * std::sin (t * group.cycles * (1.0f + 0.8f * at (p[0], 0.5f)))
-                                       * std::exp (-t * (9.0f - 6.5f * at (p[1], 0.5f)));
-                });
-                break;
             case Graph::none:
             case Graph::fmRouting:
                 break;
@@ -185,30 +179,42 @@ public:
         g.strokePath (curve, juce::PathStrokeType (stroke));
     }
 
+    ~BundledInstrumentEditor() override { setLookAndFeel (nullptr); }
+
     BundledInstrumentEditor (juce::AudioPluginInstance& instrument, const juce::PluginDescription& description,
-                             ParameterChange parameterChange, ProgramChange programChange)
+                             ParameterChange parameterChange, ShowPresets showPresets)
         : processor (instrument), pages (BundledInstruments::getControlPages (description))
     {
-        for (const auto& page : pages)
-            for (const auto& group : page.groups)
+        setLookAndFeel (&lookAndFeel);
+        for (size_t page = 0; page < pages.size(); ++page)
+            for (const auto& group : pages[page].groups)
                 for (const auto index : group.parameters)
                 {
                     auto* parameter = processor.getParameters()[index];
                     auto& control = controls.emplace_back();
                     control.index = index;
+                    control.page = (int) page;
                     const auto accent = juce::Colour (group.colour);
                     auto name = parameter->getName (32);
-                    for (const auto* prefix : { "Kick ", "Snare ", "Hat ", "Osc 2 ", "Filter " })
-                        if (name.startsWith (prefix) && group.name.containsIgnoreCase (juce::String (prefix).trim().substring (0, 3)))
-                            name = name.substring ((int) strlen (prefix));
+                    // Without the group's name ("Osc 1 Range" in OSC 1: "Range")
+                    for (const juce::String prefix : { "Osc 1 ", "Osc 2 ", "Osc 3 ", "Noise ", "Filter ", "LFO " })
+                        if (name.startsWith (prefix) && group.name.startsWithIgnoreCase (prefix.trim()) && name.length() > prefix.length())
+                            name = name.substring (prefix.length());
+                    if (group.name.startsWith ("OPERATOR ") && name.startsWith ("Op " + group.name.getLastCharacters (1) + " "))
+                        name = name.substring (5);
+                    if (name.startsWith ("Pad "))  // (Macro Drums: "Pad 3 Timbre", on pad 3's page)
+                        name = name.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);
                     control.label = std::make_unique<juce::Label> (juce::String(), name);
                     control.label->setJustificationType (juce::Justification::centred);
+                    control.label->setFont (juce::Font (juce::FontOptions (12.5f)));
+                    control.label->setMinimumHorizontalScale (0.7f);
                     control.label->setColour (juce::Label::textColourId, juce::Colour (0xffe2e8ee));
                     addAndMakeVisible (*control.label);
                     const auto steps = parameter->getNumSteps();
                     if (parameter->isDiscrete() && steps > 1 && steps <= 64)
                     {
                         control.selector = std::make_unique<juce::ComboBox>();
+                        control.selector->setJustificationType (juce::Justification::centred);
                         for (int step = 0; step < steps; ++step)
                             control.selector->addItem (parameter->getText ((float) step / (float) (steps - 1), 32), step + 1);
                         control.selector->onChange = [selector = control.selector.get(), index, steps, parameterChange]
@@ -241,44 +247,64 @@ public:
                     }
                 }
 
-        if (processor.getNumPrograms() > 0)
+        // The preset chosen; its menu (factory and user presets) is the host's
+        programs.onClick = [this, showPresets] { if (showPresets) showPresets (programs); };
+        addAndMakeVisible (programs);
+        // A page a row (in two columns, if it has more than 3 pages), or with many pages (Macro Drums' pads), tabs and
+        // the page chosen
+        if (tabbed())
         {
-            for (int i = 0; i < processor.getNumPrograms(); ++i)
-                programs.addItem (processor.getProgramName (i), i + 1);
-            programs.setTextWhenNothingSelected ("Presets");
-            programs.onChange = [this, programChange]
+            for (size_t page = 0; page < pages.size(); ++page)
             {
-                if (programs.getSelectedId() > 0)
-                    programChange (programs.getSelectedId() - 1);
-            };
-            addAndMakeVisible (programs);
+                auto& tab = *tabs.add (new juce::TextButton (juce::String ((int) page + 1)));
+                tab.setClickingTogglesState (false);
+                tab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);  // (Less margin for the text)
+                tab.setColour (juce::TextButton::buttonOnColourId, juce::Colour (pages[page].groups.front().colour));
+                tab.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff101820));
+                tab.onClick = [this, page] { showPage ((int) page); };
+                addAndMakeVisible (tab);
+            }
+            setSize (columnWidth, headerHeight + tabsHeight + rowHeight + 16);
+            showPage (0);
         }
-        // A page a row (in two columns, if it has more than 3 pages)
-        const int rows = ((int) juce::jmax ((size_t) 1, pages.size()) + columns() - 1) / columns();
-        setSize (columnWidth * columns(), headerHeight + rowHeight * rows + 16);
+        else
+        {
+            const int rows = ((int) juce::jmax ((size_t) 1, pages.size()) + columns() - 1) / columns();
+            setSize (columnWidth * columns(), headerHeight + rowHeight * rows + 16);
+        }
         timerCallback();
         startTimerHz (24);
     }
 
     void resized() override
     {
-        programs.setBounds (getLocalBounds().removeFromTop (headerHeight).removeFromRight (228).reduced (14, 17));
+        programs.setBounds (getLocalBounds().removeFromTop (headerHeight).removeFromRight (240).reduced (12, 11));
+        if (tabbed())
+        {
+            auto strip = getLocalBounds().withTrimmedTop (headerHeight).removeFromTop (tabsHeight).reduced (16, 0);
+            for (auto* tab : tabs)
+                tab->setBounds (strip.removeFromLeft (strip.getWidth() / juce::jmax (1, (int) pages.size() - tabs.indexOf (tab))).reduced (1, 4));
+        }
         size_t index = 0;
         for (size_t page = 0; page < pages.size(); ++page)
             for (size_t group = 0; group < pages[page].groups.size(); ++group)
             {
                 const auto& parameters = pages[page].groups[group].parameters;
-                auto row = groupBounds (page, group).reduced (9).withTrimmedTop (30).withTrimmedBottom (graphHeight (page, group));
-                const auto width = row.getWidth() / (int) parameters.size();
+                auto row = groupBounds (page, group).reduced (7).withTrimmedTop (titleHeight).withTrimmedBottom (graphHeight (page, group));
+                // Menus a bit wider than knobs (their text)
+                float weights = 0.0f;
+                for (size_t i = 0; i < parameters.size(); ++i)
+                    weights += controls[index + i].selector != nullptr ? 1.35f : 1.0f;
+                const auto unit = (float) row.getWidth() / weights;
                 for (size_t i = 0; i < parameters.size(); ++i)
                 {
-                    auto column = row.removeFromLeft (width).reduced (2, 0);
                     auto& control = controls[index++];
-                    control.label->setBounds (column.removeFromTop (22));
+                    auto column = row.removeFromLeft (juce::roundToInt (unit * (control.selector != nullptr ? 1.35f : 1.0f))).reduced (2, 0);
+                    control.label->setBounds (column.removeFromTop (18));
                     if (control.knob != nullptr)
-                        control.knob->setBounds (column.withSizeKeepingCentre (juce::jmin (column.getWidth(), 94), juce::jmin (column.getHeight(), 112)));
+                        control.knob->setBounds (column.withSizeKeepingCentre (juce::jmin (column.getWidth(), 84), juce::jmin (column.getHeight(), 100)));
                     else
-                        control.selector->setBounds (column.withSizeKeepingCentre (column.getWidth(), 32));
+                        control.selector->setBounds (column.withSizeKeepingCentre (column.getWidth(), 28));
                 }
             }
     }
@@ -287,11 +313,13 @@ public:
     {
         g.fillAll (juce::Colour (0xff101820));
         g.setColour (juce::Colour (0xfff2f6fa));
-        g.setFont (juce::Font (juce::FontOptions (29.0f, juce::Font::bold)));
-        g.drawText (processor.getName(), 22, 10, getWidth() - 250, 48, juce::Justification::centredLeft);
+        g.setFont (juce::Font (juce::FontOptions (24.0f, juce::Font::bold)));
+        g.drawText (processor.getName(), 18, 6, getWidth() - 260, headerHeight - 8, juce::Justification::centredLeft);
         for (size_t page = 0; page < pages.size(); ++page)
             for (size_t i = 0; i < pages[page].groups.size(); ++i)
             {
+                if (tabbed() && (int) page != shownPage)
+                    continue;
                 const auto& group = pages[page].groups[i];
                 const auto panel = groupBounds (page, i).toFloat();
                 const auto accent = juce::Colour (group.colour);
@@ -301,10 +329,10 @@ public:
                 g.drawRoundedRectangle (panel, 9.0f, 1.0f);
                 g.setColour (accent);
                 g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-                g.drawText (group.name, panel.withHeight (34.0f).reduced (14.0f, 0.0f), juce::Justification::centredLeft);
+                g.drawText (group.name, panel.withHeight ((float) titleHeight + 6.0f).reduced (12.0f, 0.0f), juce::Justification::centredLeft);
                 if (const int height = graphHeight (page, i); height > 0)
                 {
-                    auto area = panel.withTop (panel.getBottom() - (float) height).reduced (13.0f, 9.0f);
+                    auto area = panel.withTop (panel.getBottom() - (float) height).reduced (10.0f, 6.0f);
                     g.setColour (juce::Colour (0xff121c26));
                     g.fillRoundedRectangle (area, 4.0f);
                     drawControlGraph (g, area.reduced (8.0f, 4.0f), accent, group, [this] (int index) { return value (index); });
@@ -315,13 +343,27 @@ public:
 private:
     struct Control
     {
-        int index = 0;
+        int index = 0, page = 0;
         std::unique_ptr<juce::Label> label;
         std::unique_ptr<juce::Slider> knob;
         std::unique_ptr<juce::ComboBox> selector;
     };
-    static constexpr int headerHeight = 64, rowHeight = 230, columnWidth = 740;
-    int columns() const { return pages.size() > 3 ? 2 : 1; }
+    static constexpr int headerHeight = 50, rowHeight = 184, columnWidth = 580, titleHeight = 24;
+    int columns() const { return pages.size() > 3 && ! tabbed() ? 2 : 1; }
+    static constexpr int tabsHeight = 34;
+    bool tabbed() const { return pages.size() > 8; }
+    void showPage (int page)
+    {
+        shownPage = page;
+        for (int i = 0; i < tabs.size(); ++i)
+            tabs[i]->setToggleState (i == page, juce::dontSendNotification);
+        for (auto& control : controls)
+            for (juce::Component* c : { (juce::Component*) control.label.get(), (juce::Component*) control.knob.get(), (juce::Component*) control.selector.get() })
+                if (c != nullptr)
+                    c->setVisible (control.page == page);
+        resized();
+        repaint();
+    }
 
     /** A group's panel: the groups of a page share its row, in proportion to their controls. */
     juce::Rectangle<int> groupBounds (size_t page, size_t group) const
@@ -335,15 +377,16 @@ private:
             if (i < group)
                 before += count;
         }
-        const int column = (int) page % columns(), row = (int) page / columns();
+        const int column = tabbed() ? 0 : (int) page % columns(), row = tabbed() ? 0 : (int) page / columns();
+        const int top = headerHeight + (tabbed() ? tabsHeight : 0);
         const int left = column * getWidth() / columns(), width = getWidth() / columns() - 32;
         const int x = left + 16 + width * before / total;
         const int w = width * ((int) groups[group].parameters.size() + 1) / total;
-        return { x, headerHeight + rowHeight * row, w - 8, rowHeight - 10 };
+        return { x, top + rowHeight * row, w - 8, rowHeight - 10 };
     }
     int graphHeight (size_t page, size_t group) const
     {
-        return pages[page].groups[group].graph == BundledInstruments::ControlGroup::Graph::none ? 0 : 62;
+        return pages[page].groups[group].graph == BundledInstruments::ControlGroup::Graph::none ? 0 : 46;
     }
 
     float value (int index) const { return processor.getParameters()[index]->getValue(); }
@@ -366,8 +409,10 @@ private:
                 control.selector->setSelectedId (id, juce::dontSendNotification);
             }
         }
-        if (programs.isVisible() && ! programs.isPopupActive())
-            programs.setSelectedId (processor.getCurrentProgram() + 1, juce::dontSendNotification);
+        // The preset, with a "*" once a control changed
+        const auto label = presetLabel ? presetLabel() : juce::String();
+        if (const auto text = (label.isNotEmpty() ? label : juce::String ("Presets")) + juce::String::fromUTF8 ("  \u25be"); programs.getButtonText() != text)
+            programs.setButtonText (text);
         if (changed || isMouseOver (true))
             repaint();
     }
@@ -375,5 +420,23 @@ private:
     juce::AudioPluginInstance& processor;
     std::vector<BundledInstruments::ControlPage> pages;
     std::vector<Control> controls;
-    juce::ComboBox programs;
+public:
+    std::function<juce::String()> presetLabel;  // The preset chosen, with " *" if modified (set by the host)
+private:
+    juce::OwnedArray<juce::TextButton> tabs;
+    int shownPage = 0;
+    juce::TextButton programs;
+    /** Smaller text in menus and values, so the controls fit. */
+    struct CompactLookAndFeel : ShepherdLookAndFeel
+    {
+        juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (12.5f)); }
+        juce::Font getPopupMenuFont() override { return juce::Font (juce::FontOptions (14.0f)); }
+        juce::Font getTextButtonFont (juce::TextButton&, int height) override { return juce::Font (juce::FontOptions (juce::jmin (14.0f, (float) height * 0.55f))); }
+        void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+        {
+            label.setBounds (1, 1, box.getWidth() - 20, box.getHeight() - 2);
+            label.setFont (getComboBoxFont (box));
+            label.setMinimumHorizontalScale (0.75f);
+        }
+    } lookAndFeel;
 };

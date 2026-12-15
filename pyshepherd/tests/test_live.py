@@ -322,7 +322,7 @@ def test_last_scene_stops(live):
 
 def test_session_recording(live, tmp_path):
     # Armed, in a temporary folder with multitrack: playing records the mix and each track that makes a sound (a note
-    # on the test synth); stopping saves them, and silent tracks are not saved
+    # on Macro Oscillator); stopping saves them, and silent tracks are not saved
     import wave
     state, session = live.state, live.session
     before = state.get_session_recording()
@@ -335,10 +335,10 @@ def test_session_recording(live, tmp_path):
         if was_playing:
             session.stop()
             live.wait_for(lambda: not session.playing, what='stopped')
-        track.set_source('synth')
+        track.set_instrument('Macro Oscillator')
         clip.set_length(4)  # An empty clip has no length (it wouldn't play)
         clip.add_sequence_note_event(60, 1.0, 0.0, 3.5)
-        live.wait_for(lambda: track.audio.source == 'synth' and len(clip.sequence_events) == 1 and clip.clip_length_in_beats == 4,
+        live.wait_for(lambda: track.audio.source == 'plugin' and len(clip.sequence_events) == 1 and clip.clip_length_in_beats == 4,
                       what='the synth and the note')
         clip.play()
         state.set_session_recording_folder(str(tmp_path))
@@ -481,9 +481,9 @@ def test_track_mixer_and_effects(connected):
         delay.remove()
         reverb.remove()
         assert delay not in track.audio.effects and reverb not in track.audio.effects
-        track.set_source('synth')
-        track.set_parameter('synth:sustain', 0.25)
-        assert float(track.audio.synth_sustain) == pytest.approx(0.25, abs=0.01)
+        track.set_instrument('Macro Oscillator')
+        track.set_parameter('param:1', 0.25)
+        assert track.audio.preset_modified is True
     finally:
         track.set_gain(old_gain)
         track.set_pan(old_pan)

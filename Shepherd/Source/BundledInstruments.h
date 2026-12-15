@@ -4,7 +4,7 @@
 
 namespace BundledInstruments
 {
-    enum class Kind { none, fmSix, macroOscillator, daisyDrums, soundFont };
+    enum class Kind { none, fmSix, macroOscillator, macroDrums, soundFont };
     struct FmRoute { unsigned inputs = 0; bool output = false, feedback = false; };
     std::array<FmRoute, 6> getFmRouting (int algorithm);
     Kind kindOf (const juce::PluginDescription&);
@@ -16,13 +16,12 @@ namespace BundledInstruments
         of up to 8 parameters (a page of knobs on the Push, a row in the editor), in groups with a graph. */
     struct ControlGroup
     {
-        enum class Graph { none, fmRouting, waveform, panelWave, macroWave, filter, envelope, drum };
+        enum class Graph { none, fmRouting, waveform, panelWave, macroWave, filter, envelope };
         juce::String name;
         std::vector<int> parameters;  // Indices of the plugin's parameters
         uint32_t colour = 0xffa7d588;
         Graph graph = Graph::none;
         std::array<int, 4> graphParameters { -1, -1, -1, -1 };  // What the graph shows (see drawControlGraph)
-        float cycles = 20.0f;                                    // Drums: the tone's cycles across the graph
     };
     struct ControlPage
     {

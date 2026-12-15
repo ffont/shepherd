@@ -281,6 +281,8 @@ private:
         float keyboardWidth() const;
         float rowHeight() const;
         int numVisibleRows() const { return juce::jmax (1, (int) std::ceil ((notesHeight() - rulerHeight) / rowHeight())); }
+        int bottomSpaceRows() const { return (int) std::ceil (bottomSpace / rowHeight()); }
+        static constexpr float bottomSpace = 60.0f;  // The note controls' height, and a margin
         static constexpr float rulerHeight = 18.0f;  // The strip at the top: bar numbers and the clip's length handle
 
     private:

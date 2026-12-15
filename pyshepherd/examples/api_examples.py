@@ -86,7 +86,7 @@ def setup_devices(app):
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# 2. A new session: tracks with a hardware synth, the test synth with effects, a plugin, and an audio track
+# 2. A new session: tracks with a hardware synth, a bundled synth with effects, a plugin, and an audio track
 
 def create_session(app):
     # A new session with 5 tracks and 8 scenes. It returns the new Session: objects of the old one are stale now.
@@ -106,12 +106,11 @@ def create_session(app):
     bass.set_output_hardware_device('Minilogue')
     bass.set_keyboard_layout('keys')
 
-    # Track 2: the test synth, a filter, a delay and a reverb
+    # Track 2: Macro Oscillator (a bundled instrument), a filter, a delay and a reverb
     lead.set_name('Lead')
-    lead.set_source('synth')
-    lead.set_parameter('synth:waveform', 2 / 3)    # Saw (values are normalised 0..1: 4 choices, so 2/3 is the third)
-    lead.set_parameter('synth:cutoff', 0.45)
-    lead.set_parameter('synth:release', 0.2)
+    lead.set_instrument('Macro Oscillator')
+    lead.set_parameter('param:1', 0.45)            # Harmonics (values are normalised 0..1)
+    lead.set_parameter('param:2', 0.3)             # Timbre
 
     lpf = lead.add_effect('filter')                 # Each returns the new AudioEffect
     delay = lead.add_effect('delay')
@@ -162,7 +161,7 @@ def create_session(app):
 
     # A parameter swept by hand, many times a second: wait=False sends without waiting for each reply
     for i in range(50):
-        lead.set_parameter('synth:cutoff', 0.2 + i * 0.01, wait=False)
+        lead.set_parameter('param:2', 0.2 + i * 0.01, wait=False)
         time.sleep(0.02)
 
     session.save('API demo')
@@ -191,8 +190,8 @@ def write_clips(app):
     note.set_expression('glide', [(0.0, 0.0), (2.0, 0.0), (2.5, 2.0)])
     lead_clip.set_length(4.0)
 
-    # An automation lane: the test synth's cutoff opens over the clip (times in beats from the clip's start)
-    lane = lead_clip.add_automation_lane('synth:cutoff', [(0.0, 0.2), (4.0, 0.8)])
+    # An automation lane: Macro Oscillator's timbre opens over the clip (times in beats from the clip's start)
+    lane = lead_clip.add_automation_lane('param:2', [(0.0, 0.2), (4.0, 0.8)])
     lane.set_points([(0.0, 0.2), (2.0, 0.9), (4.0, 0.5)])         # Changed later
 
     # Drums with the step sequencer: its view and settings are clip properties

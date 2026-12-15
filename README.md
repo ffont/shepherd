@@ -31,7 +31,8 @@ I can't really provide support for it, but if anyone is trying to reuse it I'll 
 - **Expression**: MPE input and output, per-note pressure, slide and glide curves, and automation lanes (CCs, pitch
   bend, plugin and effect parameters).
 - **Instruments**: external MIDI devices (with definitions of their controls), plugins (Audio Units on macOS, AUv3 on
-  iPad, VST3 on Windows and Linux) and a built-in test synth.
+  iPad, VST3 on Windows and Linux) and bundled instruments (Ladder Synth, FM Six, Macro Oscillator, Macro Drums,
+  SoundFont Player).
 - **Audio tracks**: clips that record and play audio (with time stretching and pitch, optionally following the
   tempo), and sounds from [Freesound](https://freesound.org) (with their tempo).
 - **Effects** per track (filter, EQ, delay, reverb, drive, compressor and plugins), a mixer (with the metronome's volume), and freezing clips to
@@ -114,8 +115,7 @@ and wildcard provisioning profiles don't allow: with those, build with `CMAKE_AR
 | --- | --- | --- |
 | `SHEPHERD_AIRWINDOWS` | `ON` | Ten Airwindows effects in Add Effect |
 | `SHEPHERD_CA72` | `ON` | Ladder Synth in Source → Plugin (requires Rust/Cargo) |
-| `SHEPHERD_PLAITS` | `ON` | Macro Oscillator and FM Six in Source → Plugin |
-| `SHEPHERD_DAISY_DRUMS` | `ON` | Daisy Drums in Source → Plugin |
+| `SHEPHERD_PLAITS` | `ON` | Macro Oscillator, Macro Drums and FM Six in Source → Plugin |
 | `SHEPHERD_SOUNDFONT` | `ON` | SoundFont Player in Source → Plugin |
 | `SHEPHERD_SPECTRAL_STRETCH` | `ON` | Offline Spectral Stretch in the audio clip editor |
 
@@ -134,7 +134,7 @@ in it. Without it, Shepherd builds without Freesound.
 Shepherd keeps its settings in a `Shepherd` folder in your Documents folder (`~/Documents/Shepherd` on macOS), and in
 the app's Documents folder on the iPad (visible in the Files app). Each session is a folder with its name and the audio
 files it uses (frozen clips, audio clips, recordings), in its `sessions` folder (on macOS, anywhere you save it). New sessions have 8 tracks and 8 scenes; without any hardware, tracks can play
-instrument plugins or the test synth.
+the bundled instruments or instrument plugins.
 
 Your MIDI devices are set up in **Setup** (the gear button): each output device is a synth that tracks can play
 (its MIDI port and channel, standard MIDI or MPE, the audio inputs where its sound comes back in), and each input
@@ -268,8 +268,7 @@ its own license:
   for the optional Ladder Synth instrument (not affiliated with or endorsed by Idle Foundry; CA-72 is their trademark).
   Copyright © 2026 Idle Foundry Ltd.
   It uses [libm](Shepherd/3rdParty/ca72/CA72LibmLicense.txt) (MIT).
-- [Mutable Instruments Plaits](https://github.com/pichenettes/eurorack), [stmlib](https://github.com/pichenettes/stmlib), and the [PlaitsVST](https://github.com/masseyis/plaits-vst) desktop DSP wrapper ([MIT](Shepherd/3rdParty/plaits/PlaitsLicense.txt)), for Macro Oscillator.
-- [DaisySP](https://github.com/daisyaudio/DaisySP) ([MIT](Shepherd/3rdParty/daisysp/DaisySPLicense.txt)), for Daisy Drums.
+- [Mutable Instruments Plaits](https://github.com/pichenettes/eurorack), [stmlib](https://github.com/pichenettes/stmlib), and the [PlaitsVST](https://github.com/masseyis/plaits-vst) desktop DSP wrapper ([MIT](Shepherd/3rdParty/plaits/PlaitsLicense.txt)), for Macro Oscillator, Macro Drums and FM Six.
 - [TinySoundFont](https://github.com/schellingb/TinySoundFont) ([MIT](Shepherd/3rdParty/tinysoundfont/TinySoundFontLicense.txt)), for SoundFont Player.
 - [Synthux Academy pstretch](https://github.com/shakfu/sk-engines/tree/main/src/engine/pstretch) ([MIT](Shepherd/3rdParty/pstretch/SpectralStretchLicense.txt)), the FFT used by Spectral Stretch.
 - [Airwindows](https://github.com/airwindows/airwindows) ([MIT license](Shepherd/3rdParty/airwindows/AirwindowsLicense.txt)), for the built-in Airwindows effects. Copyright (c) 2018 Chris Johnson.

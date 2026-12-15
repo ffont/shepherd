@@ -97,6 +97,9 @@ parameters_data = {
     'playheadpositioninbeats': (float, "playhead_position_in_beats"),
     'playing': (bool, "playing"),
     'points': (str, "points"),  # Automation lane curve: "time:value time:value ..." (beats from the clip start)
+    'preset': (int, "preset"),  # Built-in effects: the preset chosen last
+    'userpreset': (str, "user_preset"),  # Instrument (TRACK_AUDIO) or effect: the user preset chosen last (its name)
+    'presetmodified': (bool, "preset_modified"),  # Instrument (TRACK_AUDIO) or effect: a control changed since its preset was chosen
     'pressure': (str, "pressure"),  # Note expression curve (0.0-1.0)
     'recordautomationenabled': (bool, "record_automation_enabled"),
     'recording': (bool, "recording"),
@@ -110,7 +113,7 @@ parameters_data = {
     'shortname': (str, "short_name"),
     'slide': (str, "slide"),  # Note expression curve (0.0-1.0, 0.5 neutral)
     'solo': (bool, "solo"),
-    'source': (str, "source"),  # Track audio: "none", "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    'source': (str, "source"),  # Track audio: "none", "device", "plugin" or "audio" (audio clips)
     'stepbasenote': (int, "step_base_note"),
     'steps': (int, "steps"),  # A row's length (STEP_ROW_LENGTH)
     'stepdrumnames': (str, "step_drum_names"),
@@ -135,7 +138,7 @@ def get_attr_type(attr_raw_name):
 
 def modified_prop_name(attr_raw_name):
     """The Python name of a property of the backend's state: the one in parameters_data, or, for a property it
-    doesn't list (e.g. the parameters of the test synth, "synth_<id>", or properties newer than this file), the name
+    doesn't list (e.g. properties newer than this file), the name
     in snake_case ("audioGain" -> "audio_gain")."""
     known = parameters_data.get(attr_raw_name.lower())
     if known is not None:
@@ -746,8 +749,8 @@ class Track(BaseShepherdClass):
         return self._send_msg_to_app(address, [self.uuid] + list(values), wait=wait)
 
     def set_source(self, source, wait=True):
-        """What the track plays: 'none', 'device' (its MIDI output device), 'plugin' (its instrument plugin), 'synth'
-        (the test synth) or 'audio' (audio clips). Waits for the plugin to load with 'plugin'."""
+        """What the track plays: 'none', 'device' (its MIDI output device), 'plugin' (its bundled instrument or
+        plugin) or 'audio' (audio clips). Waits for the plugin to load with 'plugin'."""
         return self._track_action('/track/setSource', [source], wait=wait)
 
     def set_instrument(self, plugin, wait=True):
@@ -777,7 +780,7 @@ class Track(BaseShepherdClass):
 
     def set_parameter(self, controller, value, wait=True):
         """Sets a parameter (value 0..1; recorded as automation if a clip of the track records). controller:
-        'param:<index>' (the instrument plugin), 'synth:<id>' (the test synth, e.g. 'synth:cutoff'),
+        'param:<index>' (the instrument, e.g. 'param:1'),
         'fx:<effect uuid>:<index or id>' (see AudioEffect.set_parameter) or 'cc:<n>' (the track's device)."""
         return self._track_action('/track/setParameter', [controller, value], wait=wait)
 
@@ -788,6 +791,27 @@ class Track(BaseShepherdClass):
     def set_plugin_program(self, program, wait=True):
         """Load an instrument preset (a plugin program or a bundled instrument's preset) by its zero-based index."""
         return self._track_action('/track/setPluginProgram', ['', program], wait=wait)
+
+    def list_presets(self, timeout=None) -> List[str]:
+        """The user presets of the instrument (saved in Shepherd's data folder, for every session)."""
+        result = self._send_msg_to_app('/track/listPresets', [self.uuid, ''], wait=True, timeout=timeout)
+        return result.get('presets', []) if result else []
+
+    def save_preset(self, name, wait=True):
+        """Saves the instrument's settings as a user preset (replacing one of that name)."""
+        return self._send_msg_to_app('/track/savePreset', [self.uuid, ''] + [name], wait=wait)
+
+    def load_preset(self, name, wait=True):
+        """Loads a user preset into the instrument."""
+        return self._send_msg_to_app('/track/loadPreset', [self.uuid, ''] + [name], wait=wait)
+
+    def rename_preset(self, name, new_name, wait=True):
+        """Renames a user preset of the instrument."""
+        return self._send_msg_to_app('/track/renamePreset', [self.uuid, ''] + [name, new_name], wait=wait)
+
+    def delete_preset(self, name, wait=True):
+        """Deletes a user preset of the instrument."""
+        return self._send_msg_to_app('/track/deletePreset', [self.uuid, ''] + [name], wait=wait)
 
 
     def add_effect(self, effect_type, plugin=None, wait=True, plugin_identifier=None) -> Optional[AudioEffect]:
@@ -1119,7 +1143,7 @@ class Clip(BaseShepherdClass):
 
     def add_automation_lane(self, controller, points, wait=True) -> Optional[SequenceEvent]:
         """Adds an automation lane of a controller ('cc<n>', 'pitchBend', 'channelPressure', or a parameter of the
-        track, e.g. 'synth:cutoff') with its points [(beats from the clip's start, value), ...]; returns it."""
+        track, e.g. 'param:1') with its points [(beats from the clip's start, value), ...]; returns it."""
         result = self.edit_sequence({
             'action': 'addEvent',
             'eventData': {'type': 2, 'timestamp': 0.0, 'controller': controller, 'points': _curve_text(points)},
@@ -1322,8 +1346,7 @@ class SequenceEvent(BaseShepherdClass):
 
 class TrackAudio(BaseShepherdClass):
     """The audio settings of a track (TRACK_AUDIO in the backend's state): its instrument (source), gain, pan,
-    mute and solo, the parameters of the 8 knobs at the top and its effects. The parameters of the test synth are
-    properties named synth_<id> (e.g. synth_attack). It has no uuid of its own: it is found by its track's."""
+    mute and solo, the parameters of the 8 knobs at the top and its effects. It has no uuid of its own: it is found by its track's."""
     effects: List[AudioEffect] = []
 
     audio_input: str
@@ -1334,6 +1357,8 @@ class TrackAudio(BaseShepherdClass):
     master_knobs: str
     master_knobs_source: str
     mute: bool
+    preset_modified: bool
+    user_preset: str
     pan: float
     parameter_page: int
     plugin_description: str
@@ -1374,6 +1399,9 @@ class AudioEffect(BaseShepherdClass):
     parameter_page: int
     plugin_description: str
     plugin_state: str
+    preset: int
+    preset_modified: bool
+    user_preset: str
 
     @property
     def track_audio(self) -> TrackAudio:
@@ -1411,6 +1439,27 @@ class AudioEffect(BaseShepherdClass):
     def set_plugin_program(self, program, wait=True):
         """Load an effect preset (a plugin program or a built-in effect's preset) by its zero-based index."""
         return self._send_msg_to_app('/track/setPluginProgram', [self.track.uuid, self.uuid, program], wait=wait)
+
+    def list_presets(self, timeout=None) -> List[str]:
+        """The user presets of the effect (saved in Shepherd's data folder, for every session)."""
+        result = self._send_msg_to_app('/track/listPresets', [self.track.uuid, self.uuid], wait=True, timeout=timeout)
+        return result.get('presets', []) if result else []
+
+    def save_preset(self, name, wait=True):
+        """Saves the effect's settings as a user preset (replacing one of that name)."""
+        return self._send_msg_to_app('/track/savePreset', [self.track.uuid, self.uuid] + [name], wait=wait)
+
+    def load_preset(self, name, wait=True):
+        """Loads a user preset into the effect."""
+        return self._send_msg_to_app('/track/loadPreset', [self.track.uuid, self.uuid] + [name], wait=wait)
+
+    def rename_preset(self, name, new_name, wait=True):
+        """Renames a user preset of the effect."""
+        return self._send_msg_to_app('/track/renamePreset', [self.track.uuid, self.uuid] + [name, new_name], wait=wait)
+
+    def delete_preset(self, name, wait=True):
+        """Deletes a user preset of the effect."""
+        return self._send_msg_to_app('/track/deletePreset', [self.track.uuid, self.uuid] + [name], wait=wait)
 
 
 

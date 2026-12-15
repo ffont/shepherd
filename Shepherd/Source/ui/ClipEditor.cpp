@@ -451,10 +451,9 @@ void ClipEditor::setClipProperty (const juce::Identifier& id, const juce::var& v
 
 void ClipEditor::clampLowestNote()
 {
-    if (stepsMode())
-        lowestNote = juce::jlimit (stepBaseNote(), juce::jmax (stepBaseNote(), stepBaseNote() + stepRows() - roll.numVisibleRows()), lowestNote);
-    else
-        lowestNote = juce::jlimit (0, juce::jmax (0, 128 - roll.numVisibleRows()), lowestNote);
+    // Below the lowest row, empty rows, so the note controls at the bottom can be scrolled clear of the notes
+    const int lowest = stepsMode() ? stepBaseNote() : 0, highest = stepsMode() ? stepBaseNote() + stepRows() : 128;
+    lowestNote = juce::jlimit (lowest - roll.bottomSpaceRows(), juce::jmax (lowest, highest - roll.numVisibleRows()), lowestNote);
 }
 
 juce::String ClipEditor::rowName (int note) const
@@ -2999,7 +2998,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     if (steps)
     {
         // Step sequencer: the rows (their names on the left), every other beat lighter
-        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        for (int note = juce::jmax (stepsBase, owner.lowestNote); note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
         {
             const float y = yForNote (note);
             const auto row = juce::Rectangle<float> (area.getX(), y, area.getWidth(), rowHeight());
@@ -3034,7 +3033,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
         }
     }
     // Rows (black keys darker) and the keyboard
-    for (int note = owner.lowestNote; ! steps && note < owner.lowestNote + numVisibleRows() && note < 128; ++note)
+    for (int note = juce::jmax (0, owner.lowestNote); ! steps && note < owner.lowestNote + numVisibleRows() && note < 128; ++note)
     {
         const float y = yForNote (note);
         g.setColour (isBlackKey (note) ? juce::Colour (0xff141414) : juce::Colour (0xff1e1e1e));
@@ -3142,7 +3141,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState saved (g);
         g.reduceClipRegion (area.toNearestInt());
-        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        for (int note = juce::jmax (stepsBase, owner.lowestNote); note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
         {
             const double rowEnd = owner.rowLength (note);
             if (rowEnd <= owner.viewStart || rowEnd > viewEnd)
@@ -3164,7 +3163,7 @@ void ClipEditor::PianoRoll::paint (juce::Graphics& g)
     if (info.playing && info.polymeter && steps && info.playLength > 0.0)
     {
         g.setColour (ShepherdColours::white);
-        for (int note = owner.lowestNote; note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
+        for (int note = juce::jmax (stepsBase, owner.lowestNote); note < owner.lowestNote + numVisibleRows() && note < stepsBase + stepsRows; ++note)
         {
             const double rowEnd = owner.rowLength (note);
             const float x = xForBeat (rowEnd > 0.0 ? std::fmod (info.playhead, rowEnd) : info.playhead);
@@ -3631,7 +3630,9 @@ void ClipEditor::PianoRoll::mouseUp (const juce::MouseEvent& e)
         // Tap on an empty cell: a new note of the grid's length
         const double step = owner.snapStep() > 0.0 ? owner.snapStep() : 0.25;
         const double start = juce::jmax (0.0, owner.snapStep() > 0.0 ? std::floor (beatForX (e.position.x) / step) * step : beatForX (e.position.x));
-        const int note = juce::jlimit (0, 127, noteForY (e.position.y));
+        const int note = noteForY (e.position.y);
+        if (! juce::isPositiveAndBelow (note, 128))
+            return;
         lastAddedNote = owner.addNote (note, start, step, owner.lastVelocity);
         owner.previewNote (note, step, owner.lastVelocity);
         owner.selectNote (lastAddedNote);

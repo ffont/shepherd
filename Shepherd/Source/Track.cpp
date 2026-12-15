@@ -99,7 +99,7 @@ int Track::getMidiOutputChannel()
     if (outputHwDevice != nullptr){
         return outputHwDevice->getMidiOutputChannel();
     } else {
-        // No output device: the track's MIDI is still played by its instrument (Test Synth or plugin), on channel 1
+        // No output device: the track's MIDI is still played by its instrument (a bundled one or a plugin), on channel 1
         return 1;
     }
 }
@@ -135,7 +135,7 @@ void Track::processInputMessagesFromInputHardwareDevice(HardwareDevice* inputDev
     if (!hasClipsCuedToRecordOrRecording() && !inputMonitoringEnabled()) {return;}  // If track has no clips cued to record/recording and is not input monitoring, don't handle input data
     
     // Process the incoming messages from the input device according to the track's output device (e.g. change midi channel,
-    // change CC values if CC input is relative, etc...). Without an output device (a track playing its Test Synth or
+    // change CC values if CC input is relative, etc...). Without an output device (a track playing its bundled instrument or
     // plugin only), on channel 1.
     inputDevice->processAndRenderIncomingMessagesIntoBuffer(incomingMidiBuffer, getOutputHardwareDevice());
     applyFixedVelocity(incomingMidiBuffer);  // Also what is recorded

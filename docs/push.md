@@ -216,7 +216,7 @@ one or two upper-row button slots depending on the labels.
 
 **Shift + track button** opens track settings for naming, colour, monitoring and source. **Source** offers
 **None**, **Ext Device**, **Plugin** and **Audio**. Accept Ext Device or Plugin to open a second column.
-Choose a configured MIDI output under Ext Device, or an instrument plugin or Test synth under Plugin.
+Choose a configured MIDI output under Ext Device, or a bundled instrument or plugin under Plugin.
 Back from the source selector or the name editor returns to track settings.
 
 <img src="push/source.png" width="720"/>
@@ -260,12 +260,12 @@ Each has a control diagram and an input meter. [See the eight displays](push/air
 
 **Macro Oscillator** has two pages: Oscillator (model, harmonics, timbre, morph and the amp contour) and Modulation
 (the envelope's amount on frequency, timbre and morph, octave, fine tune and the OUT / AUX mix).
-**Daisy Drums** has three pages: Drums (each drum's tune, decay and tone), Character (dirt, punch, snare FM, levels,
-hi-hat pitch and noise) and Hats (open decay and level).
+**Macro Drums** has a page a pad (16): its model, harmonics, timbre, morph, decay, colour, tune and level. The upper row
+shows six of them; **Page left / right** go to the previous and next pad.
 **SoundFont Player** shows the current patch. **Open SF2** opens the bank panel on the host. **Presets** selects a patch.
 
 <img src="push/macro-oscillator.png" width="720"/>
-<img src="push/daisy-drums.png" width="720"/>
+<img src="push/macro-drums.png" width="720"/>
 <img src="push/soundfont-player.png" width="720"/>
 
 **FM Six** shows its six operators and their routing for the selected algorithm. Press **Presets** to select a

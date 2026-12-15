@@ -71,7 +71,7 @@ Devices and plugins set to MPE get the three curves; the others get the pressure
 ## Automation lanes
 
 A lane (`type` 2) is a curve of a controller over the clip: `'cc<number>'` (0..1), `'pitchBend'` (-1..1),
-`'channelPressure'` (0..1), or a parameter of the track's instrument or effects (e.g. `'synth:cutoff'`, see
+`'channelPressure'` (0..1), or a parameter of the track's instrument or effects (e.g. `'param:1'`, see
 [tracks](tracks.md#parameters)). Points are `(beats from the clip's start, value)`.
 
 ```python

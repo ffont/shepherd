@@ -10,11 +10,11 @@
 #include "DevelopmentUIComponent.h"
 #endif
 
-// With the native UI (SHEPHERD_NATIVE_UI, CMake builds), the UI accesses the sequencer's state directly and the
-// built-in test synth is available in all builds. Otherwise (Projucer builds), a development UI with the Push2
+// With the native UI (SHEPHERD_NATIVE_UI, CMake builds), the UI accesses the sequencer's state directly (instruments
+// are bundled or plugins: no sine synth here). Otherwise (Projucer builds), a development UI with the Push2
 // simulator is shown in Debug builds.
 #if SHEPHERD_NATIVE_UI
- #define SHEPHERD_TEST_SYNTH 1
+ #define SHEPHERD_TEST_SYNTH 0
  #define SHEPHERD_DEV_UI 0
 #else
  #define SHEPHERD_TEST_SYNTH JUCE_DEBUG

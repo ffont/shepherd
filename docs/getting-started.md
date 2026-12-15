@@ -81,7 +81,7 @@ many times a second, such as a parameter moved with a knob:
 
 ```python
 for i in range(100):
-    track.set_parameter('synth:cutoff', i / 100, wait=False)
+    track.set_parameter('param:1', i / 100, wait=False)
 ```
 
 ### Following the state

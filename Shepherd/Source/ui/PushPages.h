@@ -321,6 +321,7 @@ private:
     void showPresets();
     void drawBundledInstrument (juce::Graphics& g);
     const BundledInstruments::ControlPage* currentInstrumentPage() const;
+    int firstPageShown() const;  // The first of the instrument's pages on the upper row
     bool hasBuiltInPage() const { return ladderSynth || bundled != BundledInstruments::Kind::none; }
     static constexpr int upperSections = 6;  // Back and Presets take the first two buttons.
     static constexpr int sectionsShown = upperSections + 8;

@@ -116,12 +116,8 @@ public:
         text += juce::String::fromUTF8 (BinaryData::CA72LibmLicense_txt, BinaryData::CA72LibmLicense_txtSize);
        #endif
        #if SHEPHERD_PLAITS
-        text += "\n\nMacro Oscillator and FM Six use Mutable Instruments Plaits and stmlib. Macro Oscillator also uses the PlaitsVST desktop wrapper\n\n";
+        text += "\n\nMacro Oscillator, Macro Drums and FM Six use Mutable Instruments Plaits and stmlib (not affiliated with Mutable Instruments). Macro Oscillator and Macro Drums also use the PlaitsVST desktop wrapper\n\n";
         text += juce::String::fromUTF8 (BinaryData::PlaitsLicense_txt, BinaryData::PlaitsLicense_txtSize);
-       #endif
-       #if SHEPHERD_DAISY_DRUMS
-        text += "\n\nDaisy Drums uses DaisySP drum voices\n\n";
-        text += juce::String::fromUTF8 (BinaryData::DaisySPLicense_txt, BinaryData::DaisySPLicense_txtSize);
        #endif
        #if SHEPHERD_SOUNDFONT
         text += "\n\nSoundFont Player uses TinySoundFont\n\n";

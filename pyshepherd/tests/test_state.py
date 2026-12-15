@@ -73,11 +73,11 @@ def test_track_audio_settings(app):
     audio = track1.audio
     assert isinstance(audio, ps.TrackAudio) and audio.track is track1
     assert audio.uuid is None
-    assert audio.source == 'synth' and audio.gain == -3.0 and audio.pan == 0.25
+    assert audio.source == 'plugin' and audio.gain == -3.0 and audio.pan == 0.25
     assert audio.mute is False and audio.solo is True
-    assert audio.get_master_knobs() == ['synth:attack', 'synth:release', '', 'param:3']
-    # Test synth parameters (not in parameters_data): kept under their own names, as strings
-    assert audio.synth_attack == '0.01' and audio.synth_release == '0.3'
+    assert audio.get_master_knobs() == ['param:0', 'param:1', '', 'param:3']
+    # Properties not in parameters_data (e.g. newer than pyshepherd): kept under their own names, as strings
+    assert audio.future_attack == '0.01' and audio.future_release == '0.3'
     assert audio.effects == []
 
     audio = track2.audio

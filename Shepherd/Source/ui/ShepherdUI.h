@@ -250,7 +250,7 @@ private:
     // The knobs controlling the selected track's instrument (while the pads play notes)
     bool instrumentControlsActive() const;
     std::shared_ptr<PluginSlot> getSelectedInstrumentPlugin() const;
-    juce::String getSelectedTrackSource() const;  // "device", "plugin" or "synth"
+    juce::String getSelectedTrackSource() const;  // "device", "plugin", "audio" or "none"
     bool selectedTrackUsesDevice() const;  // If the selected track plays a plugin
     std::array<PushDisplay::KnobInfo, 8> getInstrumentKnobs() const;
     void instrumentKnobIncrement (int knob, int increment);
@@ -322,6 +322,10 @@ private:
     void showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target);
     /** A menu on the Push if it was asked from the Push (actingFromPush), otherwise on the screen. */
     void showMenu (MenuModel& menu, juce::Rectangle<int> target);
+    /** The presets of the instrument ("") or an effect: the factory and user presets (the ones chosen ticked), and
+        saving, renaming and deleting user presets. skipName: a program name not to list (plugin pages' unused ones). */
+    MenuModel makePresetMenu (int track, const juce::String& effectUuid, const juce::String& skipName = {});
+    void showPresetMenu (int track, const juce::String& effectUuid, juce::Rectangle<int> target);
     /** Asks before doing something: on the Push if asked from it, otherwise on the screen. */
     void askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed,
                           std::function<void()> onCancelled = {});

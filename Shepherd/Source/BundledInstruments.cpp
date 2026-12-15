@@ -5,11 +5,6 @@
 #include "../3rdParty/plaits/voice.h"
 #include "../3rdParty/plaits/plaits/dsp/fm/lfo.h"
 #endif
-#if SHEPHERD_DAISY_DRUMS
-#include "../3rdParty/daisysp/Drums/synthbassdrum.h"
-#include "../3rdParty/daisysp/Drums/synthsnaredrum.h"
-#include "../3rdParty/daisysp/Drums/hihat.h"
-#endif
 #if SHEPHERD_SOUNDFONT
 #define TSF_IMPLEMENTATION
 #define TSF_NO_STDIO
@@ -27,7 +22,7 @@ namespace
 
     constexpr Identity fmSix { "FM Six", "shepherd:fm-six", 0x464d5349 };
     constexpr Identity plaitsIdentity { "Macro Oscillator", "shepherd:macro-oscillator", 0x504c5453 };
-    constexpr Identity drums { "Daisy Drums", "shepherd:daisy-drums", 0x44535944 };
+    constexpr Identity drums { "Macro Drums", "shepherd:macro-drums", 0x4d44524d };
     constexpr Identity sf2 { "SoundFont Player", "shepherd:soundfont", 0x53464e54 };
 
     juce::PluginDescription describe (const Identity& identity)
@@ -143,6 +138,8 @@ namespace
 
         void knob (const char* id, const char* label, float value, std::function<juce::String (float, int)> text = nullptr)
         {
+            if (text == nullptr)  // A percentage (rather than the raw 0..1 value)
+                text = [] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
             addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, label, juce::NormalisableRange<float> (0.0f, 1.0f),
                                                                              value, juce::AudioParameterFloatAttributes().withStringFromValueFunction (std::move (text))));
         }
@@ -536,101 +533,154 @@ namespace
     };
    #endif
 
-   #if SHEPHERD_DAISY_DRUMS
-    class DaisyDrums final : public Instrument
+   #if SHEPHERD_PLAITS
+    /** Macro Drums: 16 pads (MIDI notes 36 to 51), each a voice of Plaits with its own model and controls. */
+    class MacroDrums final : public Instrument
     {
     public:
-        DaisyDrums() : Instrument (drums)
+        static constexpr int numPads = 16, firstNote = 36, controlsPerPad = 8;
+        static juce::StringArray modelNames()
         {
-            knob ("kickTune", "Kick Tune", 0.35f);
-            knob ("kickDecay", "Kick Decay", 0.45f);
-            knob ("kickTone", "Kick Tone", 0.45f);
-            knob ("snareTune", "Snare Tune", 0.4f);
-            knob ("snareDecay", "Snare Decay", 0.3f);
-            knob ("snappy", "Snappy", 0.65f);
-            knob ("hatTone", "Hat Tone", 0.5f);
-            knob ("hatDecay", "Hat Decay", 0.35f);
-            knob ("kickDirt", "Kick Dirt", 0.3f);
-            knob ("kickPunch", "Kick Punch", 0.6f);
-            knob ("snareFm", "Snare FM", 0.1f);
-            knob ("hatPitch", "Hat Pitch", 0.2f);
-            knob ("hatNoise", "Hat Noise", 0.8f);
-            knob ("kickLevel", "Kick Level", 0.8f);
-            knob ("snareLevel", "Snare Level", 0.8f);
-            knob ("hatLevel", "Hat Level", 0.8f);
-            // Added later: the kick's punch (its FM envelope) decay, and the open hat's own decay
-            knob ("kickPunchDecay", "Punch Decay", 0.3f);
-            knob ("openDecay", "Open Decay", 0.6f);
-            presets = {
-                { "Standard",     { .35f, .45f, .45f, .4f, .3f, .65f, .5f, .35f, .3f, .6f, .1f, .2f, .8f, .8f, .8f, .8f, .3f, .6f } },
-                { "Deep Boom",    { .2f, .8f, .3f, .35f, .35f, .5f, .4f, .4f, .1f, .4f, .05f, .25f, .7f, .9f, .7f, .7f, .3f, .6f } },
-                { "Tight Funk",   { .45f, .25f, .6f, .55f, .2f, .8f, .7f, .2f, .2f, .7f, .2f, .4f, .9f, .75f, .85f, .8f, .3f, .6f } },
-                { "Dirty Techno", { .3f, .5f, .7f, .35f, .25f, .6f, .6f, .3f, .85f, .8f, .3f, .3f, .85f, .85f, .7f, .75f, .3f, .6f } },
-                { "Lo-Fi",        { .4f, .35f, .2f, .3f, .4f, .4f, .2f, .45f, .5f, .3f, .4f, .1f, .5f, .8f, .75f, .6f, .3f, .6f } },
-                { "Electro",      { .5f, .3f, .8f, .6f, .25f, .9f, .8f, .15f, .4f, .9f, .5f, .6f, .6f, .8f, .8f, .85f, .3f, .6f } },
-            };
+            return { "Virtual Analog", "Waveshaping", "FM", "Grain", "Additive", "Wavetable", "Chords", "Speech",
+                     "Swarm", "Noise", "Particle", "String", "Modal", "Kick", "Snare", "Hi-hat",
+                     "Filtered VA", "Phase Distortion", "6-Op FM 1", "6-Op FM 2", "6-Op FM 3", "Wave Terrain",
+                     "String Machine", "Chiptune" };
         }
 
-        void prepareToPlay (double rate, int) override { sampleRate = (float) rate; reset(); }
-        void reset() override { kick.Init (sampleRate); snare.Init (sampleRate); hat.Init (sampleRate); }
+        MacroDrums() : Instrument (drums)
+        {
+            // Each pad: model, harmonics, timbre, morph, decay, colour, tune (-24..+24 semitones from C3), level
+            for (int pad = 1; pad <= numPads; ++pad)
+            {
+                const auto n = juce::String (pad), name = "Pad " + n + " ";
+                choice ("model" + n, name + "Model", modelNames(), 13);
+                const auto percent = juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+                    [] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; });
+                for (const auto& [id, label] : { std::pair { "harmonics", "Harmonics" }, { "timbre", "Timbre" }, { "morph", "Morph" },
+                                                 { "decay", "Decay" }, { "colour", "Colour" } })
+                    addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id + n, 1 }, name + label,
+                                                                                     juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, percent));
+                addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "tune" + n, 1 }, name + "Tune",
+                    juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+                        [] (float v, int) { const auto x = (2.0f * v - 1.0f) * 24.0f; return (x > 0.05f ? "+" : "") + juce::String (x, 1) + " st"; })));
+                addHostedParameter (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "level" + n, 1 }, name + "Level",
+                                                                                 juce::NormalisableRange<float> (0.0f, 1.0f), 0.7f, percent));
+            }
+            // Kits: a pad's model, harmonics, timbre, morph, decay, colour, tune (semitones) and level
+            struct Pad { int model; float harmonics, timbre, morph, decay, colour, tune, level; };
+            auto kit = [this] (const char* name, std::array<Pad, numPads> pads)
+            {
+                std::vector<float> values;
+                for (const auto& p : pads)
+                    values.insert (values.end(), { (float) p.model / 23.0f, p.harmonics, p.timbre, p.morph, p.decay, p.colour,
+                                                   0.5f + p.tune / 48.0f, p.level });
+                presets.push_back ({ name, values });
+            };
+            // (Models: 2 FM, 3 grain, 7 speech, 9 noise, 10 particle, 11 string, 12 modal, 13 kick, 14 snare, 15 hi-hat,
+            // 17 phase distortion, 18 6-op FM, 21 wave terrain, 23 chiptune)
+            kit ("Standard", {{ { 13, .5f, .4f, .5f, .5f, .5f, -12, .8f }, { 12, .8f, .8f, .2f, .15f, .7f, 12, .6f },
+                                { 14, .5f, .5f, .5f, .45f, .5f, 0, .75f }, { 9, .6f, .7f, .3f, .25f, .6f, 0, .6f },
+                                { 14, .3f, .7f, .4f, .35f, .6f, 3, .7f }, { 12, .3f, .4f, .4f, .5f, .4f, -10, .75f },
+                                { 15, .5f, .6f, .2f, .1f, .5f, 0, .55f }, { 12, .3f, .4f, .4f, .45f, .4f, -5, .75f },
+                                { 15, .5f, .5f, .15f, .08f, .5f, -2, .5f }, { 12, .3f, .4f, .4f, .4f, .4f, 0, .75f },
+                                { 15, .5f, .6f, .7f, .55f, .5f, 0, .55f }, { 12, .3f, .4f, .4f, .35f, .4f, 5, .7f },
+                                { 2, .7f, .6f, .3f, .25f, .5f, 12, .6f }, { 15, .8f, .8f, .9f, .85f, .6f, 5, .5f },
+                                { 11, .5f, .5f, .5f, .4f, .5f, 0, .65f }, { 12, .9f, .7f, .6f, .7f, .6f, 17, .5f } }});
+            kit ("Electro", {{ { 13, .8f, .2f, .7f, .7f, .4f, -14, .85f }, { 23, .5f, .3f, .5f, .1f, .5f, 24, .45f },
+                               { 14, .8f, .3f, .4f, .4f, .4f, 2, .75f }, { 9, .3f, .8f, .2f, .2f, .7f, 5, .6f },
+                               { 2, .3f, .8f, .2f, .2f, .5f, 0, .6f }, { 0, .2f, .3f, .5f, .4f, .3f, -12, .7f },
+                               { 15, .2f, .8f, .1f, .08f, .5f, 4, .5f }, { 0, .2f, .3f, .5f, .35f, .3f, -7, .7f },
+                               { 9, .7f, .9f, .1f, .06f, .7f, 12, .45f }, { 0, .2f, .3f, .5f, .3f, .3f, -2, .7f },
+                               { 15, .2f, .8f, .6f, .45f, .5f, 4, .5f }, { 18, .5f, .6f, .3f, .3f, .6f, 0, .55f },
+                               { 17, .7f, .7f, .2f, .2f, .6f, 12, .55f }, { 21, .6f, .5f, .5f, .6f, .6f, 7, .5f },
+                               { 23, .2f, .6f, .8f, .15f, .5f, 12, .45f }, { 2, .9f, .4f, .6f, .4f, .7f, 19, .5f } }});
+            kit ("Metal & Wood", {{ { 12, .2f, .2f, .3f, .4f, .3f, -24, .85f }, { 12, .6f, .9f, .1f, .1f, .8f, 19, .6f },
+                                    { 11, .3f, .8f, .2f, .3f, .7f, 7, .7f }, { 12, .7f, .5f, .3f, .2f, .6f, 14, .6f },
+                                    { 11, .6f, .6f, .3f, .35f, .6f, 2, .65f }, { 12, .4f, .3f, .5f, .5f, .4f, -12, .75f },
+                                    { 12, .95f, .9f, .1f, .1f, .8f, 31, .45f }, { 12, .45f, .35f, .5f, .45f, .4f, -7, .75f },
+                                    { 12, .85f, .8f, .2f, .15f, .7f, 26, .45f }, { 12, .5f, .4f, .5f, .4f, .4f, -2, .7f },
+                                    { 12, .95f, .9f, .6f, .6f, .8f, 31, .45f }, { 11, .4f, .4f, .4f, .45f, .5f, 5, .7f },
+                                    { 18, .4f, .6f, .5f, .5f, .6f, 12, .55f }, { 12, .9f, .95f, .9f, .9f, .9f, 24, .45f },
+                                    { 11, .8f, .3f, .7f, .7f, .4f, -5, .6f }, { 12, .7f, .6f, .8f, .8f, .7f, 12, .5f } }});
+            kit ("Found Sounds", {{ { 10, .3f, .2f, .5f, .4f, .3f, -12, .8f }, { 7, .5f, .3f, .2f, .15f, .6f, 0, .55f },
+                                    { 9, .4f, .5f, .5f, .3f, .5f, 0, .7f }, { 10, .8f, .8f, .2f, .3f, .7f, 5, .6f },
+                                    { 3, .5f, .6f, .3f, .25f, .6f, 0, .6f }, { 7, .2f, .5f, .7f, .4f, .4f, -12, .6f },
+                                    { 10, .9f, .9f, .1f, .08f, .8f, 12, .5f }, { 21, .3f, .3f, .3f, .35f, .4f, -5, .6f },
+                                    { 9, .9f, .9f, .1f, .05f, .8f, 12, .45f }, { 3, .3f, .4f, .6f, .4f, .5f, -3, .6f },
+                                    { 10, .7f, .9f, .7f, .6f, .7f, 12, .45f }, { 7, .7f, .7f, .4f, .3f, .5f, 7, .55f },
+                                    { 21, .7f, .7f, .7f, .5f, .6f, 12, .5f }, { 9, .5f, .6f, .9f, .8f, .6f, 0, .45f },
+                                    { 8, .5f, .5f, .5f, .5f, .5f, 0, .45f }, { 6, .5f, .5f, .5f, .6f, .6f, 12, .45f } }});
+            setCurrentProgram (0);
+        }
+
+        void prepareToPlay (double rate, int) override
+        {
+            for (auto& voice : voices)
+                voice.Init (rate);
+            reset();
+        }
+
+        void reset() override { playing.fill (false); }
 
     protected:
+        float padControl (int pad, int control) const { return this->control (pad * controlsPerPad + control); }
+
         void updateControls() override
         {
-            kick.SetFreq (35.0f + 95.0f * control (0));
-            kick.SetDecay (control (1));
-            kick.SetTone (control (2));
-            snare.SetFreq (110.0f + 240.0f * control (3));
-            snare.SetDecay (control (4));
-            snare.SetSnappy (control (5));
-            hat.SetTone (control (6));
-            kick.SetDirtiness (control (8));
-            kick.SetFmEnvelopeAmount (control (9));
-            snare.SetFmAmount (control (10));
-            hat.SetFreq (1500.0f + 7500.0f * control (11));
-            hat.SetNoisiness (control (12));
-            kick.SetFmEnvelopeDecay (control (16));
-            // The levels: 0.8 is the drum's usual level
-            levels = { 0.43f / 0.8f * control (13), 0.3f / 0.8f * control (14), 0.19f / 0.8f * control (15) };
+            for (int pad = 0; pad < numPads; ++pad)
+            {
+                auto& voice = voices[(size_t) pad];
+                voice.set_engine (juce::roundToInt (padControl (pad, 0) * 23.0f));
+                voice.set_harmonics (padControl (pad, 1));
+                voice.set_timbre (padControl (pad, 2));
+                voice.set_morph (padControl (pad, 3));
+                voice.set_decay (padControl (pad, 4));
+                voice.set_lpg_colour (padControl (pad, 5));
+                voice.set_aux_mix (0.0f);
+            }
         }
 
         void noteOn (int note, float velocity) override
         {
-            if (note == 35 || note == 36)
-            {
-                kick.SetAccent (velocity);
-                kick.Trig();
-            }
-            else if (note == 38 || note == 40)
-            {
-                snare.SetAccent (velocity);
-                snare.Trig();
-            }
-            else if (note == 42 || note == 44 || note == 46)
-            {
-                hat.SetDecay (note == 46 ? 0.4f + 0.6f * control (17) : 0.5f * control (7));
-                hat.SetAccent (velocity);
-                hat.Trig();
-            }
+            const int pad = note - firstNote;
+            if (! juce::isPositiveAndBelow (pad, numPads))
+                return;
+            // The pad's pitch: C3 and its tune (the wrapper takes the MIDI note plus 12); its envelope: as long as its decay
+            const auto pitch = 48.0f + (2.0f * padControl (pad, 6) - 1.0f) * 24.0f;
+            auto& voice = voices[(size_t) pad];
+            voice.set_note_offset (pitch - std::floor (pitch));
+            voice.NoteOn ((int) std::floor (pitch) + 12, velocity, 0.5f, 40.0f + 4000.0f * juce::square (padControl (pad, 4)));
+            playing[(size_t) pad] = true;
         }
 
         void render (float* left, float* right, int samples) override
         {
-            for (int i = 0; i < samples; ++i)
+            for (int pad = 0; pad < numPads; ++pad)
             {
-                const auto centre = levels[0] * kick.Process() + levels[1] * snare.Process();
-                const auto cymbal = levels[2] * hat.Process();
-                left[i] = centre + 0.8f * cymbal;
-                right[i] = centre + cymbal;
+                auto& voice = voices[(size_t) pad];
+                if (! playing[(size_t) pad] || ! voice.active())
+                {
+                    playing[(size_t) pad] = false;
+                    continue;
+                }
+                // Each pad at its level (rendered alone, then added)
+                const auto level = 0.5f * padControl (pad, 7);
+                for (int start = 0; start < samples; start += (int) padLeft.size())
+                {
+                    const int count = juce::jmin ((int) padLeft.size(), samples - start);
+                    std::fill (padLeft.begin(), padLeft.begin() + count, 0.0f);
+                    std::fill (padRight.begin(), padRight.begin() + count, 0.0f);
+                    voice.Process (padLeft.data(), padRight.data(), (size_t) count);
+                    juce::FloatVectorOperations::addWithMultiply (left + start, padLeft.data(), level, count);
+                    juce::FloatVectorOperations::addWithMultiply (right + start, padRight.data(), level, count);
+                }
             }
         }
 
     private:
-        float sampleRate = 44100.0f;
-        std::array<float, 3> levels { 0.43f, 0.3f, 0.19f };
-        daisysp::SyntheticBassDrum kick;
-        daisysp::SyntheticSnareDrum snare;
-        daisysp::HiHat<> hat;
+        std::array<Voice, numPads> voices;
+        std::array<bool, numPads> playing {};
+        std::array<float, 4096> padLeft {}, padRight {};
     };
    #endif
 
@@ -807,8 +857,6 @@ std::vector<juce::PluginDescription> BundledInstruments::descriptions()
    #if SHEPHERD_PLAITS
     result.push_back (describe (plaitsIdentity));
     result.push_back (describe (fmSix));
-   #endif
-   #if SHEPHERD_DAISY_DRUMS
     result.push_back (describe (drums));
    #endif
    #if SHEPHERD_SOUNDFONT
@@ -823,7 +871,7 @@ BundledInstruments::Kind BundledInstruments::kindOf (const juce::PluginDescripti
     const auto& id = description.fileOrIdentifier;
     if (id == fmSix.identifier) return Kind::fmSix;
     if (id == plaitsIdentity.identifier) return Kind::macroOscillator;
-    if (id == drums.identifier) return Kind::daisyDrums;
+    if (id == drums.identifier) return Kind::macroDrums;
     if (id == sf2.identifier) return Kind::soundFont;
     return Kind::none;
 }
@@ -839,9 +887,7 @@ std::unique_ptr<juce::AudioPluginInstance> BundledInstruments::create (const juc
    #if SHEPHERD_PLAITS
     if (description.fileOrIdentifier == fmSix.identifier) return std::make_unique<FmSix>();
     if (description.fileOrIdentifier == plaitsIdentity.identifier) return std::make_unique<MacroOscillator>();
-   #endif
-   #if SHEPHERD_DAISY_DRUMS
-    if (description.fileOrIdentifier == drums.identifier) return std::make_unique<DaisyDrums>();
+    if (description.fileOrIdentifier == drums.identifier) return std::make_unique<MacroDrums>();
    #endif
    #if SHEPHERD_SOUNDFONT
     if (description.fileOrIdentifier == sf2.identifier) return std::make_unique<SoundFontPlayer>();
@@ -890,9 +936,9 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
 {
     using Graph = ControlGroup::Graph;
     auto group = [] (const char* name, std::vector<int> parameters, uint32_t colour, Graph graph = Graph::none,
-                     std::array<int, 4> graphParameters = { -1, -1, -1, -1 }, float cycles = 20.0f)
+                     std::array<int, 4> graphParameters = { -1, -1, -1, -1 })
     {
-        return ControlGroup { name, std::move (parameters), colour, graph, graphParameters, cycles };
+        return ControlGroup { name, std::move (parameters), colour, graph, graphParameters };
     };
     if (isLadderSynth (description))
     {
@@ -930,14 +976,23 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
                      { "Modulation", { group ("ENVELOPE TO", { 8, 9, 10 }, 0xffb29cf2),
                                        group ("PITCH", { 11, 12 }, 0xff9fd4f0),
                                        group ("OUTPUT", { 13 }, 0xff80d8bc) } } };
-        case Kind::daisyDrums:
-            return { { "Drums", { group ("KICK  36", { 0, 1, 2 }, 0xffeda577, Graph::drum, { 0, 1, -1, -1 }, 21.0f),
-                                  group ("SNARE  38", { 3, 4, 5 }, 0xfff0a3b8, Graph::drum, { 3, 4, -1, -1 }, 53.0f),
-                                  group ("HI-HAT  42 / 46", { 6, 7 }, 0xff8ad5dd, Graph::drum, { 6, 7, -1, -1 }, 111.0f) } },
-                     { "Character", { group ("KICK", { 8, 9, 16, 13 }, 0xffeda577),
-                                      group ("SNARE", { 10, 14 }, 0xfff0a3b8),
-                                      group ("HI-HAT", { 11, 12 }, 0xff8ad5dd) } },
-                     { "Hats", { group ("HI-HAT", { 17, 15 }, 0xff8ad5dd) } } };
+        case Kind::macroDrums:
+        {
+            // A page a pad: its model, harmonics, timbre, morph, decay, colour, tune and level
+            std::vector<ControlPage> pages;
+            for (int pad = 0; pad < 16; ++pad)
+            {
+                const int first = pad * 8;
+                const uint32_t colour = std::array<uint32_t, 4> { 0xffeda577, 0xfff0a3b8, 0xff8ad5dd, 0xffb29cf2 } [(size_t) pad / 4];
+                pages.push_back ({ "Pad " + juce::String (pad + 1),
+                                   { group ("SOUND", { first, first + 1, first + 2, first + 3 }, colour, Graph::macroWave,
+                                            { first, first + 1, first + 2, first + 3 }),
+                                     group ("NOTE", { first + 4, first + 5, first + 6, first + 7 }, colour, Graph::envelope,
+                                            { -1, first + 4, -1, -1 }) } });
+                pages.back().groups[1].name = "NOTE " + juce::String (36 + pad);
+            }
+            return pages;
+        }
         case Kind::soundFont:
             return { { "Main", { group ("SOUNDFONT", { 0 }, 0xffa7d588) } } };
         case Kind::none:

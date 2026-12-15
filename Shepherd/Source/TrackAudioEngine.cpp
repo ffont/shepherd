@@ -305,6 +305,8 @@ float BuiltInEffects::getPresetValue (const Preset& preset, const EffectParamete
 
 int BuiltInEffects::findPreset (const juce::ValueTree& effect)
 {
+    if (effect.hasProperty (TrackAudioIDs::preset))
+        return effect.getProperty (TrackAudioIDs::preset);
     const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
     const auto specs = getParameters (type);
     const auto presets = getPresets (type);
@@ -667,176 +669,6 @@ namespace
 
 //==============================================================================
 
-/** The test synth (see TestSynthSpec): 8 voices, each an oscillator (sine, triangle, saw or square, the last two
-    band-limited with PolyBLEP) through a low-pass filter (opened by the note's pressure) and an ADSR envelope. Its
-    MIDI comes as MPE (lower zone, per-note pitch bend of 48 semitones) or as standard MIDI (legacy mode: pitch bend of 2
-    semitones for all the notes, polyphonic aftertouch as each note's pressure, see handleMidiEvent), as its MPE parameter
-    says. */
-class TrackAudioEngine::TestSynth : public juce::MPESynthesiser
-{
-public:
-    TestSynth()
-    {
-        for (int i = 0; i < 8; ++i)
-            addVoice (new Voice (*this));
-        setVoiceStealingEnabled (true);
-        const auto specs = TestSynthSpec::getParameters();
-        for (size_t i = 0; i < parameters.size(); ++i)
-            parameters[i] = specs[i].defaultValue;
-        applyMpe (false);
-    }
-
-    /** The values of TestSynthSpec's parameters (in its order), set on the message thread. */
-    std::array<std::atomic<float>, TestSynthSpec::numParameters> parameters;
-
-    bool wantsMpe() const { return parameters[TestSynthSpec::mpe].load() > 0.5f; }
-
-    /** MPE (a zone, from the MPE Configuration Message its converter sends) or standard MIDI (legacy mode). Audio thread. */
-    void applyMpe (bool shouldBeMpe)
-    {
-        if (shouldBeMpe == mpe && initialised)
-            return;
-        initialised = true;
-        mpe = shouldBeMpe;
-        turnOffAllVoices (false);
-        if (mpe)
-        {
-            juce::MPEZoneLayout layout;
-            layout.setLowerZone (15);
-            setZoneLayout (layout);
-        }
-        else
-        {
-            enableLegacyMode (2);
-        }
-    }
-
-    void handleMidiEvent (const juce::MidiMessage& message) override
-    {
-        // Standard MIDI: polyphonic aftertouch is the note's pressure (JUCE's legacy mode ignores it)
-        if (! mpe && message.isAftertouch())
-        {
-            instrument.polyAftertouch (message.getChannel(), message.getNoteNumber(), juce::MPEValue::from7BitInt (message.getAfterTouchValue()));
-            return;
-        }
-        juce::MPESynthesiser::handleMidiEvent (message);
-    }
-
-    juce::ADSR::Parameters getEnvelope() const
-    {
-        return { parameters[TestSynthSpec::attack].load() * 0.001f, parameters[TestSynthSpec::decay].load() * 0.001f,
-                 parameters[TestSynthSpec::sustain].load(), parameters[TestSynthSpec::release].load() * 0.001f };
-    }
-
-private:
-    class Voice : public juce::MPESynthesiserVoice
-    {
-    public:
-        explicit Voice (TestSynth& ownerToUse) : owner (ownerToUse) {}
-
-        void setCurrentSampleRate (double newRate) override
-        {
-            juce::MPESynthesiserVoice::setCurrentSampleRate (newRate);
-            if (newRate <= 0.0)
-                return;
-            envelope.setSampleRate (newRate);
-            filter.prepare ({ newRate, 512, 1 });
-            filter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
-            frequency.reset (newRate, 0.005);
-        }
-
-        void noteStarted() override
-        {
-            phase = 0.0;
-            frequency.setCurrentAndTargetValue ((float) currentlyPlayingNote.getFrequencyInHertz());
-            level = 0.2f * currentlyPlayingNote.noteOnVelocity.asUnsignedFloat();
-            filter.reset();
-            envelope.setParameters (owner.getEnvelope());
-            envelope.noteOn();
-        }
-
-        void noteStopped (bool allowTailOff) override
-        {
-            if (allowTailOff)
-            {
-                envelope.noteOff();
-            }
-            else
-            {
-                envelope.reset();
-                clearCurrentNote();
-            }
-        }
-
-        void notePitchbendChanged() override { frequency.setTargetValue ((float) currentlyPlayingNote.getFrequencyInHertz()); }
-        void notePressureChanged() override {}  // Read while rendering
-        void noteTimbreChanged() override {}
-        void noteKeyStateChanged() override {}
-
-        void renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, int numSamples) override
-        {
-            if (! isActive() || currentSampleRate <= 0.0)
-                return;
-            envelope.setParameters (owner.getEnvelope());
-            const int waveform = juce::roundToInt (owner.parameters[TestSynthSpec::waveform].load());
-            const float waveformGain = waveform >= 2 ? 0.6f : 1.0f;  // Saw and square are louder
-            // The filter: its cutoff opened by the pressure, updated every 32 samples
-            const float resonance = owner.parameters[TestSynthSpec::resonance].load();
-            filter.setResonance (0.5f + resonance * resonance * 12.0f);
-            for (int i = startSample; i < startSample + numSamples; ++i)
-            {
-                if (((i - startSample) & 31) == 0)
-                {
-                    const float pressure = currentlyPlayingNote.pressure.asUnsignedFloat();
-                    const float cutoff = owner.parameters[TestSynthSpec::cutoff].load() * std::pow (2.0f, pressure * (float) TestSynthSpec::pressureOctaves);
-                    filter.setCutoffFrequency (juce::jlimit (20.0f, (float) currentSampleRate * 0.45f, cutoff));
-                }
-                if (! envelope.isActive())
-                {
-                    clearCurrentNote();
-                    break;
-                }
-                const double dt = frequency.getNextValue() / currentSampleRate;
-                const float raw = oscillator (waveform, phase, dt) * waveformGain;
-                const float sample = filter.processSample (0, raw) * level * envelope.getNextSample();
-                phase += dt;
-                if (phase >= 1.0)
-                    phase -= 1.0;
-                for (int c = 0; c < juce::jmin (2, buffer.getNumChannels()); ++c)
-                    buffer.addSample (c, i, sample);
-            }
-        }
-
-    private:
-        static float polyBlep (double t, double dt)
-        {
-            if (t < dt) { t /= dt; return (float) (t + t - t * t - 1.0); }
-            if (t > 1.0 - dt) { t = (t - 1.0) / dt; return (float) (t * t + t + t + 1.0); }
-            return 0.0f;
-        }
-
-        static float oscillator (int waveform, double phase, double dt)
-        {
-            switch (waveform)
-            {
-                case 1: return (float) (1.0 - 4.0 * std::abs (phase - 0.5));                                        // Triangle
-                case 2: return (float) (2.0 * phase - 1.0) - polyBlep (phase, dt);                                  // Saw
-                case 3: return (phase < 0.5 ? 1.0f : -1.0f) + polyBlep (phase, dt) - polyBlep (std::fmod (phase + 0.5, 1.0), dt);  // Square
-                default: return (float) std::sin (juce::MathConstants<double>::twoPi * phase);                       // Sine
-            }
-        }
-
-        TestSynth& owner;
-        juce::ADSR envelope;
-        juce::dsp::StateVariableTPTFilter<float> filter;
-        juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> frequency { 440.0f };
-        double phase = 0.0;
-        float level = 0.0f;
-    };
-
-    bool mpe = false, initialised = false;
-};
-
 /** The audio recorded by a clip of an audio track, in chunks (added on the message thread, holding the engine lock),
     with the clip's beats of each block. */
 struct TrackAudioEngine::AudioTake
@@ -877,7 +709,7 @@ struct TrackAudioEngine::TrackRender
 
     // Set while holding the engine lock
     int trackIndex = 0;
-    bool usePlugin = false, useTestSynth = false, useAudio = false;
+    bool usePlugin = false, useAudio = false;
     std::shared_ptr<PluginSlot> instrument;
     std::shared_ptr<AudioTake> take;  // Audio tracks: where the input is recorded (swapped for a new one when a take ends)
     std::atomic<float> inputPeak { 0.0f };  // Audio tracks: the peak of the input since the UI read it
@@ -885,13 +717,12 @@ struct TrackAudioEngine::TrackRender
     std::pair<int, int> inputChannels { -1, -1 };
     int inputTrack = -1;  // Audio tracks that record another track: its index (and then inputChannels are not used)
     std::shared_ptr<juce::AudioBuffer<float>> tap;  // Tracks that other tracks record: the block after the effects
-    std::unique_ptr<TestSynth> testSynth;  // Created on the message thread (kept across rebuilds)
 
     // MPE for the instrument plugin (audio thread, but instrumentMpe)
     std::atomic<bool> instrumentMpe { false };
     MpeConverter mpe;
     juce::MidiBuffer mpeMidi;
-    const void* mpeInstrument = nullptr;  // The plugin (or test synth) that got the MPE configuration (a new one gets it again)
+    const void* mpeInstrument = nullptr;  // The plugin that got the MPE configuration (a new one gets it again)
 
     TrackRender() { mpeMidi.ensureSize (8192); }
 
@@ -1054,8 +885,6 @@ void TrackAudioEngine::prepareToPlay (int samplesPerBlockExpected, double sample
     {
         if (track->tap != nullptr)
             track->tap->setSize (2, currentBlockSize, false, true, false);
-        if (track->testSynth != nullptr)
-            track->testSynth->setCurrentPlaybackSampleRate (sampleRate);
         track->smoothedLeft.reset (sampleRate, 0.05);
         track->smoothedRight.reset (sampleRate, 0.05);
         if (track->instrument != nullptr && track->instrument->instance != nullptr)
@@ -1124,25 +953,6 @@ void TrackAudioEngine::process (juce::AudioBuffer<float>& buffer, int startSampl
                 const int pluginOutputs = juce::jmax (1, slot->instance->getTotalNumOutputChannels());
                 trackBuffer.copyFrom (0, 0, scratch, 0, 0, numSamples);
                 trackBuffer.copyFrom (1, 0, scratch, juce::jmin (1, pluginOutputs - 1), 0, numSamples);
-            }
-        }
-        else if (track->useTestSynth)
-        {
-            if (track->testSynth != nullptr && midi != nullptr)
-            {
-                // As MPE or standard MIDI (as for the plugins)
-                auto* synth = track->testSynth.get();
-                const bool mpe = synth->wantsMpe();
-                track->mpeMidi.clear();
-                if (synth != track->mpeInstrument)
-                {
-                    track->mpe.forceReconfiguration();
-                    track->mpeInstrument = synth;
-                }
-                synth->applyMpe (mpe);
-                track->mpe.update (mpe, false, MpeConverter::maxMemberChannels, track->mpeMidi);
-                track->mpe.convert (*midi, track->mpeMidi);
-                synth->renderNextBlock (trackBuffer, track->mpeMidi, 0, numSamples);
             }
         }
         else if (track->useAudio)
@@ -2091,6 +1901,11 @@ juce::NormalisableRange<float> TrackAudioEngine::rangeFor (const EffectParameter
 
 void TrackAudioEngine::parameterChangedByUser (int trackIndex, const juce::String& controller, float normalisedValue)
 {
+    // The preset of the instrument or effect is now modified
+    auto modified = controller.startsWith ("fx:") ? getEffectState (trackIndex, controller.fromFirstOccurrenceOf (":", false, false).upToFirstOccurrenceOf (":", false, false))
+                                                  : getTrackAudioState (trackIndex);
+    if (modified.isValid() && ! (bool) modified.getProperty (TrackAudioIDs::presetModified, false))
+        modified.setProperty (TrackAudioIDs::presetModified, true, nullptr);
     const auto key = juce::String (trackIndex) + "|" + controller;
     laneTouchedAt[key] = juce::Time::getMillisecondCounterHiRes();
     lanePlayback[key].lastValue = normalisedValue;
@@ -2101,6 +1916,114 @@ void TrackAudioEngine::parameterChangedByUser (int trackIndex, const juce::Strin
             break;
         clip->recordLaneValue (controller, normalisedValue);  // Only if it records
     }
+}
+
+juce::File TrackAudioEngine::getUserPresetsFolder (int trackIndex, const juce::String& effectUuid)
+{
+    // A folder per built-in effect type, or per plugin (by its maker and name)
+    juce::String name;
+    if (effectUuid.isNotEmpty())
+    {
+        const auto effect = getEffectState (trackIndex, effectUuid);
+        const auto type = effect.getProperty (TrackAudioIDs::effectType).toString();
+        if (! effect.isValid())
+            return {};
+        if (type != "plugin")
+            name = "Shepherd - " + BuiltInEffects::getName (type);
+    }
+    if (name.isEmpty())
+    {
+        const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid);
+        if (slot == nullptr || slot->instance == nullptr)
+            return {};
+        name = (slot->description.manufacturerName.isNotEmpty() ? slot->description.manufacturerName + " - " : juce::String()) + slot->description.name;
+    }
+    return sequencer.getDataLocation().getChildFile ("presets").getChildFile (juce::File::createLegalFileName (name));
+}
+
+juce::StringArray TrackAudioEngine::getUserPresets (int trackIndex, const juce::String& effectUuid)
+{
+    juce::StringArray names;
+    const auto folder = getUserPresetsFolder (trackIndex, effectUuid);
+    if (folder != juce::File())
+        for (const auto& file : folder.findChildFiles (juce::File::findFiles, false, "*.xml"))
+            names.add (file.getFileNameWithoutExtension());
+    names.sortNatural();
+    return names;
+}
+
+juce::String TrackAudioEngine::getUserPreset (int trackIndex, const juce::String& effectUuid)
+{
+    const auto node = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
+    const auto name = node.getProperty (TrackAudioIDs::userPreset).toString();
+    return name.isNotEmpty() && getUserPresetsFolder (trackIndex, effectUuid).getChildFile (name + ".xml").existsAsFile() ? name : juce::String();
+}
+
+juce::StringArray TrackAudioEngine::getFactoryPresets (int trackIndex, const juce::String& effectUuid)
+{
+    juce::StringArray names;
+    const auto effect = effectUuid.isEmpty() ? juce::ValueTree() : getEffectState (trackIndex, effectUuid);
+    if (effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
+    {
+        for (const auto& preset : BuiltInEffects::getPresets (effect.getProperty (TrackAudioIDs::effectType).toString()))
+            names.add (preset.name);
+        return names;
+    }
+    const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid);
+    if (slot == nullptr || slot->instance == nullptr)
+        return names;
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    const int count = slot->instance->getNumPrograms();
+    for (int i = 0; i < count && count > 1; ++i)
+    {
+        const auto name = slot->instance->getProgramName (i).trim();
+        names.add (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1));
+    }
+    return names;
+}
+
+int TrackAudioEngine::getFactoryPreset (int trackIndex, const juce::String& effectUuid)
+{
+    // None once a user preset was chosen (even one this device doesn't have)
+    const auto node = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
+    if (node.getProperty (TrackAudioIDs::userPreset).toString().isNotEmpty())
+        return -1;
+    if (node.isValid() && effectUuid.isNotEmpty() && node.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
+        return BuiltInEffects::findPreset (node);
+    const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid);
+    if (slot == nullptr || slot->instance == nullptr)
+        return -1;
+    const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+    return slot->instance->getNumPrograms() > 1 ? slot->instance->getCurrentProgram() : -1;
+}
+
+juce::String TrackAudioEngine::getPresetLabel (int trackIndex, const juce::String& effectUuid)
+{
+    auto name = getUserPreset (trackIndex, effectUuid);
+    if (const int index = name.isEmpty() ? getFactoryPreset (trackIndex, effectUuid) : -1; index >= 0)
+    {
+        // The factory preset's name (only that one: a built-in effect's, or the plugin's program)
+        const auto effect = effectUuid.isEmpty() ? juce::ValueTree() : getEffectState (trackIndex, effectUuid);
+        if (effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin")
+        {
+            const auto presets = BuiltInEffects::getPresets (effect.getProperty (TrackAudioIDs::effectType).toString());
+            name = juce::isPositiveAndBelow (index, (int) presets.size()) ? presets[(size_t) index].name : juce::String();
+        }
+        else if (const auto slot = effectUuid.isEmpty() ? getInstrumentSlot (trackIndex) : getEffectPluginSlot (trackIndex, effectUuid); slot != nullptr && slot->instance != nullptr)
+        {
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            name = slot->instance->getProgramName (index).trim();
+            if (name.isEmpty())
+                name = "Preset " + juce::String (index + 1);
+        }
+    }
+    return name.isNotEmpty() && isPresetModified (trackIndex, effectUuid) ? name + " *" : name;
+}
+
+bool TrackAudioEngine::isPresetModified (int trackIndex, const juce::String& effectUuid)
+{
+    const auto node = effectUuid.isEmpty() ? getTrackAudioState (trackIndex, false) : getEffectState (trackIndex, effectUuid);
+    return node.isValid() && (bool) node.getProperty (TrackAudioIDs::presetModified, false);
 }
 
 void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& controller, float value)
@@ -2117,18 +2040,6 @@ void TrackAudioEngine::applyLaneValue (int trackIndex, const juce::String& contr
     if (controller.startsWith ("param:"))
     {
         setPluginParameter (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
-    }
-    else if (controller.startsWith ("synth:"))
-    {
-        const auto id = controller.substring (6);
-        const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
-        if (it == renderTracksByUuid.end() || it->second->testSynth == nullptr)
-            return;
-        const auto specs = TestSynthSpec::getParameters();
-        for (size_t i = 0; i < specs.size(); ++i)
-            if (specs[i].id == id)
-                it->second->testSynth->parameters[i] = specs[i].choices.isEmpty() ? rangeFor (specs[i]).convertFrom0to1 (value)
-                                                                                  : (float) juce::roundToInt (value * (float) (specs[i].choices.size() - 1));
     }
     else if (controller.startsWith ("fx:"))
     {
@@ -2190,7 +2101,7 @@ void TrackAudioEngine::playAutomation()
                 if (! event.hasType (ShepherdIDs::SEQUENCE_EVENT) || (int) event.getProperty (ShepherdIDs::type, -1) != SequenceEventType::automation)
                     continue;
                 const auto controller = event.getProperty (ShepherdIDs::controller).toString();
-                if (! (controller.startsWith ("param:") || controller.startsWith ("fx:") || controller.startsWith ("synth:")))
+                if (! (controller.startsWith ("param:") || controller.startsWith ("fx:")))
                     continue;
                 const auto key = juce::String (t) + "|" + controller;
                 const auto touched = laneTouchedAt.find (key);
@@ -2375,11 +2286,33 @@ std::shared_ptr<AudioEffectModule> TrackAudioEngine::getOrCreateBuiltInEffect (c
 void TrackAudioEngine::rebuild()
 {
     needsRebuild = false;
+    // Sessions saved when Shepherd had a test synth: those tracks play Macro Oscillator instead
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            break;
+        auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
+        if (audio.getProperty (TrackAudioIDs::source).toString() != "synth")
+            continue;
+        for (int i = audio.getNumProperties(); --i >= 0;)
+            if (audio.getPropertyName (i).toString().startsWith ("synth_"))
+                audio.removeProperty (audio.getPropertyName (i), nullptr);
+        juce::String source = "none";
+        for (const auto& description : BundledInstruments::descriptions())
+            if (BundledInstruments::kindOf (description) == BundledInstruments::Kind::macroOscillator)
+                if (auto xml = description.createXml())
+                {
+                    audio.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
+                    audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
+                    source = "plugin";
+                }
+        audio.setProperty (TrackAudioIDs::source, source, nullptr);
+    }
     struct Config
     {
         juce::String uuid;
-        bool usePlugin = false, useTestSynth = false, useAudio = false;
-        std::array<float, TestSynthSpec::numParameters> testSynthParameters {};
+        bool usePlugin = false, useAudio = false;
         std::shared_ptr<PluginSlot> instrument;
         std::vector<TrackRender::Effect> effects;
         std::pair<int, int> inputChannels { -1, -1 };
@@ -2402,19 +2335,11 @@ void TrackAudioEngine::rebuild()
         const auto audio = track.getChildWithName (TrackAudioIDs::TRACK_AUDIO);
         const auto source = audio.getProperty (TrackAudioIDs::source, "device").toString();
         config.usePlugin = source == "plugin";
-        config.useTestSynth = source == "synth";
         config.useAudio = source == "audio";
         const bool noSource = source == "none";  // The track plays nothing (new sessions start so)
         if (config.useAudio || noSource)
             config.sendMidiToDevice = false;
         config.instrumentMpe = audio.getProperty (TrackAudioIDs::instrumentMpe, false);
-        if (config.useTestSynth)
-        {
-            config.sendMidiToDevice = false;
-            const auto specs = TestSynthSpec::getParameters();
-            for (size_t i = 0; i < specs.size(); ++i)
-                config.testSynthParameters[i] = audio.getProperty (TestSynthSpec::propertyFor (specs[i].id), specs[i].defaultValue);
-        }
         config.gain = juce::Decibels::decibelsToGain ((float) audio.getProperty (TrackAudioIDs::gain, 0.0f), -80.0f);
         config.pan = audio.getProperty (TrackAudioIDs::pan, 0.0f);
         config.mute = audio.getProperty (TrackAudioIDs::mute, false);
@@ -2507,17 +2432,6 @@ void TrackAudioEngine::rebuild()
     for (size_t i = 0; i < configs.size(); ++i)
         if (configs[i].useAudio && newRenderTracks[i]->take == nullptr)
             newTakes[i] = std::make_shared<AudioTake>();
-    // Test synths for the tracks that need one (created here, not while holding the lock)
-    std::vector<std::unique_ptr<TestSynth>> newTestSynths (configs.size());
-    for (size_t i = 0; i < configs.size(); ++i)
-    {
-        if (configs[i].useTestSynth && newRenderTracks[i]->testSynth == nullptr)
-        {
-            newTestSynths[i] = std::make_unique<TestSynth>();
-            newTestSynths[i]->setCurrentPlaybackSampleRate (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
-        }
-    }
-
     // Swap (holding the engine lock: the audio thread is not rendering); what is not used anymore is deleted after
     std::vector<std::shared_ptr<TrackRender>> oldRenderTracks;
     std::vector<std::shared_ptr<juce::AudioBuffer<float>>> oldTaps;  // (deleted after, not holding the lock)
@@ -2529,16 +2443,10 @@ void TrackAudioEngine::rebuild()
             const bool isNew = render.instrument == nullptr && render.effects.empty() && ! render.usePlugin && render.inputChannels.first < 0;
             render.trackIndex = (int) i;
             render.usePlugin = configs[i].usePlugin;
-            render.useTestSynth = configs[i].useTestSynth;
             render.useAudio = configs[i].useAudio;
             if (newTakes[i] != nullptr)
                 render.take = newTakes[i];
             render.instrumentMpe = configs[i].instrumentMpe;
-            if (newTestSynths[i] != nullptr)
-                render.testSynth = std::move (newTestSynths[i]);
-            if (render.testSynth != nullptr)
-                for (size_t p = 0; p < render.testSynth->parameters.size(); ++p)
-                    render.testSynth->parameters[p] = configs[i].testSynthParameters[p];
             render.instrument = configs[i].instrument;
             render.effects = configs[i].effects;
             render.inputChannels = configs[i].inputChannels;
@@ -2662,27 +2570,6 @@ void TrackAudioEngine::setSource (int trackIndex, const juce::String& source)
     rebuild();
 }
 
-void TrackAudioEngine::setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value)
-{
-    auto audio = getTrackAudioState (trackIndex);
-    if (! audio.isValid())
-        return;
-    audio.setProperty (TestSynthSpec::propertyFor (parameterId), value, nullptr);
-    for (const auto& spec : TestSynthSpec::getParameters())
-        if (spec.id == parameterId && spec.id != "mpe")
-            parameterChangedByUser (trackIndex, "synth:" + parameterId,
-                                    spec.choices.isEmpty() ? rangeFor (spec).convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value))
-                                                           : value / (float) juce::jmax (1, spec.choices.size() - 1));
-    // Straight to the synth (no rebuild)
-    const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
-    if (it == renderTracksByUuid.end() || it->second->testSynth == nullptr)
-        return;
-    const auto specs = TestSynthSpec::getParameters();
-    for (size_t i = 0; i < specs.size(); ++i)
-        if (specs[i].id == parameterId)
-            it->second->testSynth->parameters[i] = value;
-}
-
 void TrackAudioEngine::setInstrumentMpe (int trackIndex, bool shouldBeMpe)
 {
     auto audio = getTrackAudioState (trackIndex);
@@ -2700,22 +2587,6 @@ bool TrackAudioEngine::getInstrumentMpe (int trackIndex)
     return getTrackAudioState (trackIndex, false).getProperty (TrackAudioIDs::instrumentMpe, false);
 }
 
-float TrackAudioEngine::getTestSynthParameter (int trackIndex, const juce::String& parameterId)
-{
-    const auto audio = getTrackAudioState (trackIndex, false);
-    // What the synth plays (automation changes it), or the setting
-    const auto it = renderTracksByUuid.find (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString());
-    const auto specs = TestSynthSpec::getParameters();
-    if (it != renderTracksByUuid.end() && it->second->testSynth != nullptr)
-        for (size_t i = 0; i < specs.size(); ++i)
-            if (specs[i].id == parameterId)
-                return it->second->testSynth->parameters[i];
-    for (const auto& spec : specs)
-        if (spec.id == parameterId)
-            return audio.isValid() ? (float) audio.getProperty (TestSynthSpec::propertyFor (parameterId), spec.defaultValue) : spec.defaultValue;
-    return 0.0f;
-}
-
 void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescription& description)
 {
     auto audio = getTrackAudioState (trackIndex);
@@ -2725,6 +2596,7 @@ void TrackAudioEngine::setInstrument (int trackIndex, const juce::PluginDescript
         audio.setProperty (TrackAudioIDs::pluginDescription, xml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
     audio.setProperty (TrackAudioIDs::pluginState, "", nullptr);
     audio.removeProperty (TrackAudioIDs::shownParameters, nullptr);
+    audio.removeProperty (TrackAudioIDs::presetModified, nullptr);
     audio.removeProperty (TrackAudioIDs::parameterPage, nullptr);  // The first page of the new plugin
     audio.setProperty (TrackAudioIDs::source, "plugin", nullptr);
     pluginSlots.erase (getTrackState (trackIndex).getProperty (ShepherdIDs::uuid).toString() + "/instrument");
@@ -2875,16 +2747,6 @@ TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackI
     };
     if (controller.startsWith ("param:"))
         fromPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
-    else if (controller.startsWith ("synth:"))
-    {
-        const auto id = controller.substring (6);
-        for (const auto& spec : TestSynthSpec::getParameters())
-            if (spec.id == id)
-            {
-                fromSpec (spec, getTestSynthParameter (trackIndex, id));
-                info.valueText = TestSynthSpec::valueText (spec, getTestSynthParameter (trackIndex, id));
-            }
-    }
     else if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
@@ -2926,13 +2788,6 @@ void TrackAudioEngine::setControllerValue (int trackIndex, const juce::String& c
     };
     if (controller.startsWith ("param:"))
         setPlugin (getInstrumentSlot (trackIndex).get(), controller.substring (6).getIntValue());
-    else if (controller.startsWith ("synth:"))
-    {
-        const auto id = controller.substring (6);
-        for (const auto& spec : TestSynthSpec::getParameters())
-            if (spec.id == id)
-                setTestSynthParameter (trackIndex, id, denormalise (spec));
-    }
     else if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
@@ -3044,13 +2899,6 @@ juce::StringArray TrackAudioEngine::getDefaultMasterControllers (int trackIndex,
             for (int i = 0; i < juce::jmin (limit, slot->instance->getParameters().size()); ++i)
                 controllers.add ("param:" + juce::String (i));
         }
-        return controllers;
-    }
-    if (source == "synth")
-    {
-        for (const auto& spec : TestSynthSpec::getParameters())
-            if (controllers.size() < limit)
-                controllers.add ("synth:" + spec.id);
         return controllers;
     }
     if (source == "device" || source == "none" || source.isEmpty())

@@ -144,8 +144,7 @@ if(SHEPHERD_CA72)
     endif()
     list(APPEND shepherd_resources 3rdParty/ca72/CA72License.txt 3rdParty/ca72/CA72LibmLicense.txt)
 endif()
-option(SHEPHERD_PLAITS "Include Macro Oscillator and FM Six from Plaits DSP" ON)
-option(SHEPHERD_DAISY_DRUMS "Include Daisy Drums" ON)
+option(SHEPHERD_PLAITS "Include Macro Oscillator, Macro Drums and FM Six from Plaits DSP" ON)
 option(SHEPHERD_SOUNDFONT "Include the TinySoundFont-based SoundFont Player" ON)
 option(SHEPHERD_SPECTRAL_STRETCH "Include PaulStretch-style offline audio rendering" ON)
 target_sources(Shepherd PRIVATE Source/BundledInstruments.cpp)
@@ -157,13 +156,6 @@ if(SHEPHERD_PLAITS)
     target_include_directories(Shepherd SYSTEM PRIVATE "${plaits_dir}")
     target_compile_definitions(Shepherd PRIVATE STMLIB_X86=1)
     list(APPEND shepherd_resources 3rdParty/plaits/PlaitsLicense.txt)
-endif()
-if(SHEPHERD_DAISY_DRUMS)
-    set(daisy_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rdParty/daisysp")
-    target_sources(Shepherd PRIVATE "${daisy_dir}/Drums/synthbassdrum.cpp" "${daisy_dir}/Drums/synthsnaredrum.cpp"
-        "${daisy_dir}/Drums/hihat.cpp" "${daisy_dir}/Filters/svf.cpp" "${daisy_dir}/Synthesis/oscillator.cpp")
-    target_include_directories(Shepherd SYSTEM PRIVATE "${daisy_dir}" "${daisy_dir}/Utility")
-    list(APPEND shepherd_resources 3rdParty/daisysp/DaisySPLicense.txt)
 endif()
 if(SHEPHERD_SOUNDFONT)
     list(APPEND shepherd_resources 3rdParty/tinysoundfont/TinySoundFontLicense.txt)
@@ -177,7 +169,6 @@ target_compile_definitions(Shepherd PRIVATE
     SHEPHERD_AIRWINDOWS=$<BOOL:${SHEPHERD_AIRWINDOWS}>
     SHEPHERD_CA72=$<BOOL:${SHEPHERD_CA72}>
     SHEPHERD_PLAITS=$<BOOL:${SHEPHERD_PLAITS}>
-    SHEPHERD_DAISY_DRUMS=$<BOOL:${SHEPHERD_DAISY_DRUMS}>
     SHEPHERD_SOUNDFONT=$<BOOL:${SHEPHERD_SOUNDFONT}>
     SHEPHERD_SPECTRAL_STRETCH=$<BOOL:${SHEPHERD_SPECTRAL_STRETCH}>
     $<$<CXX_COMPILER_ID:MSVC>:_USE_MATH_DEFINES>)

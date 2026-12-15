@@ -55,12 +55,7 @@ float TrackAudioEngine::normalisedValueOf (int trackIndex, const juce::String& c
 {
     std::vector<EffectParameterSpec> specs;
     juce::String id;
-    if (controller.startsWith ("synth:"))
-    {
-        specs = TestSynthSpec::getParameters();
-        id = controller.substring (6);
-    }
-    else if (controller.startsWith ("fx:"))
+    if (controller.startsWith ("fx:"))
     {
         const auto rest = controller.substring (3);
         const auto effect = getEffectState (trackIndex, rest.upToFirstOccurrenceOf (":", false, false));
@@ -187,7 +182,9 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     static const juce::StringArray trackActions {
         ACTION_ADDRESS_TRACK_SET_SOURCE, ACTION_ADDRESS_TRACK_SET_INSTRUMENT, ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE,
         ACTION_ADDRESS_TRACK_SET_GAIN, ACTION_ADDRESS_TRACK_SET_PAN, ACTION_ADDRESS_TRACK_SET_MUTE, ACTION_ADDRESS_TRACK_SET_SOLO,
-        ACTION_ADDRESS_TRACK_SET_PARAMETER, ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, ACTION_ADDRESS_TRACK_ADD_EFFECT,
+        ACTION_ADDRESS_TRACK_SET_PARAMETER, ACTION_ADDRESS_TRACK_SET_PARAMETER_PAGE, ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, ACTION_ADDRESS_TRACK_LIST_PRESETS,
+        ACTION_ADDRESS_TRACK_SAVE_PRESET, ACTION_ADDRESS_TRACK_LOAD_PRESET, ACTION_ADDRESS_TRACK_RENAME_PRESET, ACTION_ADDRESS_TRACK_DELETE_PRESET,
+        ACTION_ADDRESS_TRACK_ADD_EFFECT,
         ACTION_ADDRESS_TRACK_REMOVE_EFFECT, ACTION_ADDRESS_TRACK_MOVE_EFFECT, ACTION_ADDRESS_TRACK_SET_EFFECT_BYPASSED,
         ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, ACTION_ADDRESS_TRACK_SET_MASTER_KNOB_NAME, ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS,
         ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, ACTION_ADDRESS_TRACK_SET_AUDIO_RECORD_MODE };
@@ -218,8 +215,8 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
     if (action == ACTION_ADDRESS_TRACK_SET_SOURCE)
     {
         if (auto error = need (1, "the source")) return error;
-        if (! juce::StringArray { "none", "device", "plugin", "synth", "audio" }.contains (parameters[1]))
-            return ActionResult::fail ("Unknown source: " + parameters[1] + " (none, device, plugin, synth or audio)");
+        if (! juce::StringArray { "none", "device", "plugin", "audio" }.contains (parameters[1]))
+            return ActionResult::fail ("Unknown source: " + parameters[1] + " (none, device, plugin or audio)");
         setSource (track, parameters[1]);
         if (parameters[1] == "plugin" && getTrackAudioState (track).getProperty (TrackAudioIDs::pluginDescription).toString().isNotEmpty() && onFinished != nullptr)
         {
@@ -301,18 +298,30 @@ std::optional<ActionResult> TrackAudioEngine::performAction (const juce::String&
                 return ActionResult::fail ("No preset at index " + parameters[2]);
             for (const auto& spec : BuiltInEffects::getParameters (type))
                 setEffectParameter (track, parameters[1], spec.id, BuiltInEffects::getPresetValue (presets[(size_t) index], spec));
+            auto changed = getEffectState (track, parameters[1]);
+            changed.setProperty (TrackAudioIDs::preset, (int) index, nullptr);
+            changed.removeProperty (TrackAudioIDs::userPreset, nullptr);
+            changed.setProperty (TrackAudioIDs::presetModified, false, nullptr);
             return ActionResult::ok();
         }
         const auto slot = parameters[1].isEmpty() ? getInstrumentSlot (track) : getEffectPluginSlot (track, parameters[1]);
         if (slot == nullptr || slot->instance == nullptr)
             return ActionResult::fail ("The plugin is unavailable");
         const auto program = parameters[2].getLargeIntValue();
-        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-        if (program >= slot->instance->getNumPrograms())
-            return ActionResult::fail ("No plugin preset at index " + parameters[2]);
-        slot->instance->setCurrentProgram ((int) program);
+        {
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            if (program >= slot->instance->getNumPrograms())
+                return ActionResult::fail ("No plugin preset at index " + parameters[2]);
+            slot->instance->setCurrentProgram ((int) program);
+        }
+        auto node = parameters[1].isEmpty() ? getTrackAudioState (track) : getEffectState (track, parameters[1]);
+        node.setProperty (TrackAudioIDs::presetModified, false, nullptr);
+        node.removeProperty (TrackAudioIDs::userPreset, nullptr);
         return ActionResult::ok();
     }
+    if (action == ACTION_ADDRESS_TRACK_LIST_PRESETS || action == ACTION_ADDRESS_TRACK_SAVE_PRESET || action == ACTION_ADDRESS_TRACK_LOAD_PRESET
+        || action == ACTION_ADDRESS_TRACK_RENAME_PRESET || action == ACTION_ADDRESS_TRACK_DELETE_PRESET)
+        return performPresetAction (action, track, parameters);
     if (action == ACTION_ADDRESS_TRACK_ADD_EFFECT)
     {
         if (auto error = need (1, "the effect type")) return error;
@@ -781,4 +790,108 @@ ActionResult TrackAudioEngine::setAudioDevice (const juce::var& json)
     if (auto xml = deviceManager.createStateXml())
         xml->writeTo (audioDeviceSettingsFile (sequencer));
     return ActionResult::ok (juce::JSON::parse (sequencer.getState().getChildWithName (ShepherdIDs::AUDIO_DEVICE)["current"].toString()));
+}
+
+ActionResult TrackAudioEngine::performPresetAction (const juce::String& action, int track, const juce::StringArray& parameters)
+{
+    // User presets: parameters[1] the effect ("" for the instrument), [2] the name, [3] the new name (rename)
+    if (parameters.size() < 2)
+        return ActionResult::fail ("Missing the effect (empty for the instrument)");
+    const auto effectUuid = parameters[1];
+    if (effectUuid.isNotEmpty() && ! getEffectState (track, effectUuid).isValid())
+        return ActionResult::fail ("No effect with uuid " + effectUuid);
+    const auto folder = getUserPresetsFolder (track, effectUuid);
+    if (folder == juce::File())
+        return ActionResult::fail ("This instrument has no presets");
+    if (action == ACTION_ADDRESS_TRACK_LIST_PRESETS)
+    {
+        juce::Array<juce::var> names;
+        for (const auto& name : getUserPresets (track, effectUuid))
+            names.add (name);
+        return ActionResult::ok (ActionResult::object ("presets", names));
+    }
+    auto checkedName = [] (const juce::String& name) { return name.trim().isNotEmpty() && juce::File::createLegalFileName (name.trim()) == name.trim(); };
+    if (parameters.size() < 3 || ! checkedName (parameters[2]))
+        return ActionResult::fail ("The preset name is missing or has characters a file name can't have");
+    const auto name = parameters[2].trim();
+    const auto file = folder.getChildFile (name + ".xml");
+    auto node = effectUuid.isEmpty() ? getTrackAudioState (track) : getEffectState (track, effectUuid);
+    const auto effect = effectUuid.isEmpty() ? juce::ValueTree() : node;
+    const bool builtIn = effect.isValid() && effect.getProperty (TrackAudioIDs::effectType).toString() != "plugin";
+    const auto slot = builtIn ? nullptr : effectUuid.isEmpty() ? getInstrumentSlot (track) : getEffectPluginSlot (track, effectUuid);
+
+    if (action == ACTION_ADDRESS_TRACK_SAVE_PRESET)
+    {
+        // A built-in effect: its values; a plugin: its state
+        juce::XmlElement xml ("SHEPHERD_PRESET");
+        if (builtIn)
+        {
+            xml.setAttribute ("effectType", effect.getProperty (TrackAudioIDs::effectType).toString());
+            for (const auto& spec : BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString()))
+                xml.setAttribute (spec.id, (double) (float) effect.getProperty (spec.id, spec.defaultValue));
+        }
+        else
+        {
+            if (slot == nullptr || slot->instance == nullptr)
+                return ActionResult::fail ("The plugin is unavailable");
+            juce::MemoryBlock data;
+            {
+                const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+                slot->instance->getStateInformation (data);
+            }
+            xml.setAttribute ("plugin", slot->description.name);
+            xml.setAttribute ("state", data.toBase64Encoding());
+        }
+        if (! folder.createDirectory() || ! xml.writeTo (file))
+            return ActionResult::fail ("Could not write " + file.getFullPathName());
+    }
+    else if (action == ACTION_ADDRESS_TRACK_LOAD_PRESET)
+    {
+        const auto xml = juce::XmlDocument::parse (file);
+        if (xml == nullptr || ! xml->hasTagName ("SHEPHERD_PRESET"))
+            return ActionResult::fail ("No preset " + name);
+        if (builtIn)
+        {
+            for (const auto& spec : BuiltInEffects::getParameters (effect.getProperty (TrackAudioIDs::effectType).toString()))
+                setEffectParameter (track, effectUuid, spec.id, (float) xml->getDoubleAttribute (spec.id, spec.defaultValue));
+            node.removeProperty (TrackAudioIDs::preset, nullptr);
+        }
+        else
+        {
+            if (slot == nullptr || slot->instance == nullptr)
+                return ActionResult::fail ("The plugin is unavailable");
+            juce::MemoryBlock data;
+            if (! data.fromBase64Encoding (xml->getStringAttribute ("state")))
+                return ActionResult::fail ("The preset " + name + " is damaged");
+            const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
+            slot->instance->setStateInformation (data.getData(), (int) data.getSize());
+        }
+    }
+    else if (action == ACTION_ADDRESS_TRACK_RENAME_PRESET)
+    {
+        if (parameters.size() < 4 || ! checkedName (parameters[3]))
+            return ActionResult::fail ("The new name is missing or has characters a file name can't have");
+        const auto newName = parameters[3].trim();
+        if (! file.existsAsFile())
+            return ActionResult::fail ("No preset " + name);
+        if (newName != name && folder.getChildFile (newName + ".xml").exists())
+            return ActionResult::fail ("There is already a preset " + newName);
+        if (! file.moveFileTo (folder.getChildFile (newName + ".xml")))
+            return ActionResult::fail ("Could not rename " + name);
+        if (node.getProperty (TrackAudioIDs::userPreset).toString() == name)
+            node.setProperty (TrackAudioIDs::userPreset, newName, nullptr);
+        return ActionResult::ok();
+    }
+    else if (action == ACTION_ADDRESS_TRACK_DELETE_PRESET)
+    {
+        if (! file.existsAsFile() || ! file.deleteFile())
+            return ActionResult::fail ("Could not delete " + name);
+        if (node.getProperty (TrackAudioIDs::userPreset).toString() == name)
+            node.removeProperty (TrackAudioIDs::userPreset, nullptr);
+        return ActionResult::ok();
+    }
+    // Saved or loaded: it is the preset chosen, not modified
+    node.setProperty (TrackAudioIDs::userPreset, name, nullptr);
+    node.setProperty (TrackAudioIDs::presetModified, false, nullptr);
+    return ActionResult::ok();
 }

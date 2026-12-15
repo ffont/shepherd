@@ -702,7 +702,6 @@ juce::String DevicePage::sourceName() const
         const auto slot = engine.getInstrumentSlot (track);
         return slot == nullptr ? juce::String ("Plugin") : slot->loading ? juce::String ("Loading...") : slot->instance != nullptr ? slot->instance->getName() : juce::String ("Plugin");
     }
-    if (source == "synth") return "Test synth";
     if (source == "none") return "No instrument";
     const auto device = ui.deviceDefinitions != nullptr ? ui.deviceDefinitions->getTrackDeviceName (track) : juce::String();
     return device.isNotEmpty() ? device : juce::String ("No device");
@@ -799,9 +798,6 @@ juce::StringArray DevicePage::getControllers()
         if (source == "plugin")
             for (auto index : engine.getShownInstrumentParameters (track))
                 controllers.add ("param:" + juce::String (index));
-        else if (source == "synth")
-            for (const auto& spec : TestSynthSpec::getParameters())
-                controllers.add ("synth:" + spec.id);
         else if (source == "device" && ui.deviceDefinitions != nullptr)
             for (const auto* control : ui.deviceDefinitions->getPageControls (ui.deviceDefinitions->getTrackDeviceName (track)))
                 controllers.add ("cc:" + juce::String (control->cc));
@@ -1108,22 +1104,7 @@ int DevicePage::chainOffset (const std::vector<Slot>& slots) const
 
 void DevicePage::showEffectPresets (const Slot& slot)
 {
-    juce::ValueTree effect;
-    for (const auto& e : ui.audioEngine->getTrackAudioState (track, false))
-        if (e.getProperty (TrackAudioIDs::uuid).toString() == slot.effectUuid)
-            effect = e;
-    const int current = effect.isValid() ? BuiltInEffects::findPreset (effect) : -1;
-    const auto presets = BuiltInEffects::getPresets (slot.type);
-    MenuModel menu;
-    menu.addSectionHeader (slot.name + " presets");
-    for (int i = 0; i < (int) presets.size(); ++i)
-        menu.addItem (presets[(size_t) i].name, true, i == current, [owner = &ui, trackIndex = track, uuid = slot.effectUuid, i]
-        {
-            const auto result = owner->audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, trackIndex, { uuid, juce::String (i) });
-            if (! result.isOk())
-                owner->notify (result.error);
-        });
-    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
+    ui.openPushPage (std::make_unique<PushListPage> (ui.makePresetMenu (track, slot.effectUuid)));
 }
 
 bool DevicePage::buttonPressed (int cc, bool shift)
@@ -1284,7 +1265,6 @@ void DevicePage::showSourceMenu (ShepherdUI& ui, int track)
     menu.items.back().checked = source == "device";
 
     MenuModel plugins;
-    plugins.addItem ("Test synth", true, source == "synth", setSource ("synth"));
     const auto description = engine.getTrackAudioState (track, false).getProperty (TrackAudioIDs::pluginDescription).toString();
     for (const auto& plugin : engine.getInstrumentPlugins())
         plugins.addItem (plugin.name, true, source == "plugin" && description.contains (plugin.fileOrIdentifier), [&ui, track, identifier = plugin.createIdentifierString()]
@@ -1292,7 +1272,7 @@ void DevicePage::showSourceMenu (ShepherdUI& ui, int track)
             ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { identifier });
         });
     menu.addSubMenu ("Plugin", plugins);
-    menu.items.back().checked = source == "plugin" || source == "synth";
+    menu.items.back().checked = source == "plugin";
     menu.addItem ("Audio", true, source == "audio", setSource ("audio"));
     ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
 }
@@ -1878,7 +1858,10 @@ std::array<PushDisplay::KnobInfo, 8> DeviceUIPage::getKnobs()
         if (! info.valid)
             continue;
         const int master = ui.audioEngine->getMasterKnobOf (track, controllers[k]);
-        const auto title = declared != nullptr && ! declared->title.empty() ? juce::String (declared->title) : info.name.toUpperCase().substring (0, 14);
+        auto name = info.name;
+        if (hasBuiltInPage() && name.startsWith ("Pad "))  // (Macro Drums: "Pad 3 Timbre", on pad 3's page)
+            name = name.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);
+        const auto title = declared != nullptr && ! declared->title.empty() ? juce::String (declared->title) : name.toUpperCase().substring (0, 14);
         knobs[(size_t) k] = { title + (master >= 0 ? " [" + juce::String (master + 1) + "]" : juce::String()), info.valueText,
                               declared != nullptr ? PushUIDisplayList::resolve (declared->colour, colour, colour) : colour, info.value,
                               declared == nullptr || declared->round, declared != nullptr && declared->bipolar,
@@ -1975,8 +1958,11 @@ std::array<PushButtonInfo, 8> DeviceUIPage::getUpperRow()
         if (bundled == BundledInstruments::Kind::soundFont)
             row[2] = { "Open SF2", juce::Colour (0xffa7d588) };
         else if (instrumentPages.size() > 1)
-            for (size_t i = 0; i < instrumentPages.size() && i < 6; ++i)
-                row[i + 2] = { instrumentPages[i].name, juce::Colour (instrumentPages[i].groups.front().colour), false, (int) i == instrumentPage };
+            for (int i = 0; i < 6 && firstPageShown() + i < (int) instrumentPages.size(); ++i)
+            {
+                const auto& page = instrumentPages[(size_t) (firstPageShown() + i)];
+                row[(size_t) i + 2] = { page.name, juce::Colour (page.groups.front().colour), false, firstPageShown() + i == instrumentPage };
+            }
         return row;
     }
     row[1] = { "Presets", ShepherdColours::white };
@@ -2013,8 +1999,8 @@ void DeviceUIPage::upperRowPressed (int index)
                 if (auto plugin = slot.lock())
                     ui.showPluginEditor (plugin, "SoundFont Player");
         }
-        else if (juce::isPositiveAndBelow (index - 2, (int) instrumentPages.size()))
-            instrumentPage = index - 2;
+        else if (juce::isPositiveAndBelow (firstPageShown() + index - 2, (int) instrumentPages.size()))
+            instrumentPage = firstPageShown() + index - 2;
         return;
     }
     if (index == 1)
@@ -2031,6 +2017,12 @@ void DeviceUIPage::upperRowPressed (int index)
         selected = firstShown + index - 2;
 }
 
+int DeviceUIPage::firstPageShown() const
+{
+    // With more than 6 pages, the upper row shows the 6 around the current one
+    return juce::jlimit (0, juce::jmax (0, (int) instrumentPages.size() - 6), instrumentPage - 2);
+}
+
 const BundledInstruments::ControlPage* DeviceUIPage::currentInstrumentPage() const
 {
     if (instrumentPages.empty())
@@ -2043,35 +2035,8 @@ void DeviceUIPage::showPresets()
     const auto plugin = slot.lock();
     if (plugin == nullptr || plugin->instance == nullptr)
         return;
-
-    MenuModel menu;
-    menu.addSectionHeader (plugin->description.name + " presets");
-    {
-        const juce::ScopedLock engineLock (ShepherdHelpers::getEngineLock());
-        const auto unusedName = isCustom() ? juce::String (displayList.getLayout().unusedProgramName) : juce::String();
-        const int count = plugin->instance->getNumPrograms();
-        const int current = count > 0 ? plugin->instance->getCurrentProgram() : -1;
-        for (int i = 0; i < count; ++i)
-        {
-            const auto name = plugin->instance->getProgramName (i).trim();
-            if (unusedName.isNotEmpty() && name == unusedName)
-                continue;
-            menu.addItem (name.isNotEmpty() ? name : "Preset " + juce::String (i + 1), true, i == current,
-                          [owner = &ui, trackIndex = track, effect = effectUuid, expected = slot, i]
-            {
-                const auto opened = expected.lock();
-                auto& engine = *owner->audioEngine;
-                const auto target = effect.isEmpty() ? engine.getInstrumentSlot (trackIndex) : engine.getEffectPluginSlot (trackIndex, effect);
-                if (opened != nullptr && opened == target)
-                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, trackIndex, { effect, juce::String (i) });
-                else
-                    owner->notify ("The plugin is unavailable");
-            });
-        }
-        if (menu.items.size() == 1)
-            menu.addItem ("No presets available", false, false, {});
-    }
-    ui.openPushPage (std::make_unique<PushListPage> (std::move (menu)));
+    const auto unusedName = isCustom() ? juce::String (displayList.getLayout().unusedProgramName) : juce::String();
+    ui.openPushPage (std::make_unique<PushListPage> (ui.makePresetMenu (track, effectUuid, unusedName)));
 }
 
 std::array<PushButtonInfo, 8> DeviceUIPage::getLowerRow()
@@ -2160,6 +2125,13 @@ bool DeviceUIPage::buttonPressed (int cc, bool /*shift*/)
             return true;
         case Push2::pageLeft:
         case Push2::pageRight:
+            if (hasBuiltInPage())
+            {
+                // The previous or next page of the instrument (the upper row shows 6 of them)
+                if (instrumentPages.size() > 1)
+                    instrumentPage = juce::jlimit (0, (int) instrumentPages.size() - 1, instrumentPage + (cc == Push2::pageRight ? 1 : -1));
+                return true;
+            }
             if (isCustom())
             {
                 if (! displayList.getLayout().usesPageButtons)
@@ -2191,7 +2163,8 @@ bool DeviceUIPage::getButtonColour (int cc, juce::Colour& colour)
 {
     if (cc == Push2::pageLeft || cc == Push2::pageRight)
     {
-        const bool more = isCustom() ? displayList.getLayout().usesPageButtons
+        const bool more = hasBuiltInPage() ? (cc == Push2::pageRight ? instrumentPage < (int) instrumentPages.size() - 1 : instrumentPage > 0)
+                        : isCustom() ? displayList.getLayout().usesPageButtons
                         : cc == Push2::pageRight ? firstShown + sectionsShown < (int) sections.size() : firstShown > 0;
         colour = more ? ShepherdColours::white : ShepherdColours::black;
         return true;
@@ -2330,7 +2303,7 @@ void DeviceUIPage::drawBundledInstrument (juce::Graphics& g)
         return;
     // The instrument's name (and the page's) on the right of the upper row, clear of its buttons
     // (only if the upper row has room: Back, Presets, the pages, and Open SF2)
-    const auto buttons = 2 + (instrumentPages.size() > 1 ? (int) instrumentPages.size() : 0) + (bundled == BundledInstruments::Kind::soundFont ? 1 : 0);
+    const auto buttons = 2 + (instrumentPages.size() > 1 ? juce::jmin (6, (int) instrumentPages.size()) : 0) + (bundled == BundledInstruments::Kind::soundFont ? 1 : 0);
     if (buttons <= 6)
         text (g, instance->getName().toUpperCase() + (instrumentPages.size() > 1 ? " / " + page->name.toUpperCase() : juce::String()),
               { 720.0f, 0.0f, 236.0f, upperRowHeight }, 13.0f, ShepherdColours::white, juce::Justification::centredRight);

@@ -1235,12 +1235,10 @@ void ShepherdUI::update()
         if (t < (int) tracks.size())
         {
             output = tracks[(size_t) t].getProperty (ShepherdIDs::outputHardwareDeviceName).toString();
-            // A hosted instrument or the test synth: its name instead of the device's
+            // A hosted instrument: its name instead of the device's
             const auto source = tracks[(size_t) t].getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
             if (source == "none")
                 output = {};
-            else if (source == "synth")
-                output = "Test synth";
             else if (source == "audio")
                 output = "Audio";
             else if (source == "plugin")
@@ -3359,6 +3357,80 @@ void ShepherdUI::showMenu (MenuModel& menu, juce::Rectangle<int> target)
     }
 }
 
+MenuModel ShepherdUI::makePresetMenu (int track, const juce::String& effectUuid, const juce::String& skipName)
+{
+    MenuModel menu;
+    auto& engine = *audioEngine;
+    const auto folder = engine.getUserPresetsFolder (track, effectUuid);
+    const auto title = folder.getFileName().fromFirstOccurrenceOf ("Shepherd - ", false, false);
+    menu.addSectionHeader ((title.isNotEmpty() ? title : folder.getFileName()) + " presets");
+    const auto trackUuid = ShepherdModel::getTracks (state())[(size_t) track].getProperty (ShepherdIDs::uuid).toString();
+    // The actions are sent to the track and effect by uuid (the track may have moved when they run)
+    auto run = [this, trackUuid, effectUuid] (const juce::String& address, juce::StringArray arguments)
+    {
+        const int index = sequencer.getTrackIndexWithUUID (trackUuid);
+        arguments.insert (0, effectUuid);
+        const auto result = index >= 0 ? audioEngine->performTrackAction (address, index, arguments) : ActionResult::fail ("The track was removed");
+        if (! result.isOk())
+            notify (result.error);
+    };
+    const auto factory = engine.getFactoryPresets (track, effectUuid);
+    const int current = engine.getFactoryPreset (track, effectUuid);
+    const bool modified = engine.isPresetModified (track, effectUuid);
+    for (int i = 0; i < factory.size(); ++i)
+        if (factory[i] != skipName || skipName.isEmpty())
+            menu.addItem (factory[i] + (i == current && modified ? " *" : ""), true, i == current,
+                          [run, i] { run (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, { juce::String (i) }); });
+    const auto user = engine.getUserPresets (track, effectUuid);
+    const auto chosen = engine.getUserPreset (track, effectUuid);
+    if (! user.isEmpty())
+    {
+        menu.addSectionHeader ("User presets");
+        for (const auto& name : user)
+            menu.addItem (name + (name == chosen && modified ? " *" : ""), true, name == chosen,
+                          [run, name] { run (ACTION_ADDRESS_TRACK_LOAD_PRESET, { name }); });
+    }
+    menu.addSeparator();
+    // Save: a new preset (replacing one of the same name, if confirmed), or the chosen one
+    menu.addItem ("Save as new preset...", [this, run, user, suggestion = engine.getPresetLabel (track, effectUuid).upToLastOccurrenceOf (" *", false, false)]
+    {
+        askText ("Save preset", suggestion.isNotEmpty() ? suggestion : "My preset", {}, [this, run, user] (const juce::String& name)
+        {
+            if (name.isEmpty())
+                return;
+            if (user.contains (name))
+                askConfirmation ("Replace preset", "There is already a preset " + name + ". Replace it?", "Replace",
+                                 [run, name] { run (ACTION_ADDRESS_TRACK_SAVE_PRESET, { name }); });
+            else
+                run (ACTION_ADDRESS_TRACK_SAVE_PRESET, { name });
+        });
+    });
+    if (chosen.isNotEmpty())
+    {
+        menu.addItem ("Save to \"" + chosen + "\"", true, false, modified ? std::function<void()> ([run, chosen] { run (ACTION_ADDRESS_TRACK_SAVE_PRESET, { chosen }); }) : nullptr);
+        menu.addItem ("Rename \"" + chosen + "\"...", [this, run, chosen]
+        {
+            askText ("Rename preset", chosen, {}, [run, chosen] (const juce::String& name)
+            {
+                if (name.isNotEmpty() && name != chosen)
+                    run (ACTION_ADDRESS_TRACK_RENAME_PRESET, { chosen, name });
+            });
+        });
+        menu.addItem ("Delete \"" + chosen + "\"...", [this, run, chosen]
+        {
+            askConfirmation ("Delete preset", "Delete the preset " + chosen + "? It can't be undone.", "Delete",
+                             [run, chosen] { run (ACTION_ADDRESS_TRACK_DELETE_PRESET, { chosen }); });
+        });
+    }
+    return menu;
+}
+
+void ShepherdUI::showPresetMenu (int track, const juce::String& effectUuid, juce::Rectangle<int> target)
+{
+    auto menu = makePresetMenu (track, effectUuid);
+    showMenu (menu, getLocalArea (nullptr, target));
+}
+
 void ShepherdUI::askConfirmation (const juce::String& title, const juce::String& message, const juce::String& button, std::function<void()> onConfirmed,
                                   std::function<void()> onCancelled)
 {
@@ -3595,11 +3667,6 @@ void ShepherdUI::showTrackMenu (int track)
         {
             const bool mpe = audioEngine->getInstrumentMpe (track);
             menu.addItem ("MPE", true, mpe, [this, track, mpe] { audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT_MPE, track, { mpe ? "0" : "1" }); });
-        }
-        else if (source == "synth")
-        {
-            const bool mpe = audioEngine->getTestSynthParameter (track, "mpe") > 0.5f;
-            menu.addItem ("MPE", true, mpe, [this, track, mpe] { audioEngine->setParameterAction (track, "synth:mpe", mpe ? 0.0f : 1.0f); });
         }
         else if (const auto device = tracks[(size_t) track].getProperty (ShepherdIDs::outputHardwareDeviceName).toString(); source == "device" && device.isNotEmpty())
         {
@@ -4202,22 +4269,6 @@ std::array<PushDisplay::KnobInfo, 8> ShepherdUI::getInstrumentKnobs() const
         }
         return knobInfo;
     }
-    if (getSelectedTrackSource() == "synth")
-    {
-        // The test synth's parameters (envelope, waveform, filter, MPE)
-        const auto specs = TestSynthSpec::getParameters();
-        for (size_t k = 0; k < juce::jmin ((size_t) 8, specs.size()); ++k)
-        {
-            const auto& spec = specs[k];
-            const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
-            juce::NormalisableRange<float> range (spec.minimum, spec.maximum);
-            if (spec.isSkewed())
-                range.setSkewForCentre (spec.centre);
-            const float position = range.convertTo0to1 (juce::jlimit (spec.minimum, spec.maximum, value));
-            knobInfo[k] = { spec.name.toUpperCase(), TestSynthSpec::valueText (spec, value), colour, position };
-        }
-        return knobInfo;
-    }
     if (! selectedTrackUsesDevice())
         return knobInfo;
     // The MIDI CCs of the page shown of the device's definition
@@ -4253,17 +4304,6 @@ void ShepherdUI::instrumentKnobIncrement (int knob, int increment)
         }
         return;
     }
-    if (getSelectedTrackSource() == "synth")
-    {
-        // Times in steps of 10 ms (1 below 10 ms), the cutoff in semitones, the choices one by one, others in steps of 0.01
-        const auto specs = TestSynthSpec::getParameters();
-        if (! juce::isPositiveAndBelow (knob, (int) specs.size()))
-            return;
-        const auto& spec = specs[(size_t) knob];
-        const float value = audioEngine->getTestSynthParameter (selectedTrack, spec.id);
-        audioEngine->setParameterAction (selectedTrack, "synth:" + spec.id, TestSynthSpec::increment (spec, value, increment));
-        return;
-    }
     if (! selectedTrackUsesDevice())
         return;
     const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
@@ -4281,8 +4321,6 @@ juce::String ShepherdUI::instrumentControlsText() const
         const int pages = audioEngine->getNumPluginParameterPages (selectedTrack, {});
         return slot->description.name + (pages > 1 ? " (" + juce::String (audioEngine->getPluginParameterPage (selectedTrack, {}) + 1) + "/" + juce::String (pages) + ")" : juce::String());
     }
-    if (getSelectedTrackSource() == "synth")
-        return "Test Synth";
     if (! selectedTrackUsesDevice())
         return "No instrument";
     const auto device = deviceDefinitions->getTrackDeviceName (selectedTrack);
@@ -4449,6 +4487,7 @@ void ShepherdUI::openTrackPanel (int track)
     audioEngine->scanPlugins();  // Plugins installed since the last scan (the scan doesn't instantiate them)
     auto panel = std::make_unique<TrackPanel> (sequencer, *audioEngine, track, deviceDefinitions);
     panel->showPluginEditor = [this] (std::shared_ptr<PluginSlot> slot, const juce::String& title) { showPluginEditor (slot, title); };
+    panel->showPresetMenu = [this] (int track, const juce::String& effectUuid, juce::Rectangle<int> target) { showPresetMenu (track, effectUuid, target); };
     panel->closePluginEditor = [this] (PluginSlot* slot)
     {
         for (auto& floating : floatingPanels)
@@ -4547,10 +4586,18 @@ void ShepherdUI::showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce:
                 {
                     send (ACTION_ADDRESS_TRACK_SET_PARAMETER, { "param:" + juce::String (parameter), juce::String (value, 4) });
                 },
-                [send] (int program)
+                [this, uuid] (juce::Component& button)
                 {
-                    send (ACTION_ADDRESS_TRACK_SET_PLUGIN_PROGRAM, { "", juce::String (program) });
+                    // The preset menu, in the editor's window
+                    const int trackIndex = sequencer.getTrackIndexWithUUID (uuid);
+                    if (audioEngine != nullptr && trackIndex >= 0)
+                        makePresetMenu (trackIndex, {}).toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&button));
                 });
+            static_cast<BundledInstrumentEditor*> (editor.get())->presetLabel = [this, uuid]
+            {
+                const int trackIndex = sequencer.getTrackIndexWithUUID (uuid);
+                return audioEngine != nullptr && trackIndex >= 0 ? audioEngine->getPresetLabel (trackIndex, {}) : juce::String();
+            };
             break;
         }
     }
@@ -4737,6 +4784,17 @@ void ShepherdUI::debugStressStep (juce::Random& random)
     }
 }
 
+namespace
+{
+    /** Debug hooks: a track playing Macro Oscillator (a bundled instrument). */
+    void playBundledSynth (TrackAudioEngine& engine, int track)
+    {
+        for (const auto& description : BundledInstruments::descriptions())
+            if (BundledInstruments::kindOf (description) == BundledInstruments::Kind::macroOscillator)
+                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_INSTRUMENT, track, { description.createIdentifierString() });
+    }
+}
+
 void ShepherdUI::debugOpenPushPage (const juce::String& name)
 {
     const juce::ScopedValueSetter<bool> fromPush (actingFromPush, true);
@@ -4788,8 +4846,8 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     else if (name == "mix" || name == "mixer") showPushView (PushView::mix);
     else if (name == "audioinput" && audioEngine != nullptr)
     {
-        // Track 2 an audio track that records track 1 (with the test synth): its Record track menu
-        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, 0, { "synth" });
+        // Track 2 an audio track that records track 1 (with Macro Oscillator): its Record track menu
+        playBundledSynth (*audioEngine, 0);
         audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, 1, { "audio" });
         const auto firstTrack = ShepherdModel::getTracks (state())[0].getProperty (ShepherdIDs::uuid).toString();
         audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_AUDIO_INPUT, 1, { "track:" + firstTrack });
@@ -4847,12 +4905,12 @@ void ShepherdUI::debugOpenPushPage (const juce::String& name)
     }
     else if ((name == "track" || name == "device") && audioEngine != nullptr)
     {
-        // Track 1 with the test synth, a filter and a compressor; the filter selected (with
+        // Track 1 with Macro Oscillator, a filter and a compressor; the filter selected (with
         // SHEPHERD_DEBUG_TRACK_INSTRUMENT: the track's own devices, the instrument selected)
         const bool ownDevices = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {}).isNotEmpty();
         if (! ownDevices)
         {
-            audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, 0, { "synth" });
+            playBundledSynth (*audioEngine, 0);
             for (const auto* type : { "filter", "compressor" })
                 audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_ADD_EFFECT, 0, { type });
         }
@@ -4916,7 +4974,7 @@ void ShepherdUI::setUpDebugHooks()
         });
     // SHEPHERD_DEBUG_PUSH_PAGE=session|grid|notes|scene|confirm|text|mix|track|device|deviceui|source|trackmenu|audioinput|clip|emptyclip|generate|browse|freesound|settings[:<tab>]:
     //                             opens that Push view or panel (as if asked from the Push) after 1.5 s, for snapshots of
-    //                             the Push display (device: Track view of track 1 with the test synth, a filter and a
+    //                             the Push display (device: Track view of track 1 with Macro Oscillator, a filter and a
     //                             compressor, the filter's controls; source: its source menu; trackmenu: its settings;
     //                             audioinput: track 2 an audio track; text: renaming scene 2; freesound: searches "drum
     //                             loop"; setup:Devices opens that tab; grid: the grid of clips; notes: the note pads;
@@ -5067,13 +5125,13 @@ void ShepherdUI::setUpDebugHooks()
             if (safe == nullptr)
                 return;
             // SHEPHERD_DEBUG_TRACK_EFFECTS=<type>,<type>... adds effects (built-in types, or "plugin:<name>")
-            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it (synth: the test synth;
+            // SHEPHERD_DEBUG_TRACK_INSTRUMENT=<name> plays the first instrument plugin whose name contains it (synth: Macro Oscillator;
             // device:<name>: that MIDI device)
             if (auto* engine = safe->audioEngine)
             {
                 const auto instrument = juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_TRACK_INSTRUMENT", {});
                 if (instrument == "synth")
-                    engine->setSource (trackPanel - 1, "synth");  // The test synth
+                    playBundledSynth (*engine, trackPanel - 1);
                 if (instrument.startsWith ("device:"))  // device:<name>: that MIDI device (with its definition's knobs)
                 {
                     engine->performTrackAction (ACTION_ADDRESS_TRACK_SET_SOURCE, trackPanel - 1, { "device" });
@@ -5338,7 +5396,7 @@ void ShepherdUI::setUpDebugHooks()
                       << " audio=" << (c != nullptr && c->frozenAudio != nullptr ? c->frozenAudio->getNumSamples() : 0)
                       << " peak=" << juce::jmax (left, right) << " canUndo=" << safe->sequencer.canUndo() << std::endl;
         };
-        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) audioEngine->setSource (0, "synth"); });
+        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) playBundledSynth (*audioEngine, 0); });
         juce::Timer::callAfterDelay (1500, [this, print] { print ("before"); toggleFreeze (0, 0); print ("started"); });
         for (int i = 1; i <= 12; ++i)
             juce::Timer::callAfterDelay (1500 + i * 500, [print, i] { print ("t+" + juce::String (i * 0.5)); });
@@ -5383,14 +5441,14 @@ void ShepherdUI::setUpDebugHooks()
             }
         });
     }
-    // SHEPHERD_DEBUG_AUTOMATION_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): records a sweep of the synth's cutoff in clip 1-1,
-    // then prints its lane and the cutoff that the automation plays
+    // SHEPHERD_DEBUG_AUTOMATION_TEST=1 (with SHEPHERD_DEBUG_DEMO=1): records a sweep of Macro Oscillator's harmonics in clip 1-1,
+    // then prints its lane and the value that the automation plays
     if (juce::SystemStats::getEnvironmentVariable ("SHEPHERD_DEBUG_AUTOMATION_TEST", {}) == "1")
     {
-        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) audioEngine->setSource (0, "synth"); });
+        juce::Timer::callAfterDelay (500, [this] { if (audioEngine != nullptr) playBundledSynth (*audioEngine, 0); });
         juce::Timer::callAfterDelay (1200, [this] { clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 0, 0); });
         for (int i = 0; i < 40; ++i)
-            juce::Timer::callAfterDelay (3000 + i * 50, [this, i] { if (audioEngine != nullptr) audioEngine->setTestSynthParameter (0, "cutoff", 200.0f + (float) i * 300.0f); });
+            juce::Timer::callAfterDelay (3000 + i * 50, [this, i] { if (audioEngine != nullptr) audioEngine->setControllerValue (0, "param:1", (float) i / 40.0f); });
         juce::Timer::callAfterDelay (5200, [this] { clipAction (ACTION_ADDRESS_CLIP_RECORD_ON_OFF, 0, 0); });
         for (int i = 0; i < 12; ++i)
             juce::Timer::callAfterDelay (5600 + i * 400, [safe = juce::Component::SafePointer<ShepherdUI> (this), i]
@@ -5403,7 +5461,8 @@ void ShepherdUI::setUpDebugHooks()
                         lanes << event.getProperty (ShepherdIDs::controller).toString() << "=" << event.getProperty (ShepherdIDs::points).toString().substring (0, 80) << "... ";
                 std::cerr << "AUTOTEST " << i << " recording=" << (int) clip.getProperty (ShepherdIDs::recording, false)
                           << " pos=" << (double) clip.getProperty (ShepherdIDs::playheadPositionInBeats, 0.0)
-                          << " cutoff=" << safe->audioEngine->getTestSynthParameter (0, "cutoff") << " lanes: " << lanes << std::endl;
+                          << " harmonics=" << [&] { const auto slot = safe->audioEngine->getInstrumentSlot (0);
+                                                    return slot != nullptr && slot->instance != nullptr ? slot->instance->getParameters()[1]->getValue() : -1.0f; }() << " lanes: " << lanes << std::endl;
             });
     }
     // SHEPHERD_DEBUG_STRESS=1: random actions every 20 ms (clips, notes, tempo, effects, plugins, sessions), to check

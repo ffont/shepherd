@@ -40,7 +40,7 @@ namespace TrackAudioIDs
     #define DECLARE_TRACK_AUDIO_ID(name) const juce::Identifier name (#name);
     DECLARE_TRACK_AUDIO_ID (TRACK_AUDIO)
     DECLARE_TRACK_AUDIO_ID (AUDIO_EFFECT)
-    DECLARE_TRACK_AUDIO_ID (source)             // "none", "device", "plugin", "synth" (the test synth) or "audio" (audio clips)
+    DECLARE_TRACK_AUDIO_ID (source)             // "none", "device", "plugin" or "audio" (audio clips)
     DECLARE_TRACK_AUDIO_ID (audioRecordMode)    // Audio tracks: "replace" (default) or "overdub"
     DECLARE_TRACK_AUDIO_ID (pluginDescription)  // PluginDescription as XML
     DECLARE_TRACK_AUDIO_ID (pluginState)        // Base64
@@ -56,6 +56,9 @@ namespace TrackAudioIDs
     DECLARE_TRACK_AUDIO_ID (masterKnobNames)    // Their names, if renamed ("|"-separated; "": the parameter's)
     DECLARE_TRACK_AUDIO_ID (masterKnobsSource)  // What they started from (see TrackControllers::getSourceSignature)
     DECLARE_TRACK_AUDIO_ID (masterGain)         // dB (a property of the SESSION)
+    DECLARE_TRACK_AUDIO_ID (preset)             // Built-in effects: the preset chosen last (index)
+    DECLARE_TRACK_AUDIO_ID (userPreset)         // The instrument (TRACK_AUDIO) or effect: the user preset chosen last (its name)
+    DECLARE_TRACK_AUDIO_ID (presetModified)     // The instrument (TRACK_AUDIO) or effect: a control changed since its preset was chosen
     DECLARE_TRACK_AUDIO_ID (effectType)         // "filter", "eq", "delay", "reverb", "drive", "compressor", "plugin"
     DECLARE_TRACK_AUDIO_ID (bypassed)
     DECLARE_TRACK_AUDIO_ID (uuid)
@@ -74,55 +77,6 @@ struct EffectParameterSpec
     bool isSkewed() const { return centre != -1.0f && centre > minimum && centre < maximum; }
 };
 
-/** The test synth (an instrument source): a sine oscillator with an ADSR envelope, 8 voices. Its parameters are
-    properties of the track's TRACK_AUDIO, named "synth_<id>". */
-struct TestSynthSpec
-{
-    /** Its parameters, in the order of its knobs (and of TestSynth::parameters): the envelope, the oscillator's
-        waveform, the low-pass filter (pressure opens it up to 3 octaves above its cutoff) and MPE (whether it gets
-        the notes as MPE, with per-note pitch bend and pressure, or as standard MIDI: channel pitch bend, and
-        polyphonic aftertouch for pressure). */
-    static std::vector<EffectParameterSpec> getParameters()
-    {
-        return { { "attack", "Attack", " ms", 1.0f, 5000.0f, 10.0f, 200.0f },
-                 { "decay", "Decay", " ms", 1.0f, 5000.0f, 300.0f, 400.0f },
-                 { "sustain", "Sustain", "", 0.0f, 1.0f, 0.7f },
-                 { "release", "Release", " ms", 1.0f, 5000.0f, 300.0f, 400.0f },
-                 { "waveform", "Waveform", "", 0.0f, 3.0f, 2.0f, -1.0f, { "Sine", "Triangle", "Saw", "Square" } },
-                 { "cutoff", "Cutoff", " Hz", 30.0f, 18000.0f, 1500.0f, 1000.0f },
-                 { "resonance", "Resonance", "", 0.0f, 1.0f, 0.2f },
-                 { "mpe", "MPE", "", 0.0f, 1.0f, 0.0f, -1.0f, { "Off", "On" } } };
-    }
-    enum Index { attack, decay, sustain, release, waveform, cutoff, resonance, mpe, numParameters };
-    static constexpr int pressureOctaves = 3;  // How much the pressure opens the filter
-
-    static juce::Identifier propertyFor (const juce::String& id) { return juce::Identifier ("synth_" + id); }
-
-    /** A parameter's value as text (e.g. "Saw", "1.2 kHz", "300 ms"). */
-    static juce::String valueText (const EffectParameterSpec& spec, float value)
-    {
-        if (! spec.choices.isEmpty())
-            return spec.choices[juce::jlimit (0, spec.choices.size() - 1, juce::roundToInt (value))];
-        if (spec.suffix == " ms")
-            return juce::String (juce::roundToInt (value)) + " ms";
-        if (spec.suffix == " Hz")
-            return value >= 1000.0f ? juce::String (value / 1000.0f, value >= 10000.0f ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (value)) + " Hz";
-        return juce::String (value, 2);
-    }
-
-    /** The value after turning an encoder by increment steps. */
-    static float increment (const EffectParameterSpec& spec, float value, int increment)
-    {
-        if (! spec.choices.isEmpty())
-            return (float) juce::jlimit (0, spec.choices.size() - 1, juce::roundToInt (value) + increment);
-        if (spec.suffix == " ms")  // Steps of 10 ms (1 below 10 ms)
-            return juce::jlimit (spec.minimum, spec.maximum, value + (value < 10.0f || (value <= 10.0f && increment < 0) ? 1.0f : 10.0f) * (float) increment);
-        if (spec.suffix == " Hz")  // Steps of a twelfth of an octave
-            return juce::jlimit (spec.minimum, spec.maximum, value * std::pow (2.0f, (float) increment / 12.0f));
-        return juce::jlimit (spec.minimum, spec.maximum, value + 0.01f * (float) increment);
-    }
-};
-
 /** The built-in effects and their parameters. */
 struct BuiltInEffects
 {
@@ -137,7 +91,7 @@ struct BuiltInEffects
     /** The value of a parameter in a preset. */
     static float getPresetValue (const Preset& preset, const EffectParameterSpec& spec);
     /** The preset whose values the effect has (its state, an AUDIO_EFFECT node), or -1. */
-    static int findPreset (const juce::ValueTree& effect);
+    static int findPreset (const juce::ValueTree& effect);  // (The one chosen last, or, in old sessions, the one it matches)
 
     // EQ: 4 bands (low shelf, two peaks, high shelf), each with 3 parameters (frequency, gain and Q, in this order)
     static constexpr int numEqBands = 4;
@@ -202,7 +156,7 @@ public:
     /** The settings of a track (created if needed). */
     juce::ValueTree getTrackAudioState (int trackIndex, bool createIfNeeded = true);
 
-    void setSource (int trackIndex, const juce::String& source);          // "none", "device", "plugin", "synth" or "audio"
+    void setSource (int trackIndex, const juce::String& source);          // "none", "device", "plugin" or "audio"
     bool isAudioTrack (int trackIndex) const;
 
     // Audio tracks (see AudioClip.h) ---------------------------------------------------------------------------------
@@ -224,9 +178,6 @@ public:
     bool isPreviewPlaying() const { return previewPlaying.load(); }
     /** Whether a clip's audio is being loaded or stretched (in the background). */
     bool isClipAudioLoading (const Clip* clip) const;
-    /** A parameter of a track's test synth (an id of TestSynthSpec) and its value. */
-    void setTestSynthParameter (int trackIndex, const juce::String& parameterId, float value);
-    float getTestSynthParameter (int trackIndex, const juce::String& parameterId);
     /** Whether the track's instrument plugin receives the notes as MPE (each in a channel of its own, lower zone) or
         as standard MIDI. */
     void setInstrumentMpe (int trackIndex, bool shouldBeMpe);
@@ -284,7 +235,7 @@ public:
     juce::String getMasterKnobsSignature (int trackIndex);
     /** The knob a parameter is assigned to (-1 if none). */
     int getMasterKnobOf (int trackIndex, const juce::String& controller);
-    /** The default parameters of the knobs (the first 8 it finds): the instrument plugin's, the test synth's or, for
+    /** The default parameters of the knobs (the first 8 it finds): the instrument plugin's or, for
         tracks without them, the ones of the first effects. Empty for external devices (see TrackControllers::getDefaults). */
     juce::StringArray getDefaultMasterControllers (int trackIndex, int limit = 8);
 
@@ -326,9 +277,23 @@ public:
 
     /** Parameter automation: a parameter changed with a knob (message thread). If a clip of the track records, the value
         (0..1) goes to its lane of that parameter: "param:<index>" (the instrument plugin), "fx:<effect uuid>:<index or
-        id>" (an effect plugin's parameter index, or a built-in effect's parameter id) or "synth:<id>" (the test
-        synth). The engine plays the lanes of the playing clips (except for a moment after a knob touches them). */
+        id>" (an effect plugin's parameter index, or a built-in effect's parameter id). The engine plays the lanes of the playing clips (except for a moment after a knob touches them). */
     void parameterChangedByUser (int trackIndex, const juce::String& controller, float normalisedValue);
+    /** Whether a control of the instrument ("" ) or of an effect changed since its preset was chosen (the UI shows a "*"). */
+    bool isPresetModified (int trackIndex, const juce::String& effectUuid);
+
+    /** User presets: files in "presets/<instrument or effect>" in the data location, for every session. A built-in
+        effect's hold its values, a plugin's its state. */
+    juce::File getUserPresetsFolder (int trackIndex, const juce::String& effectUuid);  // Invalid if it has no presets
+    juce::StringArray getUserPresets (int trackIndex, const juce::String& effectUuid);
+    /** The user preset chosen last, if this device has it (otherwise ""). */
+    juce::String getUserPreset (int trackIndex, const juce::String& effectUuid);
+    /** The factory presets (a built-in effect's, or the plugin's programs), and the one chosen (-1: none, or a user preset). */
+    juce::StringArray getFactoryPresets (int trackIndex, const juce::String& effectUuid);
+    int getFactoryPreset (int trackIndex, const juce::String& effectUuid);
+    /** The preset's name to show: the one chosen (with " *" if modified), or "" if none. */
+    juce::String getPresetLabel (int trackIndex, const juce::String& effectUuid);
+    ActionResult performPresetAction (const juce::String& action, int track, const juce::StringArray& parameters);
     static juce::NormalisableRange<float> rangeFor (const EffectParameterSpec& spec);
 
     std::function<void (const juce::String&)> onMessage;  // Errors and notifications for the UI
@@ -344,9 +309,9 @@ public:
     /** The same for other actions (e.g. /session/setMasterGain). */
     ActionResult performUiAction (const juce::String& action, const juce::StringArray& parameters = {});
 
-    /** The value (0..1) of a built-in effect's or the test synth's parameter, for /track/setParameter. */
+    /** The value (0..1) of a built-in effect's parameter, for /track/setParameter. */
     static float normalisedValueOf (const EffectParameterSpec& spec, float value);
-    /** The same for a controller of the track ("synth:<id>", "fx:<uuid>:<id>" of a built-in effect); other
+    /** The same for a controller of the track ("fx:<uuid>:<id>" of a built-in effect); other
         controllers' values are already 0..1. */
     float normalisedValueOf (int trackIndex, const juce::String& controller, float value);
     /** Sets a parameter from a value in its own range (e.g. Hz), with /track/setParameter. */
@@ -362,7 +327,6 @@ public:
 
 private:
     struct TrackRender;
-    class TestSynth;
 
     /** The actions of the engine (TrackAudioEngineActions.cpp), registered with the Sequencer. */
     std::optional<ActionResult> performAction (const juce::String& action, const juce::StringArray& parameters, ActionCompletion onFinished);

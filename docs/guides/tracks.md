@@ -6,15 +6,14 @@ its gain, pan, mute and solo, the 8 knobs at the top, and its effects.
 ## What a track plays
 
 ```python
-track.set_source('synth')   # The built-in test synth
+track.set_instrument('Macro Oscillator')   # A bundled instrument (the source becomes 'plugin')
 ```
 
 | Source | What the track plays |
 | --- | --- |
 | `'none'` | Nothing (new sessions start so). |
 | `'device'` | Its MIDI goes to an output hardware device: `track.set_output_hardware_device('Minilogue')` (its short name). |
-| `'plugin'` | An instrument plugin: `track.set_instrument(...)`. |
-| `'synth'` | The built-in test synth. |
+| `'plugin'` | A bundled instrument or an instrument plugin: `track.set_instrument(...)`. |
 | `'audio'` | Audio clips: clips that play audio files and record the audio input (see [audio clips](clips.md#audio-clips)). |
 
 `track.audio.source` is the current one.
@@ -50,22 +49,29 @@ With the corresponding build flags enabled, **Source → Plugin** also offers:
   ten original presets. Adjust algorithm, brightness, contour, feedback, level, modulation depth and envelope, each
   operator's frequency ratio, fine tune, detune and level, an LFO (rate, delay, vibrato, tremolo, waveform) and the
   velocity sensitivity.
-- **Daisy Drums**, with kick on MIDI notes 35 and 36, snare on 38 and 40, and hi-hat on 42, 44 (closed) and 46 (open):
-  each drum's tune, decay, tone and level, the kick's dirt, punch and punch decay, the snare's snap and FM, and the
-  hi-hat's pitch, noise and open decay.
+- **Macro Drums**, a kit of 16 pads on MIDI notes 36 to 51 (the Push's 4×4 drum pads). Each pad is a voice of the
+  same engine as Macro Oscillator, with its own model (any of the 24, among them kick, snare, hi-hat, modal and
+  string), harmonics, timbre, morph, decay, colour, tune and level. Four kits: Standard, Electro, Metal & Wood and
+  Found Sounds.
 - **SoundFont Player**. Open its plugin editor to import an SF2 file, then choose a patch with **Presets** on Push.
   Shepherd saves the imported bank's local path and the selected patch with the session. A session moved to another device
   needs the bank imported there too.
 
 In the desktop track panel, select **Show plugin UI** to open the instrument editor. Ladder Synth, FM Six,
-Macro Oscillator, and Daisy Drums have dedicated Shepherd panels with all their controls. SoundFont Player opens its bank chooser.
+Macro Oscillator, and Macro Drums (a tab a pad) have dedicated Shepherd panels with all their controls. SoundFont Player opens its bank chooser.
 
 The bundled instruments and the built-in effects have presets. Choose one from the **Preset** menu in the instrument
 or effect card of the track panel (plugins with several programs have it too), with **Presets** on the Push device
-page, or with `set_plugin_program(index)`.
+page, or with `set_plugin_program(index)`. The preset chosen stays shown, with a `*` once a control is changed (saved with the
+session; `preset_modified` in pyshepherd).
+
+**Save as new preset...** in the same menu saves your own preset, in `presets` in Shepherd's data folder, so every
+session can use it; the menu also renames, deletes and overwrites them (`save_preset(name)`, `load_preset(name)`,
+`list_presets()`...). A built-in effect's preset holds its values, a plugin's its state. A session opened where its
+user preset is missing shows no preset, with its sound unchanged (the session keeps the values).
 
 [Ladder Synth editor](../app/ladder-synth-editor.png) · [FM Six editor](../app/fm-six-editor.png) ·
-[Macro Oscillator editor](../app/macro-oscillator-editor.png) · [Daisy Drums editor](../app/daisy-drums-editor.png)
+[Macro Oscillator editor](../app/macro-oscillator-editor.png) · [Macro Drums editor](../app/macro-drums-editor.png)
 
 ## Mixer
 
@@ -86,28 +92,26 @@ Parameters are named by a *controller* text and set with a value from 0 to 1 (th
 | Controller | Parameter |
 | --- | --- |
 | `'param:<index>'` | A parameter of the instrument plugin, by its index. |
-| `'synth:<id>'` | A parameter of the test synth: `attack`, `decay`, `sustain`, `release`, `waveform`, `cutoff`, `resonance`, `mpe`. |
 | `'fx:<effect uuid>:<index or id>'` | A parameter of an effect (see below). |
 | `'cc:<number>'` | A control change sent to the track's output device. |
 
 ```python
-track.set_parameter('synth:cutoff', 0.3)
+track.set_parameter('param:1', 0.3)
 track.set_parameter('param:12', 0.75)
 ```
 
-While a clip of the track records with automation recording on, the changes are recorded into its lanes. The test
-synth's values are in `track.audio` as `synth_<id>` (e.g. `track.audio.synth_cutoff`, in Hz).
+While a clip of the track records with automation recording on, the changes are recorded into its lanes.
 
 ### The 8 knobs
 
 The knobs at the top of the interface control 8 parameters of the selected track:
 
 ```python
-track.set_master_knob(0, 'synth:cutoff')
+track.set_master_knob(0, 'param:1')
 track.set_master_knob_name(0, 'Bright')
 track.reset_master_knobs()                         # The first 8 parameters again
-track.reset_master_knobs(['synth:attack', 'synth:release'])
-track.audio.get_master_knobs()                     # ['synth:attack', 'synth:release', '', ...]
+track.reset_master_knobs(['param:4', 'param:5'])
+track.audio.get_master_knobs()                     # ['param:4', 'param:5', '', ...]
 ```
 
 ## Effects
@@ -154,8 +158,7 @@ They cover independent track effects for EQ, filtering, console color, dynamics,
 **StoneFire Comp** uses Airwindows' adaptive split to compress Fire and Stone separately. Lower either threshold to hear the compression in that band. Range adjusts the split, and Ratio controls the amount of compression applied to both bands.
 
 A built-in effect's values are properties of the `AudioEffect`, named by their ids, in the parameter's units
-(after `delay.set_parameter('mix', 0.4)`, `delay.mix` is `40.0`, in %). The same goes for the test synth's
-`synth_<id>` values.
+(after `delay.set_parameter('mix', 0.4)`, `delay.mix` is `40.0`, in %).
 
 ## Other track settings
 
