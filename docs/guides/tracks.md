@@ -121,6 +121,10 @@ track.reset_master_knobs(['param:4', 'param:5'])
 track.audio.get_master_knobs()                     # ['param:4', 'param:5', '', ...]
 ```
 
+In the app, a long press (or right click) on one of these knobs has *Assign parameter* (the track's parameters, by
+the instrument or device and each effect), *Rename*, *Clear assignment* and *Reset all knobs*. A long press on a
+parameter's knob in the track panel has *Assign to macro* too (see below).
+
 ## Modulators
 
 Each track has 4 modulator slots (1 to 4), each empty or a modulator that moves the track's parameters while it plays:
@@ -177,9 +181,12 @@ e.g. `mod:1:rate`; a target's depth is `mod:<slot>:target:<n>`).
 In the app, the track panel has the 4 slots on its left, each drawn as its modulator's shape: a tap on an empty one
 chooses its type, on another opens its card (its type, shape and value, its parameters and its targets; the steps are
 drawn on the shape), and a long press changes its type or clears it. A long press (or right click) on a parameter's
-knob, or on an effect's On button, has *Modulate with* each modulator, or with a new one. Modulated knobs show the range
+knob, or on an effect's On button, has two submenus: *Assign to macro* (the track's 8 knobs at the top) and *Modulate
+with* (the track's 4 modulators, *Mod 1 (LFO)*..., then *Other tracks*, a submenu each with their 4). An empty
+modulator chosen there becomes an LFO; a ticked one modulates the parameter already, and choosing it stops it. *Clear
+macro assignments* and *Clear modulation sources* show when the parameter has them. Modulated knobs show the range
 they move in, and a dot where they are now. On the Push: hold Shift and touch a knob (in the Device view), or hold
-Shift and press an effect's button (its on/off), for *Modulate with*; the **Mod** button, first in the chain, has the 4
+Shift and press an effect's button (its on/off), for the same menu; the **Mod** button, first in the chain, has the 4
 slots on the lower row, and the slot's parameters, steps and targets' depths on the encoders (Page left and right).
 
 ## Effects

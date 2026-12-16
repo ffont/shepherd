@@ -32,7 +32,8 @@ Shepherd/                  The app (CMake: Shepherd/CMakeLists.txt)
                            devices), ActionResult, defines_shepherd.h (state IDs, action addresses)
   Source/ui/               The native UI: ShepherdUI (the main component, debug hooks), ClipEditor (ClipGenerators: its generators), TrackPanel,
                            MixerPanel, KeyboardPanel, SetupPanel, PushPages (the Push's menus and pages),
-                           FreesoundPanel, DefinitionEditor, AboutPanel,
+                           FreesoundPanel, DefinitionEditor, AboutPanel, AssignMenus (the menus that assign a parameter to a macro
+                           or a modulator, on the screen and the Push),
                            ShepherdWidgets (buttons, knobs, toast...), ShepherdModel (colours, read-only state views)
   Source/push/             Push 2 and Push 3 support (protocol, display renderer, PushPage: a page on the Push, the
                            real Push: its MIDI ports and its display over USB with IOKit, usbfs or WinUSB, simulator

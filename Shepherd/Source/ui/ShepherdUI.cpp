@@ -8,6 +8,7 @@
 
 #include "../MidiEffects.h"
 #include "ShepherdUI.h"
+#include "AssignMenus.h"
 #include "TrackControllers.h"
 #include "Modulators.h"
 #include "BundledInstrumentEditor.h"
@@ -3027,7 +3028,8 @@ void ShepherdUI::appKnobIncrement (int knob, int increment)
 
 void ShepherdUI::showMasterKnobMenu (int knob)
 {
-    // Long press (or right click) on a knob at the top: clear it, rename it, or start all of them again
+    // Long press (or right click) on a knob at the top: assign a parameter to it, clear it, rename it, or start all of them
+    // again
     if (audioEngine == nullptr)
         return;
     const int track = selectedTrack;
@@ -3035,7 +3037,20 @@ void ShepherdUI::showMasterKnobMenu (int knob)
     const auto info = TrackControllers::getInfo (*audioEngine, deviceDefinitions, track, controller);
     const auto name = audioEngine->getMasterKnobName (track, knob);
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Knob " + juce::String (knob + 1) + (info.valid ? ": " + (name.isNotEmpty() ? name : info.name) : juce::String (" (nothing assigned)")));
+    menu.addSectionHeader ("Macro " + juce::String (knob + 1) + (info.valid ? ": " + (name.isNotEmpty() ? name : info.name) : juce::String (" (nothing assigned)")));
+    // The track's parameters (the one there: ticked)
+    AssignMenus::Context context { *audioEngine, deviceDefinitions, state() };
+    const auto parameters = AssignMenus::parameters (context, track, [controller] (const juce::String& c) { return c == controller; },
+                                                     [this, track, knob] (const juce::String& chosen, const juce::String& chosenName)
+    {
+        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (knob), chosen });
+        notify ("Macro " + juce::String (knob + 1) + ": " + chosenName);
+        update();
+    });
+    if (parameters.items.empty())
+        menu.addItem ("Assign parameter (add an instrument or effects)", false, false, nullptr);
+    else
+        menu.addSubMenu ("Assign parameter", parameters.toPopupMenu());
     menu.addItem ("Rename...", info.valid, false, [this, track, knob, current = name.isNotEmpty() ? name : info.name]
     {
         auto* window = new juce::AlertWindow ("Rename knob " + juce::String (knob + 1), "The name shown above its value (empty: the parameter's)", juce::MessageBoxIconType::NoIcon);
@@ -3053,7 +3068,7 @@ void ShepherdUI::showMasterKnobMenu (int knob)
     menu.addItem ("Clear assignment", controller.isNotEmpty(), false, [this, track, knob]
     {
         audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (knob), "" });
-        notify ("Knob " + juce::String (knob + 1) + ": nothing assigned");
+        notify ("Macro " + juce::String (knob + 1) + ": nothing assigned");
         update();
     });
     menu.addSeparator();
@@ -3062,7 +3077,6 @@ void ShepherdUI::showMasterKnobMenu (int knob)
         audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_RESET_MASTER_KNOBS, track);
         update();
     });
-    menu.addItem ("Assign: long press a knob in the track panel", false, false, nullptr);
     showMenu (menu, knobs[(size_t) knob].getBounds());
 }
 

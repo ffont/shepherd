@@ -59,6 +59,7 @@ public:
         std::vector<Item> submenu;
         bool hasSubmenu = false;
         bool keepOpen = false;
+        juce::Colour colour;  // Its text's (on the screen; none: the usual)
     };
 
     void addSectionHeader (const juce::String& title) { items.push_back ({ Item::Kind::header, title }); }
@@ -73,11 +74,12 @@ public:
         item.action = std::move (action);
         items.push_back (std::move (item));
     }
-    void addSubMenu (const juce::String& label, const MenuModel& submenu, bool enabled = true)
+    void addSubMenu (const juce::String& label, const MenuModel& submenu, bool enabled = true, juce::Colour colour = {})
     {
         Item item;
         item.label = label;
         item.enabled = enabled;
+        item.colour = colour;
         item.submenu = submenu.items;
         item.hasSubmenu = true;
         items.push_back (std::move (item));
@@ -102,10 +104,21 @@ public:
                 menu.addSectionHeader (item.label);
             else if (item.kind == Item::Kind::separator)
                 menu.addSeparator();
-            else if (item.hasSubmenu)
-                menu.addSubMenu (item.label, toPopupMenu (item.submenu), item.enabled);
             else
-                menu.addItem (item.label, item.enabled, item.checked, item.action);
+            {
+                juce::PopupMenu::Item entry (item.label);
+                entry.isEnabled = item.enabled;
+                entry.isTicked = item.checked;
+                entry.colour = item.colour;
+                if (item.hasSubmenu)
+                {
+                    entry.itemID = 0;  // Not an item to choose (it opens its submenu)
+                    entry.subMenu = std::make_unique<juce::PopupMenu> (toPopupMenu (item.submenu));
+                }
+                else
+                    entry.action = item.action;
+                menu.addItem (std::move (entry));
+            }
         }
         return menu;
     }

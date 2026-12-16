@@ -9,6 +9,7 @@
 #include "../MidiEffects.h"
 #include "../Modulators.h"
 #include "PushPages.h"
+#include "AssignMenus.h"
 #include "ShepherdUI.h"
 #include "TrackControllers.h"
 #include "FxVisualizations.h"
@@ -1185,85 +1186,13 @@ bool DevicePage::goBack()
 
 void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& controller)
 {
+    // Assign to a macro knob, modulate with a modulator (this track's or another's), or clear those (AssignMenus)
     const auto info = TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, controller);
-    MenuModel menu;
-    menu.addSectionHeader ("Assign " + info.name + " to a macro knob");
-    for (int m = 0; m < 8; ++m)
-    {
-        const auto current = ui.audioEngine->getMasterKnob (track, m);
-        const auto currentName = current.isEmpty() ? juce::String ("(none)") : TrackControllers::getInfo (*ui.audioEngine, ui.deviceDefinitions, track, current).name;
-        menu.addItem ("Knob " + juce::String (m + 1) + ": " + currentName, true, current == controller, [&ui, track, m, controller, name = info.name]
-        {
-            ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (m), controller });
-            ui.notify ("Macro knob " + juce::String (m + 1) + ": " + name);
-        });
-    }
-    // Modulate with a modulator (a quarter of the range at first: an effect's on/off, all of it), or stop it, or with a
-    // new one (in the first empty slot); a target's depth: remove it
-    if (TrackAudioEngine::canBeModulated (controller))
-    {
-        menu.addSectionHeader ("Modulate " + info.name);
-        const juce::String depth = controller.endsWith (":on") ? "-1" : "0.25";
-        for (int slot = 0; slot < Modulators::numSlots; ++slot)
-        {
-            const int type = ui.audioEngine->getModulatorType (track, slot);
-            if (type == Modulators::none)
-                continue;
-            const auto name = Modulators::getName (slot, type);
-            const auto targets = ui.audioEngine->getModulations (track, slot);
-            const bool modulates = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
-            if (modulates)
-                menu.addItem ("Remove " + name + " modulation", [&ui, track, slot, controller]
-                {
-                    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { juce::String (slot + 1), controller });
-                });
-            else
-                menu.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [&ui, track, slot, name, controller, depth, target = info.name]
-                {
-                    ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (slot + 1), controller, depth });
-                    ui.notify (name + " modulates " + target);
-                });
-        }
-        const int empty = ui.audioEngine->getFirstEmptyModulatorSlot (track);
-        for (int type = 0; type < Modulators::types().size() && empty >= 0; ++type)
-            menu.addItem ("Modulate with a new " + Modulators::typeName (type), [&ui, track, empty, type, controller, depth, target = info.name]
-            {
-                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (empty + 1), Modulators::types()[type] });
-                ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
-                ui.notify (Modulators::getName (empty, type) + " modulates " + target);
-            });
-        // The modulators of the other tracks (a submenu each)
-        const auto tracks = ShepherdModel::getTracks (ui.state());
-        for (int t = 0; t < (int) tracks.size(); ++t)
-        {
-            if (t == track)
-                continue;
-            MenuModel other;
-            const auto key = ui.audioEngine->modulationTargetKey (t, track, controller);
-            for (int slot = 0; slot < Modulators::numSlots; ++slot)
-            {
-                const int type = ui.audioEngine->getModulatorType (t, slot);
-                if (type == Modulators::none)
-                    continue;
-                const auto name = Modulators::getName (slot, type);
-                const auto targets = ui.audioEngine->getModulations (t, slot);
-                if (std::any_of (targets.begin(), targets.end(), [&key] (const auto& target) { return target.first == key; }))
-                    other.addItem ("Remove " + name + " modulation", [&ui, t, slot, key]
-                    {
-                        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, t, { juce::String (slot + 1), key });
-                    });
-                else
-                    other.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [&ui, t, slot, name, key, depth, target = info.name]
-                    {
-                        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, t, { juce::String (slot + 1), key, depth });
-                        ui.notify ("Track " + juce::String (t + 1) + " " + name + " modulates " + target);
-                    });
-            }
-            if (! other.items.empty())
-                menu.addSubMenu ("Track " + juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString(), other);
-        }
-    }
-    else if (controller.startsWith ("mod:") && controller.contains (":target:"))
+    AssignMenus::Context context { *ui.audioEngine, ui.deviceDefinitions, ui.state() };
+    context.notify = [&ui] (const juce::String& text) { ui.notify (text); };
+    auto menu = AssignMenus::forParameter (context, track, controller);
+    // A modulator's target depth: remove it
+    if (controller.startsWith ("mod:") && controller.contains (":target:"))
     {
         const int slot = Modulators::slotIndex (controller.fromFirstOccurrenceOf ("mod:", false, false).upToFirstOccurrenceOf (":", false, false));
         const auto targets = ui.audioEngine->getModulations (track, slot);

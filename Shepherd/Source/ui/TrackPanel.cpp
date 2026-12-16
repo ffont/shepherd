@@ -9,6 +9,7 @@
 #include "../MidiEffects.h"
 #include "BundledInstrumentEditor.h"
 #include "TrackPanel.h"
+#include "AssignMenus.h"
 #include "Modulators.h"
 #include "FxVisualizations.h"
 #include "TrackControllers.h"
@@ -1485,106 +1486,21 @@ void TrackPanel::makeAssignable (juce::Slider& slider, const juce::String& contr
 
 void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component* target)
 {
-    // "Assign to master knob 1-8" (one parameter per knob: it replaces the one there)
-    const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
-    juce::PopupMenu menu;
+    // Assign to a macro knob, modulate with a modulator (this track's or another's), or clear those (AssignMenus)
+    AssignMenus::Context context { engine, deviceDefinitions, sequencer.getState() };
+    context.notify = notify;
+    context.onModulator = [safe = juce::Component::SafePointer<TrackPanel> (this)] (int t, int slot)
+    {
+        if (safe != nullptr && t == safe->track)
+            safe->setOpenModulator (slot);
+    };
+    context.onChanged = [safe = juce::Component::SafePointer<TrackPanel> (this)]
+    {
+        if (safe != nullptr)
+            safe->rebuildCards();
+    };
+    auto menu = AssignMenus::forParameter (context, track, controller).toPopupMenu();
     menu.setLookAndFeel (lookAndFeel.get());
-    menu.addSectionHeader ("Assign " + (info.name.isNotEmpty() ? info.name : controller) + " to master knob");
-    const int current = engine.getMasterKnobOf (track, controller);
-    for (int k = 0; k < 8; ++k)
-    {
-        const auto assigned = engine.getMasterKnob (track, k);
-        auto assignedName = engine.getMasterKnobName (track, k);
-        if (assignedName.isEmpty() && assigned.isNotEmpty())
-            assignedName = TrackControllers::getInfo (engine, deviceDefinitions, track, assigned).name;
-        menu.addItem ("Knob " + juce::String (k + 1) + (assignedName.isNotEmpty() && k != current ? "  (replaces " + assignedName + ")" : juce::String()),
-                      true, k == current, [this, controller, k, name = info.name]
-                      {
-                          engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (k), controller });
-                          if (notify)
-                              notify ("Master knob " + juce::String (k + 1) + ": " + name);
-                          rebuildCards();
-                      });
-    }
-    if (current >= 0)
-    {
-        menu.addSeparator();
-        menu.addItem ("Unassign from knob " + juce::String (current + 1), [this, current]
-        {
-            engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MASTER_KNOB, track, { juce::String (current), "" });
-            rebuildCards();
-        });
-    }
-    // Modulate with a modulator (a quarter of the range at first: an effect's on/off, all of it), or stop it; or with a
-    // new one, in the first empty slot
-    if (TrackAudioEngine::canBeModulated (controller))
-    {
-        menu.addSectionHeader ("Modulate " + (info.name.isNotEmpty() ? info.name : controller));
-        const juce::String depth = controller.endsWith (":on") ? "-1" : "0.25";
-        for (int slot = 0; slot < Modulators::numSlots; ++slot)
-        {
-            const int type = engine.getModulatorType (track, slot);
-            if (type == Modulators::none)
-                continue;
-            const auto name = Modulators::getName (slot, type);
-            const auto targets = engine.getModulations (track, slot);
-            const bool modulates = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
-            if (modulates)
-                menu.addItem ("Remove " + name + " modulation", [this, slot, controller]
-                {
-                    engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, track, { juce::String (slot + 1), controller });
-                });
-            else
-                menu.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [this, slot, controller, depth]
-                {
-                    setOpenModulator (slot);
-                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (slot + 1), controller, depth });
-                });
-        }
-        const int empty = engine.getFirstEmptyModulatorSlot (track);
-        for (int type = 0; type < Modulators::types().size() && empty >= 0; ++type)
-            menu.addItem ("Modulate with a new " + Modulators::typeName (type), [this, empty, type, controller, depth]
-            {
-                if (engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track, { juce::String (empty + 1), Modulators::types()[type] }).isOk())
-                {
-                    setOpenModulator (empty);
-                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
-                }
-            });
-        // The modulators of the other tracks (a submenu each, in its colour)
-        const auto tracks = ShepherdModel::getTracks (sequencer.getState());
-        for (int t = 0; t < (int) tracks.size(); ++t)
-        {
-            if (t == track)
-                continue;
-            juce::PopupMenu other;
-            const auto key = engine.modulationTargetKey (t, track, controller);
-            for (int slot = 0; slot < Modulators::numSlots; ++slot)
-            {
-                const int type = engine.getModulatorType (t, slot);
-                if (type == Modulators::none)
-                    continue;
-                const auto name = Modulators::getName (slot, type);
-                const auto targets = engine.getModulations (t, slot);
-                if (std::any_of (targets.begin(), targets.end(), [&key] (const auto& target) { return target.first == key; }))
-                    other.addItem ("Remove " + name + " modulation", [this, t, slot, key]
-                    {
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, t, { juce::String (slot + 1), key });
-                    });
-                else
-                    other.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [this, t, slot, key, depth]
-                    {
-                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, t, { juce::String (slot + 1), key, depth });
-                    });
-            }
-            if (other.getNumItems() == 0)
-                continue;
-            juce::PopupMenu::Item item ("Modulators of " + juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString());
-            item.subMenu = std::make_unique<juce::PopupMenu> (other);
-            item.colour = ShepherdColours::trackColour (t);
-            menu.addItem (std::move (item));
-        }
-    }
     ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 

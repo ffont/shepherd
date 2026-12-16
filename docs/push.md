@@ -213,8 +213,8 @@ one or two upper-row button slots depending on the labels.
 | Shift + Left / Right | Moves the selected effect |
 | Delete + effect button | Removes the effect |
 | Mute + effect button | Toggles bypass |
-| Shift + effect button | Assigns the effect's on/off to a macro knob; Modulate with a modulator |
-| Shift + touch an encoder | Assigns the parameter to a macro knob or renames its macro; Modulate with a modulator |
+| Shift + effect button | Assign to macro, Modulate with, for the effect's on/off |
+| Shift + touch an encoder | Assign to macro, Modulate with (submenus); clears those; renames its macro |
 | Add Device (Push 3 swap button) | Opens the source menu |
 
 **Shift + track button** opens track settings for naming, colour, monitoring and source. **Source** offers
@@ -235,9 +235,10 @@ attack, decay, sustain, release and mode; the steps' number, rate, mode, order, 
 and value, then the steps' values and their chances (8 a page), then its targets: an encoder for each one's depth (lit from the middle: negative
 depths move it down). Shift + touch a depth's encoder to remove that target.
 
-To modulate a parameter, hold Shift, touch its encoder and choose **Modulate with** a modulator, or with a new one (in
-the first empty slot); or **Remove** it. The menu also lists the modulators of the other tracks (a submenu each), to modulate it from
-another track. Hold Shift and press an effect's button to modulate its on/off (it is off
+To modulate a parameter, hold Shift, touch its encoder and choose **Modulate with**: the track's 4 modulators (an
+empty one becomes an LFO; a checked one modulates it already, and choosing it stops it), then those of the other
+tracks (a submenu each). **Assign to macro** puts it on one of the track's macro knobs; **Clear macro assignments** and
+**Clear modulation sources** show when it has them. Hold Shift and press an effect's button to modulate its on/off (it is off
 while the modulation takes it below the middle). Modulated parameters show a dot where they are now.
 
 <img src="push/modulators.png" width="720"/>
