@@ -135,7 +135,7 @@ Each track has 4 modulator slots (1 to 4), each empty or a modulator that moves 
   the same values repeat (Seed picks another sequence).
 - **Notes**: the velocity or the pitch (between Low and High) of the last note, or how many notes are held (8 is all),
   smoothed, held after the notes end or back to 0.
-- **Audio follower**: follows the audio of this track or another, after its effects. Its algorithm is Envelope (for
+- **Audio follower**: follows the audio of this track (the default) or another chosen in its Track list, after its effects. Its algorithm is Envelope (for
   now): the level, from -48 dB (0) to 0 dB (1), with attack, release and gain.
 
 Each moves up to 8 parameters, by a depth from -1 to 1 of the parameter's range, around the parameter's own value. Their

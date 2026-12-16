@@ -862,7 +862,7 @@ class Track(BaseShepherdClass):
         3 4 bars, 4 8 bars: the same values repeat, with tempo sync), 'seed' (0..99) and 'polarity'.
         Notes: 'source' (0 velocity, 1 pitch, 2 notes held, 8 is all), 'low' and 'high' (MIDI notes: the pitch
         range), 'smooth' (0..2000 ms), 'after' (0 hold the value after the notes end, 1 back to 0) and 'polarity'.
-        Audio follower (always unipolar): 'algorithm' (0 envelope), 'track' (0 this track, or a track number:
+        Audio follower (always unipolar): 'algorithm' (0 envelope), 'track' (0 this track, the default, or a track number 1..16:
         the one followed, after its effects), 'attack' (0.1..500 ms), 'release' (1..2000 ms) and 'gain'
         (-24..24 dB; 0 at -48 dB, 1 at 0 dB)."""
         return self._track_action('/track/setModulatorParameter', [slot, parameter, value], wait=wait)

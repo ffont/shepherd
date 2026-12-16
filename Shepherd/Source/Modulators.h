@@ -106,6 +106,15 @@ namespace Modulators
         return beats[juce::jlimit (0, 11, index)];
     }
 
+    /** The tracks an audio follower can follow: this one (0, the default), or track 1 to 16. */
+    inline juce::StringArray trackChoices()
+    {
+        juce::StringArray choices { "This track" };
+        for (int i = 1; i <= 16; ++i)
+            choices.add ("Track " + juce::String (i));
+        return choices;
+    }
+
     inline std::vector<EffectParameterSpec> getParameters (int type)
     {
         if (type == envelope)
@@ -157,7 +166,7 @@ namespace Modulators
                      { "polarity", "Polarity", "", 0.0f, 1.0f, 1.0f, -1.0f, { "Bipolar", "Unipolar" } } };
         if (type == audio)
             return { { "algorithm", "Follow", "", 0.0f, 0.0f, 0.0f, -1.0f, { "Envelope" } },
-                     { "track", "Track", "", 0.0f, 16.0f, 0.0f },
+                     { "track", "Track", "", 0.0f, 16.0f, 0.0f, -1.0f, trackChoices() },
                      { "attack", "Attack", " ms", 0.1f, 500.0f, 10.0f, 30.0f },
                      { "release", "Release", " ms", 1.0f, 2000.0f, 150.0f, 200.0f },
                      { "gain", "Gain", " dB", -24.0f, 24.0f, 0.0f } };

@@ -1737,7 +1737,16 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
         if (! spec.choices.isEmpty())
         {
             auto* box = card->add (std::make_unique<juce::ComboBox>());
-            box->addItemList (spec.choices, 1);
+            if (type == Modulators::audio && spec.id == "track")
+            {
+                // The track followed: this one, or another by its name
+                box->addItem (spec.choices[0], 1);
+                const auto tracks = ShepherdModel::getTracks (sequencer.getState());
+                for (int i = 0; i < juce::jmin ((int) tracks.size(), spec.choices.size() - 1); ++i)
+                    box->addItem (juce::String (i + 1) + ": " + tracks[(size_t) i].getProperty (ShepherdIDs::name).toString(), i + 2);
+            }
+            else
+                box->addItemList (spec.choices, 1);
             box->setSelectedId (juce::roundToInt (value) + 1, juce::dontSendNotification);
             box->onChange = [this, box, slotText, specId = spec.id]
             {
