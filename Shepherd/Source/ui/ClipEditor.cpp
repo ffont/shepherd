@@ -330,7 +330,7 @@ ClipEditor::ClipEditor (Sequencer& sequencerToUse) : sequencer (sequencerToUse)
                     safe->notify ("BPM multiplier: " + multiplierLabel (value));
             }), true);
         });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bpmMultiplierButton));
+        ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (&bpmMultiplierButton));
     };
     zoomInButton.onTap = [this] { if (audioMode()) audioView.zoom (0.5); else zoom (0.5); update(); };
     zoomOutButton.onTap = [this] { if (audioMode()) audioView.zoom (2.0); else zoom (2.0); update(); };
@@ -645,7 +645,7 @@ void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
         if (safe != nullptr) { safe->setClipProperty (stepPluginNamesId, ! safe->stepPluginNames()); safe->update(); }
     });
     menu.addSubMenu ("Row names: " + rowNamesLabels[(int) stepRowNames()], names);
-    menu.showMenuAsync (rowNote >= 0 ? juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition))
+    ShepherdMenus::show (menu, rowNote >= 0 ? juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition))
                                      : juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
 }
 
@@ -696,7 +696,7 @@ void ClipEditor::showMaxLengthMenu()
                 set (beats);
         }), true);
     });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&maxLengthButton));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (&maxLengthButton));
 }
 
 juce::String ClipEditor::algorithmName (int index)
@@ -781,7 +781,7 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
                 safe->refresh();
                 safe->owner.generatorChanged();
             });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&algorithmButton));
+        ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (&algorithmButton));
     };
     patternButton.onTap = [this]
     {
@@ -795,7 +795,7 @@ ClipEditor::GeneratorPanel::GeneratorPanel (ClipEditor& ownerToUse) : owner (own
                 safe->refresh();
                 safe->owner.generatorChanged();
             });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&patternButton));
+        ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (&patternButton));
     };
     addChildComponent (patternButton);
     // Generate as many times as wanted: each replaces the sequence with a new one
@@ -2080,7 +2080,7 @@ void ClipEditor::showExpressionMenu (bool forPads)
     });
     if (showMenuOnPush && showMenuOnPush (menu, false))
         return;
-    menu.toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (expressionButton).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu.toPopupMenu(), juce::PopupMenu::Options().withTargetComponent (expressionButton).withParentComponent (getTopLevelComponent()));
 }
 
 void ClipEditor::showLanesMenu (bool forPads)
@@ -2130,7 +2130,7 @@ void ClipEditor::showLanesMenu (bool forPads)
     }
     if (showMenuOnPush && showMenuOnPush (menu, false))
         return;
-    menu.toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lanesButton).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (8));
+    ShepherdMenus::show (menu.toPopupMenu(), juce::PopupMenu::Options().withTargetComponent (lanesButton).withParentComponent (getTopLevelComponent()).withMaximumNumColumns (8));
 }
 
 void ClipEditor::update()
@@ -2334,7 +2334,7 @@ void ClipEditor::showSpectralStretch()
     }
     if (showMenuOnPush && showMenuOnPush (menu, false))
         return;
-    menu.toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&spectralStretchButton));
+    ShepherdMenus::show (menu.toPopupMenu(), juce::PopupMenu::Options().withTargetComponent (&spectralStretchButton));
 }
 #endif
 
@@ -4476,7 +4476,7 @@ void ClipEditor::showPlayFromMenu (double beat, juce::Point<int> screenPosition,
             });
         }
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition)));
 }
 
 //==============================================================================

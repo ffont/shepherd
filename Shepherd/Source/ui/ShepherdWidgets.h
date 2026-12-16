@@ -66,6 +66,71 @@ private:
 /** The look of the app's popups (menus, combo box lists, callouts, alerts): black, with white text and light
     section titles, and menu items big enough for fingers. The app's default look and feel; panels with their own
     (e.g. for their sliders) start from it too. */
+/** Menus whose submenus open with a click or a tap on their item, as a menu of their own in the same place (with
+    "Back" to the menu before), not by hovering on it: JUCE's open while the pointer rests on their item, which on a
+    touch screen needs the finger held there. A click or a tap outside closes it, as other menus. Use show() for the
+    app's menus instead of PopupMenu::showMenuAsync. */
+namespace ShepherdMenus
+{
+    namespace Detail
+    {
+        constexpr int firstOwnId = 0x7ff00000;  // The ids of the items that open submenus (not passed to callbacks)
+
+        inline juce::PopupMenu withTappableSubMenus (const juce::PopupMenu& source, const juce::PopupMenu::Options& options,
+                                                     std::function<void (int)> callback, std::function<void()> back,
+                                                     const juce::String& title)
+        {
+            // An empty copy of the source keeps its look and feel
+            auto result = source;
+            result.clear();
+            if (back != nullptr)
+            {
+                result.addItem (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xb9 Back")), back);
+                if (title.isNotEmpty())
+                    result.addSectionHeader (title);
+                else
+                    result.addSeparator();
+            }
+            int ownId = firstOwnId;
+            for (juce::PopupMenu::MenuItemIterator it (source); it.next();)
+            {
+                juce::PopupMenu::Item item (it.getItem());
+                if (item.subMenu != nullptr)
+                {
+                    // Opens its submenu (after this menu closes), whose Back opens this one again
+                    auto subMenu = std::make_shared<juce::PopupMenu> (*item.subMenu);
+                    const auto label = item.text;
+                    std::function<void()> reopen = [source, options, callback, back, title]
+                    {
+                        auto again = withTappableSubMenus (source, options, callback, back, title);
+                        again.showMenuAsync (options, [callback] (int id) { if (callback != nullptr && id > 0 && id < firstOwnId) callback (id); });
+                    };
+                    item.subMenu.reset();
+                    item.itemID = ownId++;
+                    item.text = label + juce::String (juce::CharPointer_UTF8 ("  \xe2\x80\xba"));
+                    item.action = [subMenu, options, callback, reopen, label]
+                    {
+                        juce::MessageManager::callAsync ([subMenu, options, callback, reopen, label]
+                        {
+                            auto menu = withTappableSubMenus (*subMenu, options, callback, reopen, label);
+                            menu.showMenuAsync (options, [callback] (int id) { if (callback != nullptr && id > 0 && id < firstOwnId) callback (id); });
+                        });
+                    };
+                }
+                result.addItem (std::move (item));
+            }
+            return result;
+        }
+    }
+
+    /** Shows the menu (callback: the id of the item chosen, if it has one; items with actions run them). */
+    inline void show (const juce::PopupMenu& menu, const juce::PopupMenu::Options& options, std::function<void (int)> callback = {})
+    {
+        auto shown = Detail::withTappableSubMenus (menu, options, callback, nullptr, {});
+        shown.showMenuAsync (options, [callback] (int id) { if (callback != nullptr && id > 0 && id < Detail::firstOwnId) callback (id); });
+    }
+}
+
 class ShepherdLookAndFeel : public juce::LookAndFeel_V4
 {
 public:

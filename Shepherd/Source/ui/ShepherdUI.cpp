@@ -3538,7 +3538,7 @@ void ShepherdUI::clearSceneClips (int scene)
 
 void ShepherdUI::showMenu (juce::PopupMenu& menu, juce::Rectangle<int> target)
 {
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (target)).withParentComponent (this));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (target)).withParentComponent (this));
 }
 
 void ShepherdUI::showClipMenu (int track, int scene)
@@ -4598,7 +4598,7 @@ void ShepherdUI::showPluginEditor (std::shared_ptr<PluginSlot> slot, const juce:
                     // The preset menu, in the editor's window
                     const int trackIndex = sequencer.getTrackIndexWithUUID (uuid);
                     if (audioEngine != nullptr && trackIndex >= 0)
-                        makePresetMenu (trackIndex, {}).toPopupMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&button));
+                        ShepherdMenus::show (makePresetMenu (trackIndex, {}).toPopupMenu(), juce::PopupMenu::Options().withTargetComponent (&button));
                 });
             static_cast<BundledInstrumentEditor*> (editor.get())->presetLabel = [this, uuid]
             {

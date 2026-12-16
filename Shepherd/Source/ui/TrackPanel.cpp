@@ -1381,7 +1381,7 @@ void TrackPanel::showAddEffectMenu (bool midi, juce::Component* target)
         menu.addSeparator();
         menu.addSubMenu ("Plugin", plugins);
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
 std::vector<std::pair<juce::Slider*, juce::Label*>> TrackPanel::addPluginParameterKnobs (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid, juce::Colour colour)
@@ -1585,7 +1585,7 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
             menu.addItem (std::move (item));
         }
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
 juce::Component* TrackPanel::makePageBox (Card& card, std::shared_ptr<PluginSlot> slot, const juce::String& effectUuid)
@@ -1647,7 +1647,7 @@ void TrackPanel::showModulatorTypeMenu (int slot, juce::Component* target, std::
     menu.addSectionHeader ("Modulator " + juce::String (slot + 1));
     for (int type = 0; type < Modulators::types().size(); ++type)
         menu.addItem (Modulators::typeName (type), true, type == current, [onType, type] { onType (type); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
 void TrackPanel::modulatorSlotTapped (int slot)
@@ -1688,7 +1688,32 @@ void TrackPanel::showModulatorSlotMenu (int slot, juce::Component* target)
                 setOpenModulator (-1);
         });
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+}
+
+std::vector<std::vector<int>> TrackPanel::flowColumns (const std::vector<int>& heights, int height, int maxColumns)
+{
+    // Items (by index) in columns of up to that height, in order; more height if they need more columns than that
+    int total = 0;
+    for (const int h : heights)
+        total += h;
+    for (int limit = juce::jmax (1, height);; limit += 10)
+    {
+        std::vector<std::vector<int>> columns;
+        int used = limit;
+        for (int i = 0; i < (int) heights.size(); ++i)
+        {
+            if (used + heights[(size_t) i] > limit && ! (columns.empty() == false && columns.back().empty()))
+            {
+                columns.emplace_back();
+                used = 0;
+            }
+            columns.back().push_back (i);
+            used += heights[(size_t) i];
+        }
+        if ((int) columns.size() <= maxColumns || limit > total)
+            return columns;
+    }
 }
 
 void TrackPanel::addModulatorCard (juce::Colour colour)
@@ -1702,14 +1727,15 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     const auto slotText = juce::String (m + 1);
     const auto modColour = TrackAudioEngine::modulatorColour (m);
     const bool isSteps = type == Modulators::steps;
-    // Its width: the parameters in up to 3 rows (steps: 2, under their bars; at least 2 columns), then the shape and
-    // the targets
+    // Its width: the parameters in columns, filled from the top (lists take less height than knobs) as the panel's
+    // height lets them (steps: under their bars), then the shape and the targets
     const bool tempoSync = engine.getModulatorParameter (track, m, "sync") > 0.5f;
-    int numControls = 0;
+    std::vector<int> controlHeights;
     for (const auto& spec : Modulators::getParameters (type))
-        numControls += Modulators::isShownAsControl (type, spec.id, tempoSync) ? 1 : 0;
-    const int maxRows = isSteps ? 2 : 3;
-    const int columns = juce::jmax (2, (numControls + maxRows - 1) / maxRows), cellWidth = 92, targetsWidth = 240;
+        if (Modulators::isShownAsControl (type, spec.id, tempoSync))
+            controlHeights.push_back (spec.choices.isEmpty() ? knobCellHeight : listCellHeight);
+    const int bodyHeight = viewport.getHeight() - 52 - (isSteps ? 116 : 0);
+    const int columns = juce::jmax (2, (int) flowColumns (controlHeights, bodyHeight, 99).size()), cellWidth = 92, targetsWidth = 240;
     const int leftWidth = juce::jmax (columns * cellWidth, isSteps ? 330 : 0);
     auto* card = new Card (Modulators::getName (m, type).toUpperCase(), modColour, 16 + leftWidth + 10 + targetsWidth);
     cards.insert (0, card);
@@ -1922,17 +1948,34 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
             visualization->setBounds (right.removeFromTop (juce::jmin (70, right.getHeight() / 4)));
             right.removeFromTop (6);
         }
-        const int rowsCount = ((int) controls.size() + columns - 1) / columns;
-        const int cellWidth = b.getWidth() / columns, cellHeight = rowsCount > 0 ? juce::jmin (b.getHeight() / rowsCount, 110) : 0;
-        for (int i = 0; i < (int) controls.size(); ++i)
+        // The controls in columns from the top (lists their height; knobs share what is left, up to 110)
+        std::vector<int> heights;
+        for (const auto& control : controls)
+            heights.push_back (dynamic_cast<juce::ComboBox*> (control.first) != nullptr ? listCellHeight : knobCellHeight);
+        const auto flow = flowColumns (heights, b.getHeight(), columns);
+        const int cellWidth = b.getWidth() / juce::jmax (1, (int) flow.size());
+        for (int c = 0; c < (int) flow.size(); ++c)
         {
-            auto cell = juce::Rectangle<int> (b.getX() + (i % columns) * cellWidth, b.getY() + (i / columns) * cellHeight, cellWidth, cellHeight).reduced (3, 0);
-            controls[(size_t) i].second->setBounds (cell.removeFromBottom (16));
-            auto* control = controls[(size_t) i].first;
-            if (dynamic_cast<juce::ComboBox*> (control) != nullptr)
-                control->setBounds (cell.removeFromBottom (30).withTrimmedBottom (4));  // Above its name
-            else
-                control->setBounds (cell);
+            int used = 0, knobs = 0;
+            for (const int i : flow[(size_t) c])
+            {
+                used += heights[(size_t) i];
+                knobs += heights[(size_t) i] == knobCellHeight ? 1 : 0;
+            }
+            const int extra = knobs > 0 ? juce::jmax (0, b.getHeight() - used) / knobs : 0;
+            int y = b.getY();
+            for (const int i : flow[(size_t) c])
+            {
+                const bool list = heights[(size_t) i] == listCellHeight;
+                const int height = list ? listCellHeight : juce::jmin (110, knobCellHeight + extra);
+                auto cell = juce::Rectangle<int> (b.getX() + c * cellWidth, y, cellWidth, height).reduced (3, 0);
+                y += height;
+                controls[(size_t) i].second->setBounds (cell.removeFromBottom (16));
+                if (list)
+                    controls[(size_t) i].first->setBounds (cell.removeFromBottom (30).withTrimmedBottom (4));  // Above its name
+                else
+                    controls[(size_t) i].first->setBounds (cell);
+            }
         }
         targetsLabel->setBounds (right.removeFromTop (18));
         const int rowHeight = juce::jlimit (18, 26, (right.getHeight() - 30) / juce::jmax (1, Modulators::maxTargets));
@@ -2011,7 +2054,7 @@ void TrackPanel::showAddModulationMenu (int slot, juce::Component* target)
     }
     if (menu.getNumItems() <= 1)
         menu.addItem ("No parameters (add an instrument or effects)", false, false, nullptr);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
+    ShepherdMenus::show (menu, juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
 
 void TrackPanel::refreshModulation()

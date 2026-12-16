@@ -132,7 +132,10 @@ private:
     /** The knobs' modulation arcs (and modulated plugin knobs at their own values), at 30 Hz. */
     void refreshModulation();
     static inline std::map<juce::String, int> openModulators;  // The slot open, by track uuid (while the app runs)
-    static inline bool editingChances = false;  // Steps: a drag edits their chances (not their values)
+    static inline bool editingChances = false;
+    // The modulator card's parameters: the height of a list's cell and a knob's (at least), and how they go in columns
+    static constexpr int listCellHeight = 50, knobCellHeight = 78;
+    static std::vector<std::vector<int>> flowColumns (const std::vector<int>& heights, int height, int maxColumns);  // Steps: a drag edits their chances (not their values)
     class ModulatorSlotButton;
     juce::OwnedArray<ModulatorSlotButton> modulatorSlots;
     static constexpr int modulatorColumnWidth = 58;
