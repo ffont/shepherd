@@ -1689,7 +1689,7 @@ void DevicePage::draw (juce::Graphics& g)
     else if (slot.type == "delay")
     {
         auto v = std::make_unique<DelayVisualization> (colour);
-        v->setValues (get ("time", 375.0f), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f);
+        v->setValues (BuiltInEffects::getDelayMilliseconds (get ("time", 375.0f), get ("sync", 0.0f), get ("rate", 5.0f)), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f);
         visualization = std::move (v);
     }
     else if (slot.type == "reverb")

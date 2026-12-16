@@ -91,6 +91,8 @@ struct BuiltInEffects
     static juce::StringArray getTypes();
     static juce::String getName (const juce::String& type);
     static std::vector<EffectParameterSpec> getParameters (const juce::String& type);
+    /** The delay's time in ms: its Time, or with Sync its Rate at the session's tempo. */
+    static float getDelayMilliseconds (float time, float sync, float rate);
 
     /** Presets of an effect: values of its parameters (in their units; the others: their defaults). The first is
         "Default" (all the defaults). */
@@ -140,6 +142,8 @@ public:
     std::atomic<int> modulatedOn { -1 };  // Its on/off moved by a modulator (audio thread; -1: none)
     bool isOff() const { const int on = modulatedOn.load(); return on >= 0 ? on == 0 : bypassed.load(); }
     std::atomic<float> inputLevelDb { -100.0f };  // RMS level at the input of the effect (last block), for the UI
+    /** The session's tempo, for effects that follow it (set by the engine's timer). */
+    static inline std::atomic<double> tempoBpm { 120.0 };
 
 protected:
     std::array<std::atomic<float>, 16> parameters {};

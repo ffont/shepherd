@@ -73,6 +73,28 @@ juce::String BuiltInEffects::getName (const juce::String& type)
     return type;
 }
 
+namespace
+{
+    // The delay's tempo rates (its Rate, with Sync) and their lengths in beats
+    const juce::StringArray& delayRateNames()
+    {
+        static const juce::StringArray names { "1/32", "1/16T", "1/16", "1/16.", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2", "1 bar" };
+        return names;
+    }
+    double delayRateBeats (int index)
+    {
+        static const double beats[] { 0.125, 1.0 / 6.0, 0.25, 0.375, 1.0 / 3.0, 0.5, 0.75, 2.0 / 3.0, 1.0, 1.5, 2.0, 4.0 };
+        return beats[juce::jlimit (0, 11, index)];
+    }
+}
+
+float BuiltInEffects::getDelayMilliseconds (float time, float sync, float rate)
+{
+    if (sync < 0.5f)
+        return time;
+    return (float) (delayRateBeats (juce::roundToInt (rate)) * 60000.0 / juce::jmax (1.0, AudioEffectModule::tempoBpm.load()));
+}
+
 std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::String& type)
 {
     if (MidiEffects::isMidiType (type))
@@ -102,7 +124,9 @@ std::vector<EffectParameterSpec> BuiltInEffects::getParameters (const juce::Stri
     if (type == "delay")
         return { { "time", "Time", " ms", 10.0f, 2000.0f, 375.0f, 400.0f },
                  { "feedback", "Feedback", " %", 0.0f, 95.0f, 35.0f },
-                 { "mix", "Mix", " %", 0.0f, 100.0f, 30.0f } };
+                 { "mix", "Mix", " %", 0.0f, 100.0f, 30.0f },
+                 { "sync", "Sync", "", 0.0f, 1.0f, 0.0f, -1.0f, { "Off", "Tempo" } },  // Tempo: Rate instead of Time
+                 { "rate", "Rate", "", 0.0f, 11.0f, 5.0f, -1.0f, delayRateNames() } };
     if (type == "reverb")
         return { { "size", "Size", " %", 0.0f, 100.0f, 50.0f },
                  { "damping", "Damping", " %", 0.0f, 100.0f, 50.0f },
@@ -443,10 +467,10 @@ namespace
         void prepare (double newSampleRate, int) override
         {
             sampleRate = newSampleRate;
-            lines.setSize (2, (int) (sampleRate * 2.1) + 4);
+            lines.setSize (2, (int) (sampleRate * 4.1) + 4);  // Up to 4 s (a bar at 60 BPM, with Sync)
             lines.clear();
             writePosition = 0;
-            currentDelay = targetDelay = delayInSamples (getParameter (0));
+            currentDelay = targetDelay = delayInSamples (timeInMilliseconds());
             fade = 1.0f;
         }
         void process (juce::AudioBuffer<float>& buffer, int numSamples) override
@@ -456,7 +480,7 @@ namespace
                 return;
             const float feedback = juce::jlimit (0.0f, 0.95f, getParameter (1) * 0.01f);
             const float mix = juce::jlimit (0.0f, 1.0f, getParameter (2) * 0.01f);
-            const double requested = delayInSamples (getParameter (0));
+            const double requested = delayInSamples (timeInMilliseconds());
             const int channels = juce::jmin (2, buffer.getNumChannels());
             const float fadeStep = 1.0f / (float) juce::jmax (1.0, sampleRate * 0.06);  // 60 ms crossfades
             for (int i = 0; i < numSamples; ++i)
@@ -488,6 +512,11 @@ namespace
         }
         void reset() override { lines.clear(); }
     private:
+        // Time, or with Sync the rate at the session's tempo
+        float timeInMilliseconds() const
+        {
+            return BuiltInEffects::getDelayMilliseconds (getParameter (0), getParameter (3), getParameter (4));
+        }
         double delayInSamples (float milliseconds) const
         {
             return juce::jlimit (1.0, (double) lines.getNumSamples() - 3.0, (double) milliseconds * 0.001 * sampleRate);
@@ -2804,6 +2833,7 @@ void TrackAudioEngine::timerCallback()
     if (needsRebuild)
         rebuild();
     updateSettledBpm();
+    AudioEffectModule::tempoBpm.store (juce::jmax (1.0, lastSeenBpm));
     updateFreezing();
     updateAudioClips();
 }

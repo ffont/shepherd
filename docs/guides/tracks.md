@@ -209,7 +209,7 @@ delay.remove()
 | --- | --- |
 | `filter` | `mode` (low-pass, high-pass, band-pass), `cutoff`, `resonance` |
 | `eq` | `lowFreq`, `lowGain`, `lowQ`, `mid1Freq`, `mid1Gain`, `mid1Q`, `mid2Freq`, `mid2Gain`, `mid2Q`, `highFreq`, `highGain`, `highQ` |
-| `delay` | `time`, `feedback`, `mix` |
+| `delay` | `time`, `feedback`, `mix`, `sync` (Off, Tempo: `rate` instead of `time`), `rate` (1/32 to 1 bar, with triplets and dotted) |
 | `reverb` | `size`, `damping`, `width`, `mix` |
 | `drive` | `drive`, `tone`, `mix` |
 | `compressor` | `threshold`, `ratio`, `attack`, `release`, `makeup` |

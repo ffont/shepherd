@@ -1033,6 +1033,7 @@ void TrackPanel::rebuildCards()
         std::vector<std::pair<juce::Slider*, juce::Label*>> pluginKnobs;  // Effect plugins: their parameters
         juce::Component* pluginPages = nullptr;                           // and their page selector
         std::vector<juce::Slider*> sliders;  // Synchronised with the state (changed elsewhere: visualization, knobs)
+        std::vector<juce::Component::SafePointer<juce::ComboBox>> lists;  // The same, for the choice parameters
         FxVisualization* visualization = nullptr;
         std::function<void()> refreshVisualization;
         auto get = [effect] (const char* id, float defaultValue) { return (float) effect.getProperty (id, defaultValue); };
@@ -1146,6 +1147,8 @@ void TrackPanel::rebuildCards()
                     box->addItemList (spec.choices, 1);
                     box->setSelectedId (juce::roundToInt (value) + 1, juce::dontSendNotification);
                     box->onChange = [this, box, uuid, id = spec.id] { engine.setParameterAction (track, "fx:" + uuid + ":" + id, (float) (box->getSelectedId() - 1)); };
+                    box->getProperties().set ("parameter", spec.id);
+                    lists.push_back (box);
                     controls.push_back ({ box, card->add (makeLabel (spec.name, 12.0f)) });
                     controls.back().second->setJustificationType (juce::Justification::centred);
                 }
@@ -1164,7 +1167,7 @@ void TrackPanel::rebuildCards()
             else if (type == "delay")
             {
                 auto* v = card->add (std::make_unique<DelayVisualization> (colour));
-                refreshVisualization = [v, get] { v->setValues (get ("time", 375.0f), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f); };
+                refreshVisualization = [v, get] { v->setValues (BuiltInEffects::getDelayMilliseconds (get ("time", 375.0f), get ("sync", 0.0f), get ("rate", 5.0f)), get ("feedback", 35.0f) * 0.01f, get ("mix", 30.0f) * 0.01f); };
                 visualization = v;
             }
             else if (type == "reverb")
@@ -1215,7 +1218,7 @@ void TrackPanel::rebuildCards()
         }
         if (visualization != nullptr)
             visualization->setEffectOn (! bypassed);
-        card->refresh = [sliders, effect, refreshVisualization, slot, pluginKnobs, refreshPresets]
+        card->refresh = [sliders, lists, effect, refreshVisualization, slot, pluginKnobs, refreshPresets]
         {
             if (refreshPresets)
                 refreshPresets();
@@ -1227,6 +1230,11 @@ void TrackPanel::rebuildCards()
                 if (! slider->isMouseButtonDown() && std::abs (value - slider->getValue()) > 1.0e-6)
                     slider->setValue (value, juce::dontSendNotification);
             }
+            // And the lists
+            for (const auto& list : lists)
+                if (list != nullptr && ! list->isPopupActive())
+                    list->setSelectedId (juce::roundToInt ((float) effect.getProperty (list->getProperties()["parameter"].toString(), list->getSelectedId() - 1)) + 1,
+                                         juce::dontSendNotification);
             if (refreshVisualization)
                 refreshVisualization();
             if (slot != nullptr && slot->instance != nullptr)
