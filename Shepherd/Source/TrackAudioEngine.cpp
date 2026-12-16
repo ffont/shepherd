@@ -3485,6 +3485,12 @@ std::shared_ptr<PluginSlot> TrackAudioEngine::getInstrumentSlot (int trackIndex)
     return it != pluginSlots.end() ? it->second : nullptr;
 }
 
+juce::String TrackAudioEngine::getInstrumentNoteName (int trackIndex, int note) const
+{
+    const auto slot = getInstrumentSlot (trackIndex);
+    return slot != nullptr && slot->instance != nullptr ? BundledInstruments::getNoteName (*slot->instance, note) : juce::String();
+}
+
 std::shared_ptr<PluginSlot> TrackAudioEngine::getEffectPluginSlot (int, const juce::String& effectUuid) const
 {
     const auto it = pluginSlots.find (effectUuid);

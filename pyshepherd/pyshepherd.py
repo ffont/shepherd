@@ -119,6 +119,8 @@ parameters_data = {
     'stepbasenote': (int, "step_base_note"),
     'steps': (int, "steps"),  # A row's length (STEP_ROW_LENGTH)
     'stepdrumnames': (str, "step_drum_names"),
+    'steprownames': (str, "step_row_names"),  # "notes", "numbers" or "drums"
+    'steppluginnames': (str, "step_plugin_names"),
     'generatorautoapply': (str, "generator_auto_apply"),
     'steprows': (str, "step_rows"),
     'stepsize': (float, "step_size"),
@@ -1126,7 +1128,7 @@ class Clip(BaseShepherdClass):
 
     def set_property(self, name, value, wait=True):
         """Sets a setting of the clip: the step sequencer's (editorView 'roll' or 'steps', stepRows, stepBaseNote,
-        stepSize in beats, stepDrumNames, generatorAutoApply, polymeter, maxClipLengthInBeats) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
+        stepSize in beats, stepRowNames, stepPluginNames, stepDrumNames, generatorAutoApply, polymeter, maxClipLengthInBeats) or an audio clip's (audioGain dB, audioSpeed, audioStretch, audioPitch in
         semitones, audioStart in seconds, audioBpm, audioFollowTempo)."""
         if isinstance(value, bool):
             value = 1 if value else 0
@@ -1160,8 +1162,18 @@ class Clip(BaseShepherdClass):
         return self.set_property('stepSize', beats, wait=wait)
 
     def set_step_drum_names(self, enabled, wait=True):
-        """Whether the step sequencer names its rows as General MIDI drums."""
-        return self.set_property('stepDrumNames', bool(enabled), wait=wait)
+        """Whether the step sequencer names its rows as General MIDI drums (or note names); see set_step_row_names."""
+        return self.set_property('stepRowNames', 'drums' if enabled else 'notes', wait=wait)
+
+    def set_step_row_names(self, names, wait=True):
+        """How the step sequencer names its rows: 'notes' (C1...), 'numbers' (MIDI note numbers) or 'drums' (General MIDI
+        drums, note names for the others). Clips without it follow stepDrumNames (drums by default)."""
+        return self.set_property('stepRowNames', names, wait=wait)
+
+    def set_step_plugin_names(self, enabled, wait=True):
+        """Whether the rows take the names the track's instrument gives its notes, when it has them (Macro Drums: its
+        pads' models), before the row names (on by default)."""
+        return self.set_property('stepPluginNames', bool(enabled), wait=wait)
 
     def set_generator_auto_apply(self, on, wait=True):
         """Whether the clip editor's generator makes a new sequence as soon as one of its parameters changes (off: only

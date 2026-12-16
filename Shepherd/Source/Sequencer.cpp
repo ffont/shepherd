@@ -2951,7 +2951,7 @@ ActionResult Sequencer::processSessionAction (const juce::String& action, const 
     return ActionResult::fail("Unknown action: " + action);
 }
 
-const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames", "generatorAutoApply", "polymeter", "maxClipLengthInBeats",
+const char* const Sequencer::clipPropertiesAllowed[] = { "editorView", "stepRows", "stepBaseNote", "stepSize", "stepDrumNames", "stepRowNames", "stepPluginNames", "generatorAutoApply", "polymeter", "maxClipLengthInBeats",
                                                          "audioGain", "audioSpeed", "audioStretch", "audioPitch", "audioStart", "audioBpm", "audioFollowTempo", nullptr };
 
 std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name, const juce::String& text)
@@ -2973,7 +2973,11 @@ std::optional<juce::var> Sequencer::clipPropertyValue (const juce::String& name,
         if (!number() || *number() <= 0.0) return std::nullopt;  // Polymeter clips always have one
         return juce::var(*number());
     }
-    if (name == "stepDrumNames" || name == "generatorAutoApply" || name == "audioFollowTempo" || name == "polymeter"){
+    if (name == "stepRowNames"){
+        if (text != "notes" && text != "numbers" && text != "drums") return std::nullopt;
+        return juce::var(text);
+    }
+    if (name == "stepDrumNames" || name == "stepPluginNames" || name == "generatorAutoApply" || name == "audioFollowTempo" || name == "polymeter"){
         if (text != "0" && text != "1") return std::nullopt;
         return juce::var(text == "1");
     }

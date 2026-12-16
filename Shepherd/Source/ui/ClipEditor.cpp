@@ -73,7 +73,9 @@ namespace
 
     // The step sequencer's settings, in the clip
     const juce::Identifier& editorViewId = ShepherdIDs::editorView, & stepRowsId = ShepherdIDs::stepRows, & stepBaseNoteId = ShepherdIDs::stepBaseNote,
-                          & stepSizeId = ShepherdIDs::stepSize, & stepDrumNamesId = ShepherdIDs::stepDrumNames;
+                          & stepSizeId = ShepherdIDs::stepSize, & stepDrumNamesId = ShepherdIDs::stepDrumNames,
+                          & stepRowNamesId = ShepherdIDs::stepRowNames, & stepPluginNamesId = ShepherdIDs::stepPluginNames;
+    const juce::StringArray rowNamesValues { "notes", "numbers", "drums" }, rowNamesLabels { "Note names", "Note numbers", "Drum names" };
 
     // General MIDI drum names (35..81)
     juce::String drumName (int note)
@@ -491,7 +493,15 @@ bool ClipEditor::stepsMode() const { return clipState().getProperty (editorViewI
 int ClipEditor::stepRows() const { return juce::jlimit (1, 64, (int) clipState().getProperty (stepRowsId, 16)); }
 int ClipEditor::stepBaseNote() const { return juce::jlimit (0, 127, (int) clipState().getProperty (stepBaseNoteId, 36)); }
 double ClipEditor::stepSize() const { return juce::jlimit (0.0625, 4.0, (double) clipState().getProperty (stepSizeId, 0.25)); }
-bool ClipEditor::stepDrumNames() const { return clipState().getProperty (stepDrumNamesId, true); }
+ClipEditor::RowNames ClipEditor::stepRowNames() const
+{
+    // Clips from before stepRowNames: drum names or note names (stepDrumNames)
+    const auto state = clipState();
+    if (! state.hasProperty (stepRowNamesId))
+        return (bool) state.getProperty (stepDrumNamesId, true) ? RowNames::drums : RowNames::notes;
+    return (RowNames) juce::jmax (0, rowNamesValues.indexOf (state.getProperty (stepRowNamesId).toString()));
+}
+bool ClipEditor::stepPluginNames() const { return clipState().getProperty (stepPluginNamesId, true); }
 
 void ClipEditor::setClipProperty (const juce::Identifier& id, const juce::var& value)
 {
@@ -509,7 +519,14 @@ void ClipEditor::clampLowestNote()
 
 juce::String ClipEditor::rowName (int note) const
 {
-    const auto drum = stepDrumNames() ? drumName (note) : juce::String();
+    // The instrument's name (with the plugin names on), then the drum name, the note's name or its number
+    if (stepPluginNames() && getInstrumentNoteName != nullptr)
+        if (const auto name = getInstrumentNoteName (track, note); name.isNotEmpty())
+            return name;
+    const auto names = stepRowNames();
+    if (names == RowNames::numbers)
+        return juce::String (note);
+    const auto drum = names == RowNames::drums ? drumName (note) : juce::String();
     return drum.isNotEmpty() ? drum : noteName (note);
 }
 
@@ -616,7 +633,18 @@ void ClipEditor::showStepRowsMenu (int rowNote, juce::Point<int> screenPosition)
         }), true);
     });
     menu.addSubMenu ("Lowest note: " + noteName (stepBaseNote()), base);
-    menu.addItem ("Drum names", true, stepDrumNames(), [safe] { if (safe != nullptr) { safe->setClipProperty (stepDrumNamesId, ! safe->stepDrumNames()); safe->update(); } });
+    juce::PopupMenu names;
+    for (int i = 0; i < rowNamesValues.size(); ++i)
+        names.addItem (rowNamesLabels[i], true, (int) stepRowNames() == i, [safe, i]
+        {
+            if (safe != nullptr) { safe->setClipProperty (stepRowNamesId, rowNamesValues[i]); safe->update(); }
+        });
+    names.addSeparator();
+    names.addItem ("Use plugin names when available", true, stepPluginNames(), [safe]
+    {
+        if (safe != nullptr) { safe->setClipProperty (stepPluginNamesId, ! safe->stepPluginNames()); safe->update(); }
+    });
+    menu.addSubMenu ("Row names: " + rowNamesLabels[(int) stepRowNames()], names);
     menu.showMenuAsync (rowNote >= 0 ? juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPosition))
                                      : juce::PopupMenu::Options().withTargetComponent (&stepRowsButton));
 }
@@ -2337,7 +2365,7 @@ std::array<PushDisplay::KnobInfo, 8> ClipEditor::getPushStepsKnobs()
     const int steps = Polymeter::rowSteps (clipState(), pushRowNote);
     return {{ { "ROWS", juce::String (stepRows()), colour },
               { "BASE NOTE", noteName (stepBaseNote()), colour },
-              { "DRUM NAMES", stepDrumNames() ? "On" : "Off", colour },
+              { "ROW NAMES", juce::StringArray { "Notes", "Numbers", "Drums" } [(int) stepRowNames()] + (stepPluginNames() ? " + plugin" : ""), colour },
               { "POLYMETER", info.polymeter ? "On" : "Off", colour },
               info.polymeter ? PushDisplay::KnobInfo { "MAX LENGTH", barsLabel (info.maxLength, meter()), colour } : PushDisplay::KnobInfo {},
               { "ROW", rowName (pushRowNote), colour },
@@ -2369,7 +2397,15 @@ void ClipEditor::pushStepsKnobIncrement (int knob, int increment)
             setClipProperty (stepBaseNoteId, juce::jlimit (0, 127, stepBaseNote() + increment));
             padsLowestNote = lowestNote = stepBaseNote();
             break;
-        case 2: setClipProperty (stepDrumNamesId, increment > 0); break;
+        case 2:
+        {
+            // Through the names, each with and without the plugin's: notes + plugin, notes, numbers + plugin...
+            const int now = (int) stepRowNames() * 2 + (stepPluginNames() ? 0 : 1);
+            const int next = juce::jlimit (0, 5, now + (increment > 0 ? 1 : -1));
+            if (next / 2 != (int) stepRowNames()) setClipProperty (stepRowNamesId, rowNamesValues[next / 2]);
+            if ((next % 2 == 0) != stepPluginNames()) setClipProperty (stepPluginNamesId, next % 2 == 0);
+            break;
+        }
         case 3: setClipProperty (ShepherdIDs::polymeter, increment > 0); break;
         case 4:
             if (polymeter())

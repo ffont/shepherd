@@ -46,6 +46,7 @@ void Clip::loadStateFromOtherClipState(const juce::ValueTree& otherClipState, bo
         replaceSequence(otherClipState, otherClipState.getProperty(ShepherdIDs::clipLengthInBeats));
         // The step sequencer's settings, polymeter and the rows' lengths
         for (const auto& id : {ShepherdIDs::editorView, ShepherdIDs::stepRows, ShepherdIDs::stepBaseNote, ShepherdIDs::stepSize, ShepherdIDs::stepDrumNames,
+                               ShepherdIDs::stepRowNames, ShepherdIDs::stepPluginNames,
                                ShepherdIDs::polymeter, ShepherdIDs::maxClipLengthInBeats}){
             if (otherClipState.hasProperty(id)){
                 state.setProperty(id, otherClipState.getProperty(id), nullptr);

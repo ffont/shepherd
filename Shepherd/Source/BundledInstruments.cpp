@@ -70,6 +70,8 @@ namespace
         }
         void changeProgramName (int, const juce::String&) override {}
         void releaseResources() override {}
+        // The name of a note (as the step sequencer's rows), or empty
+        virtual juce::String noteName (int) { return {}; }
 
         void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
         {
@@ -666,6 +668,15 @@ namespace
                      "String Machine", "Chiptune" };
         }
 
+        juce::String noteName (int note) override
+        {
+            // A pad's model (its first parameter)
+            const int pad = note - firstNote;
+            if (! juce::isPositiveAndBelow (pad, numPads))
+                return {};
+            return getParameters()[pad * controlsPerPad]->getCurrentValueAsText();
+        }
+
         MacroDrums() : Instrument (drums)
         {
             // Each pad: model, harmonics, timbre, morph, decay, colour, tune (-24..+24 semitones from C3), level
@@ -1208,7 +1219,7 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
                                      group ("HIT", { first + 4, first + 5, first + 6, first + 7 }, colour, Graph::envelope,
                                             { -1, first + 4, -1, -1 }) } });
                 pages.back().groups[1].name = "HIT";
-                pages.back().tab = juce::String (36 + pad);  // (The editor's tab: the pad's MIDI note)
+                pages.back().tab = juce::String (pad + 1) + " (" + juce::String (36 + pad) + ")";  // (The editor's tab: the pad and its MIDI note)
             }
             return pages;
         }
@@ -1217,5 +1228,12 @@ std::vector<BundledInstruments::ControlPage> BundledInstruments::getControlPages
         case Kind::none:
             break;
     }
+    return {};
+}
+
+juce::String BundledInstruments::getNoteName (juce::AudioPluginInstance& plugin, int note)
+{
+    if (auto* instrument = dynamic_cast<Instrument*> (&plugin))
+        return instrument->noteName (note);
     return {};
 }

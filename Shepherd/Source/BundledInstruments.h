@@ -32,4 +32,6 @@ namespace BundledInstruments
     };
     std::vector<ControlPage> getControlPages (const juce::PluginDescription&);
     bool isLadderSynth (const juce::PluginDescription&);
+    /** The name a bundled instrument gives a note (Macro Drums: its pad's model), or empty (message thread). */
+    juce::String getNoteName (juce::AudioPluginInstance&, int note);
 }

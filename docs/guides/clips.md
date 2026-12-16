@@ -110,7 +110,13 @@ clip.set_step_view(True)    # The step sequencer (False: the piano roll)
 clip.set_step_rows(8)
 clip.set_step_base_note(36) # The lowest row's note
 clip.set_step_size(0.25)    # A step is a sixteenth
+clip.set_step_row_names('drums')    # Or 'notes' (C1...) or 'numbers' (36...)
+clip.set_step_plugin_names(True)    # The instrument's names first (Macro Drums: its pads' models)
 ```
+
+The rows are named by their notes, numbers or General MIDI drums (Row names, in the rows menu). With "Use plugin
+names when available" (on by default), the instrument's own names come first: Macro Drums names each pad by its
+model (Kick, Snare, Hi-hat...).
 
 With polymeter on, each row loops at its own length (in steps). The clip loops when all the rows line up again
 (`cycle_length_in_beats`), or at `max_clip_length_in_beats` if that is shorter. The max length is always on: a

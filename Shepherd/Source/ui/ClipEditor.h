@@ -127,6 +127,7 @@ public:
     std::function<void (int track, int scene)> onFreeze;
     /** Audio tracks: their clips show their audio (see AudioClip.h) instead of the piano roll. */
     std::function<bool (int track)> isAudioTrack;
+    std::function<juce::String (int track, int note)> getInstrumentNoteName;  // The instrument's name of a note (rows), or empty
     std::function<bool (int track, int scene)> isAudioLoading;
     std::function<void (int track, int scene, const juce::URL& file)> onLoadAudioFile;  // A URL: iOS's are security scoped
     std::function<void (int track, int scene)> onImportFromFreesound;
@@ -551,7 +552,9 @@ private:
     int stepRows() const;
     int stepBaseNote() const;
     double stepSize() const;
-    bool stepDrumNames() const;
+    enum class RowNames { notes, numbers, drums };
+    RowNames stepRowNames() const;  // The rows' names: note names, numbers or drum names
+    bool stepPluginNames() const;   // The instrument's names first, if it has them
     void setClipProperty (const juce::Identifier& id, const juce::var& value);
     void setStepsMode (bool steps);
     /** The step sequencer's options (rows, lowest note, drum names); for a row (its name long pressed), also Clear row. */

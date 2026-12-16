@@ -2022,9 +2022,9 @@ void TrackPanel::resized()
     // The modulator slots, on the left
     auto column = b.removeFromLeft (modulatorColumnWidth);
     b.removeFromLeft (6);
-    const int slotHeight = juce::jmin (78, column.getHeight() / Modulators::numSlots);
-    for (auto* slot : modulatorSlots)
-        slot->setBounds (column.removeFromTop (slotHeight));
+    // (sharing the column's height: the last ones take what is left)
+    for (int i = 0; i < modulatorSlots.size(); ++i)
+        modulatorSlots[i]->setBounds (column.removeFromTop (column.getHeight() / (modulatorSlots.size() - i)));
 
     viewport.setBounds (b);
     layoutCards();

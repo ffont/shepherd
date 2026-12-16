@@ -237,6 +237,8 @@ public:
 
     /** The instrument plugin of a track, or an effect plugin (nullptr if none). */
     std::shared_ptr<PluginSlot> getInstrumentSlot (int trackIndex) const;
+    /** The name the track's instrument gives a note (bundled instruments: Macro Drums' pads), or empty. */
+    juce::String getInstrumentNoteName (int trackIndex, int note) const;
     std::shared_ptr<PluginSlot> getEffectPluginSlot (int trackIndex, const juce::String& effectUuid) const;
 
     /** The parameters of a plugin of the track (its instrument, effectUuid empty, or an effect plugin) are shown in

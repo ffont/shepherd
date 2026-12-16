@@ -141,7 +141,7 @@ the clip's for a lane).
 | Name | Value |
 | --- | --- |
 | `editorView` | `roll` or `steps` |
-| `stepRows`, `stepBaseNote`, `stepSize` (beats), `stepDrumNames` (0/1) | the step sequencer |
+| `stepRows`, `stepBaseNote`, `stepSize` (beats), `stepRowNames` (`notes`, `numbers` or `drums`), `stepPluginNames` (0/1: the instrument's names of its notes first, when it has them), `stepDrumNames` (0/1, older: drums or notes) | the step sequencer |
 | `generatorAutoApply` (0/1) | the clip editor's generator makes a new sequence as soon as a parameter changes |
 | `polymeter` (0/1), `maxClipLengthInBeats` (above 0; 64 bars when polymeter is turned on without one) | polymeter |
 | `audioGain` (dB), `audioSpeed`, `audioStretch`, `audioPitch` (semitones), `audioStart` (seconds), `audioBpm`, `audioFollowTempo` (0/1) | audio clips |

@@ -828,6 +828,7 @@ void ShepherdUI::openClipEditor (int track, int scene)
     editor->setClip (track, scene);
     editor->onFreeze = [this] (int t, int s) { toggleFreeze (t, s); };
     editor->isAudioTrack = [this] (int t) { return audioEngine != nullptr && audioEngine->isAudioTrack (t); };
+    editor->getInstrumentNoteName = [this] (int t, int note) { return audioEngine != nullptr ? audioEngine->getInstrumentNoteName (t, note) : juce::String(); };
     editor->isAudioLoading = [this] (int t, int s) { return audioEngine != nullptr && audioEngine->isClipAudioLoading (sequencer.getClipAt (t, s)); };
     editor->onLoadAudioFile = [this] (int t, int s, const juce::URL& url) { loadAudioFileIntoClip (t, s, url); };
     editor->showMenuOnPush = [this] (MenuModel& menu, bool useList)

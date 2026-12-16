@@ -365,7 +365,7 @@ the longest row); each row's steps stop at its length and the display shows row 
 
 <img src="push/step-page.png" width="720"/>
 
-**Page 2 >** shows the step settings on the encoders: rows, base note, drum names, polymeter, max length (caps the cycle
+**Page 2 >** shows the step settings on the encoders: rows, base note, row names (note names, numbers or drums, each with or without the instrument's names: Macro Drums names its pads by their models), polymeter, max length (caps the cycle
 in beats), the row (also chosen by pressing a pad) and its length in steps. **Row: clip length** makes the row use the
 clip's length again and **Clear row** removes its notes.
 
