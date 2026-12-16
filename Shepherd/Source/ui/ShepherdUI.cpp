@@ -3660,7 +3660,9 @@ void ShepherdUI::toggleFreeze (int track, int scene, bool confirmed)
     }
     else if (! clipAction (ACTION_ADDRESS_CLIP_FREEZE, track, scene).isError())  // Plays the clip (and the transport) if needed
     {
-        notify ("Freezing clip " + name + ": one cycle");
+        // (The other tracks' modulators that move this track's parameters are in the frozen audio as they move now)
+        const bool modulatedFromOthers = audioEngine != nullptr && audioEngine->isModulatedByOtherTracks (track);
+        notify ("Freezing clip " + name + ": one cycle" + (modulatedFromOthers ? " (with the modulation from other tracks as it plays now)" : ""));
     }
 }
 
@@ -4792,12 +4794,15 @@ void ShepherdUI::debugStressStep (juce::Random& random)
         case 15:
             if (audioEngine != nullptr)
             {
-                // Modulators: a slot's type, a target (a parameter of the track) added, changed or removed, or a
+                // Modulators: a slot's type, a target (a parameter of the track or another) added, changed or removed, or a
                 // modulator's parameter
                 const int slot = random.nextInt (Modulators::numSlots);
                 const auto slotText = juce::String (slot + 1);
                 const int type = audioEngine->getModulatorType (track, slot);
-                const auto groups = TrackControllers::getModulatable (*audioEngine, deviceDefinitions, track);
+                // (A third of the targets: a parameter of another track)
+                const int numTracks = (int) ShepherdModel::getTracks (state()).size();
+                const int targetTrack = numTracks > 1 && random.nextInt (3) == 0 ? random.nextInt (numTracks) : track;
+                const auto groups = TrackControllers::getModulatable (*audioEngine, deviceDefinitions, targetTrack);
                 const auto targets = audioEngine->getModulations (track, slot);
                 if (type == Modulators::none || random.nextInt (12) == 0)
                     audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATOR_TYPE, track,
@@ -4808,7 +4813,9 @@ void ShepherdUI::debugStressStep (juce::Random& random)
                 {
                     const auto& group = groups[(size_t) random.nextInt ((int) groups.size())].second;
                     if (! group.isEmpty())
-                        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, group[random.nextInt (group.size())], juce::String (random.nextFloat() * 2.0f - 1.0f, 2) });
+                        audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track,
+                                                         { slotText, audioEngine->modulationTargetKey (track, targetTrack, group[random.nextInt (group.size())]),
+                                                           juce::String (random.nextFloat() * 2.0f - 1.0f, 2) });
                 }
                 else
                 {

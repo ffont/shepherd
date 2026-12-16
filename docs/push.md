@@ -236,7 +236,8 @@ and value, then the steps' values and their chances (8 a page), then its targets
 depths move it down). Shift + touch a depth's encoder to remove that target.
 
 To modulate a parameter, hold Shift, touch its encoder and choose **Modulate with** a modulator, or with a new one (in
-the first empty slot); or **Remove** it. Hold Shift and press an effect's button to modulate its on/off (it is off
+the first empty slot); or **Remove** it. The menu also lists the modulators of the other tracks (a submenu each), to modulate it from
+another track. Hold Shift and press an effect's button to modulate its on/off (it is off
 while the modulation takes it below the middle). Modulated parameters show a dot where they are now.
 
 <img src="push/modulators.png" width="720"/>

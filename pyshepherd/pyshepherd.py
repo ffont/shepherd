@@ -867,15 +867,23 @@ class Track(BaseShepherdClass):
         (-24..24 dB; 0 at -48 dB, 1 at 0 dB)."""
         return self._track_action('/track/setModulatorParameter', [slot, parameter, value], wait=wait)
 
-    def set_modulation(self, slot, controller, depth, wait=True):
+    def _modulation_key(self, controller, track):
+        """A target's key: the controller (this track's), or 'track:<uuid>/<controller>' for another track's."""
+        if track is None or track is self or getattr(track, 'uuid', track) == self.uuid:
+            return controller
+        return 'track:{}/{}'.format(getattr(track, 'uuid', track), controller)
+
+    def set_modulation(self, slot, controller, depth, track=None, wait=True):
         """Makes the modulator in a slot (1 to 4) move a parameter (a controller, see set_parameter; an effect's
         on/off: 'fx:<uuid>:on'), by depth (-1..1 of the parameter's range), or changes its depth. A modulator has up
-        to 8 targets."""
-        return self._track_action('/track/setModulation', [slot, controller, depth], wait=wait)
+        to 8 targets. track: another track (a Track or its uuid) whose parameter it moves (the target is then
+        'track:<uuid>/<controller>'); the modulators of several tracks that move a parameter add up."""
+        return self._track_action('/track/setModulation', [slot, self._modulation_key(controller, track), depth], wait=wait)
 
-    def remove_modulation(self, slot, controller, wait=True):
-        """Stops the modulator in a slot moving a parameter (it goes back to its own value)."""
-        return self._track_action('/track/removeModulation', [slot, controller], wait=wait)
+    def remove_modulation(self, slot, controller, track=None, wait=True):
+        """Stops the modulator in a slot moving a parameter (it goes back to its own value); track: as in
+        set_modulation (or the controller as 'track:<uuid>/<controller>')."""
+        return self._track_action('/track/removeModulation', [slot, self._modulation_key(controller, track)], wait=wait)
 
     def set_master_knob(self, knob, controller, wait=True):
         """Assigns a parameter (a controller, see set_parameter; '' for none) to one of the 8 knobs at the top (0..7)."""

@@ -1551,6 +1551,39 @@ void TrackPanel::showAssignMenu (const juce::String& controller, juce::Component
                     engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
                 }
             });
+        // The modulators of the other tracks (a submenu each, in its colour)
+        const auto tracks = ShepherdModel::getTracks (sequencer.getState());
+        for (int t = 0; t < (int) tracks.size(); ++t)
+        {
+            if (t == track)
+                continue;
+            juce::PopupMenu other;
+            const auto key = engine.modulationTargetKey (t, track, controller);
+            for (int slot = 0; slot < Modulators::numSlots; ++slot)
+            {
+                const int type = engine.getModulatorType (t, slot);
+                if (type == Modulators::none)
+                    continue;
+                const auto name = Modulators::getName (slot, type);
+                const auto targets = engine.getModulations (t, slot);
+                if (std::any_of (targets.begin(), targets.end(), [&key] (const auto& target) { return target.first == key; }))
+                    other.addItem ("Remove " + name + " modulation", [this, t, slot, key]
+                    {
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, t, { juce::String (slot + 1), key });
+                    });
+                else
+                    other.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [this, t, slot, key, depth]
+                    {
+                        engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, t, { juce::String (slot + 1), key, depth });
+                    });
+            }
+            if (other.getNumItems() == 0)
+                continue;
+            juce::PopupMenu::Item item ("Modulators of " + juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString());
+            item.subMenu = std::make_unique<juce::PopupMenu> (other);
+            item.colour = ShepherdColours::trackColour (t);
+            menu.addItem (std::move (item));
+        }
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withParentComponent (getTopLevelComponent()));
 }
@@ -1669,7 +1702,16 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     const auto slotText = juce::String (m + 1);
     const auto modColour = TrackAudioEngine::modulatorColour (m);
     const bool isSteps = type == Modulators::steps;
-    auto* card = new Card (Modulators::getName (m, type).toUpperCase(), modColour, isSteps ? 760 : 680);
+    // Its width: the parameters in up to 3 rows (steps: 2, under their bars; at least 2 columns), then the shape and
+    // the targets
+    const bool tempoSync = engine.getModulatorParameter (track, m, "sync") > 0.5f;
+    int numControls = 0;
+    for (const auto& spec : Modulators::getParameters (type))
+        numControls += Modulators::isShownAsControl (type, spec.id, tempoSync) ? 1 : 0;
+    const int maxRows = isSteps ? 2 : 3;
+    const int columns = juce::jmax (2, (numControls + maxRows - 1) / maxRows), cellWidth = 92, targetsWidth = 240;
+    const int leftWidth = juce::jmax (columns * cellWidth, isSteps ? 330 : 0);
+    auto* card = new Card (Modulators::getName (m, type).toUpperCase(), modColour, 16 + leftWidth + 10 + targetsWidth);
     cards.insert (0, card);
     card->onTitleTap = [this] { setOpenModulator (-1); };
 
@@ -1801,9 +1843,24 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     for (int t = 0; t < (int) targets.size(); ++t)
     {
         const auto controller = targets[(size_t) t].first;
-        const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
+        // Its name (another track's: with its track, in its colour; a track not there anymore: missing)
+        const auto resolved = engine.resolveModulationTarget (track, controller);
+        juce::String name = "Missing (" + controller + ")";
+        juce::Colour nameColour = ShepherdColours::dimText;
+        if (resolved.track >= 0)
+        {
+            const auto info = TrackControllers::getInfo (engine, deviceDefinitions, resolved.track, resolved.controller);
+            name = info.valid ? info.name : resolved.controller;
+            nameColour = ShepherdColours::white;
+            if (resolved.track != track)
+            {
+                name = ShepherdModel::getTracks (sequencer.getState())[(size_t) resolved.track].getProperty (ShepherdIDs::name).toString() + ": " + name;
+                nameColour = ShepherdColours::trackColour (resolved.track);
+            }
+        }
         TargetRow row;
-        row.name = card->add (makeLabel (info.valid ? info.name : controller, 12.0f, ShepherdColours::white));
+        row.name = card->add (makeLabel (name, 12.0f, nameColour));
+        row.name->setTooltip (name);
         row.depth = card->add (std::make_unique<juce::Slider> (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight));
         row.depth->setRange (-1.0, 1.0);
         row.depth->getProperties().set ("bipolar", true);
@@ -1841,7 +1898,7 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     addTarget->onTap = [this, m, safe = juce::Component::SafePointer<LedButton> (addTarget)] { if (safe != nullptr) showAddModulationMenu (m, safe); };
     addTarget->setEnabled ((int) targets.size() < Modulators::maxTargets);
 
-    card->layout = [typeBox, chancesButton, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps] (juce::Rectangle<int> b, juce::Rectangle<int> header)
+    card->layout = [typeBox, chancesButton, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps, columns, targetsWidth] (juce::Rectangle<int> b, juce::Rectangle<int> header)
     {
         // The type and Clear at the right of the title (steps: Values or Chance before them)
         clear->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
@@ -1852,12 +1909,20 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
             header.removeFromRight (4);
             chancesButton->setBounds (header.removeFromRight (78).withTrimmedLeft (4));
         }
-        // Left: the shape and the parameters (4 columns); right: the targets
-        auto right = b.removeFromRight (260);
+        // Left: the parameters (in columns; steps: under their bars); right: the shape and the targets
+        auto right = b.removeFromRight (targetsWidth);
         b.removeFromRight (10);
-        visualization->setBounds (b.removeFromTop (juce::jmin (isSteps ? 110 : 70, b.getHeight() / (isSteps ? 2 : 3))));
-        b.removeFromTop (6);
-        const int columns = isSteps ? 5 : 4, rowsCount = ((int) controls.size() + columns - 1) / columns;
+        if (isSteps)
+        {
+            visualization->setBounds (b.removeFromTop (juce::jmin (110, b.getHeight() / 2)));
+            b.removeFromTop (6);
+        }
+        else
+        {
+            visualization->setBounds (right.removeFromTop (juce::jmin (70, right.getHeight() / 4)));
+            right.removeFromTop (6);
+        }
+        const int rowsCount = ((int) controls.size() + columns - 1) / columns;
         const int cellWidth = b.getWidth() / columns, cellHeight = rowsCount > 0 ? juce::jmin (b.getHeight() / rowsCount, 110) : 0;
         for (int i = 0; i < (int) controls.size(); ++i)
         {
@@ -1875,7 +1940,7 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
         {
             auto line = right.removeFromTop (rowHeight);
             row.remove->setBounds (line.removeFromRight (26).reduced (1));
-            row.depth->setBounds (line.removeFromRight (130));
+            row.depth->setBounds (line.removeFromRight (112));
             row.name->setBounds (line);
         }
         right.removeFromTop (4);
@@ -1903,22 +1968,46 @@ void TrackPanel::showAddModulationMenu (int slot, juce::Component* target)
     juce::PopupMenu menu;
     menu.setLookAndFeel (lookAndFeel.get());
     menu.addSectionHeader ("Modulate with " + Modulators::getName (slot, engine.getModulatorType (track, slot)));
-    for (const auto& [group, controllers] : TrackControllers::getModulatable (engine, deviceDefinitions, track))
+    // The parameters of a track, by group (this track's: in the menu; another's: in a submenu, as track:<uuid>/...)
+    auto addParameters = [this, &targets, slotText] (juce::PopupMenu& into, int t)
     {
-        juce::PopupMenu sub;
-        for (const auto& controller : controllers)
+        for (const auto& [group, controllers] : TrackControllers::getModulatable (engine, deviceDefinitions, t))
         {
-            const auto info = TrackControllers::getInfo (engine, deviceDefinitions, track, controller);
-            if (! info.valid)
-                continue;
-            const bool modulated = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
-            sub.addItem (controller.endsWith (":on") ? juce::String ("On/off") : info.name, ! modulated, modulated, [this, slotText, controller]
+            juce::PopupMenu sub;
+            for (const auto& controller : controllers)
             {
-                engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, controller, controller.endsWith (":on") ? "-1" : "0.25" });
-            });
+                const auto info = TrackControllers::getInfo (engine, deviceDefinitions, t, controller);
+                if (! info.valid)
+                    continue;
+                const auto key = engine.modulationTargetKey (track, t, controller);
+                const bool modulated = std::any_of (targets.begin(), targets.end(), [&key] (const auto& target) { return target.first == key; });
+                sub.addItem (controller.endsWith (":on") ? juce::String ("On/off") : info.name, ! modulated, modulated, [this, slotText, key, controller]
+                {
+                    engine.performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { slotText, key, controller.endsWith (":on") ? "-1" : "0.25" });
+                });
+            }
+            if (sub.getNumItems() > 0)
+                into.addSubMenu (group, sub);
         }
-        if (sub.getNumItems() > 0)
-            menu.addSubMenu (group, sub);
+    };
+    addParameters (menu, track);
+    const auto tracks = ShepherdModel::getTracks (sequencer.getState());
+    bool header = false;
+    for (int t = 0; t < (int) tracks.size(); ++t)
+    {
+        if (t == track)
+            continue;
+        juce::PopupMenu other;
+        addParameters (other, t);
+        if (other.getNumItems() == 0)
+            continue;
+        if (! header)
+            menu.addSectionHeader ("Other tracks");
+        header = true;
+        juce::PopupMenu::Item item (juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString());
+        item.subMenu = std::make_unique<juce::PopupMenu> (other);
+        item.colour = ShepherdColours::trackColour (t);
+        menu.addItem (std::move (item));
     }
     if (menu.getNumItems() <= 1)
         menu.addItem ("No parameters (add an instrument or effects)", false, false, nullptr);

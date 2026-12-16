@@ -1232,6 +1232,36 @@ void DevicePage::showAssignMenu (ShepherdUI& ui, int track, const juce::String& 
                 ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, track, { juce::String (empty + 1), controller, depth });
                 ui.notify (Modulators::getName (empty, type) + " modulates " + target);
             });
+        // The modulators of the other tracks (a submenu each)
+        const auto tracks = ShepherdModel::getTracks (ui.state());
+        for (int t = 0; t < (int) tracks.size(); ++t)
+        {
+            if (t == track)
+                continue;
+            MenuModel other;
+            const auto key = ui.audioEngine->modulationTargetKey (t, track, controller);
+            for (int slot = 0; slot < Modulators::numSlots; ++slot)
+            {
+                const int type = ui.audioEngine->getModulatorType (t, slot);
+                if (type == Modulators::none)
+                    continue;
+                const auto name = Modulators::getName (slot, type);
+                const auto targets = ui.audioEngine->getModulations (t, slot);
+                if (std::any_of (targets.begin(), targets.end(), [&key] (const auto& target) { return target.first == key; }))
+                    other.addItem ("Remove " + name + " modulation", [&ui, t, slot, key]
+                    {
+                        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_REMOVE_MODULATION, t, { juce::String (slot + 1), key });
+                    });
+                else
+                    other.addItem ("Modulate with " + name, (int) targets.size() < Modulators::maxTargets, false, [&ui, t, slot, name, key, depth, target = info.name]
+                    {
+                        ui.audioEngine->performTrackAction (ACTION_ADDRESS_TRACK_SET_MODULATION, t, { juce::String (slot + 1), key, depth });
+                        ui.notify ("Track " + juce::String (t + 1) + " " + name + " modulates " + target);
+                    });
+            }
+            if (! other.items.empty())
+                menu.addSubMenu ("Track " + juce::String (t + 1) + ": " + tracks[(size_t) t].getProperty (ShepherdIDs::name).toString(), other);
+        }
     }
     else if (controller.startsWith ("mod:") && controller.contains (":target:"))
     {

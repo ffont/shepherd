@@ -803,8 +803,17 @@ struct TrackAudioEngine::ModTarget
 {
     enum class Kind { builtIn, plugin, cc, onOff };
     Kind kind = Kind::builtIn;
-    juce::String controller;
-    std::array<std::atomic<float>, Modulators::numSlots> depth {};
+    juce::String controller;  // Of its track (the track whose render has it)
+    // The modulators that move it: their track (this one or another) and slot, and their depth; their offsets add up
+    struct Source { int track = 0, slot = 0; std::atomic<float> depth { 0.0f }; };
+    std::vector<std::unique_ptr<Source>> sources;  // (Made in rebuild; the audio thread reads them)
+    Source* findSource (int track, int slot) const
+    {
+        for (const auto& source : sources)
+            if (source->track == track && source->slot == slot)
+                return source.get();
+        return nullptr;
+    }
     // An effect's on/off: on when its own state (not bypassed) and the modulation are above the middle
     // Built-in effects: the module and the parameter's index, range and choices
     std::shared_ptr<AudioEffectModule> module;
@@ -849,6 +858,7 @@ TrackAudioEngine::TrackAudioEngine (Sequencer& sequencerToUse, juce::AudioDevice
     };
     rebuild();
     sequencer.processMidiEffects = [this] (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context) { processTrackMidi (trackIndex, midi, context); };
+    sequencer.afterMidiEffects = [this] { applyModulation(); };
     startTimerHz (50);  // Parameter automation (the rest every 5th tick)
     deviceManager.addChangeListener (this);  // The AUDIO_DEVICE node follows the audio device
     updateAudioDeviceNode();
@@ -2753,6 +2763,13 @@ void TrackAudioEngine::valueTreeChildRemoved (juce::ValueTree& parent, juce::Val
         needsRebuild = true;
 }
 
+void TrackAudioEngine::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
+{
+    // Tracks moved: the modulators' targets on other tracks know them by index (rebuild)
+    if (parent.hasType (ShepherdIDs::SESSION))
+        needsRebuild = true;
+}
+
 void TrackAudioEngine::valueTreeRedirected (juce::ValueTree&)
 {
     needsRebuild = true;
@@ -3129,9 +3146,12 @@ TrackAudioEngine::ControllerInfo TrackAudioEngine::getControllerInfo (int trackI
             if (! juce::isPositiveAndBelow (n, (int) targets.size()))
                 return info;
             const float depth = targets[(size_t) n].second;
-            const auto target = getControllerInfo (trackIndex, targets[(size_t) n].first);
+            // (Another track's parameter: "T3 " and its name)
+            const auto resolved = resolveModulationTarget (trackIndex, targets[(size_t) n].first);
+            const auto target = resolved.track >= 0 ? getControllerInfo (resolved.track, resolved.controller) : ControllerInfo();
             info.valid = true;
-            info.name = target.valid ? target.name : targets[(size_t) n].first;
+            info.name = (resolved.track >= 0 && resolved.track != trackIndex ? "T" + juce::String (resolved.track + 1) + " " : juce::String())
+                      + (target.valid ? target.name : resolved.track < 0 ? juce::String ("Missing") : resolved.controller);
             info.value = (depth + 1.0f) * 0.5f;
             info.valueText = (depth > 0.0f ? "+" : "") + juce::String (juce::roundToInt (depth * 100.0f)) + " %";
             return info;
@@ -3577,7 +3597,46 @@ juce::String TrackAudioEngine::getEffectiveAudioInput (int trackIndex) const
 
 bool TrackAudioEngine::canBeModulated (const juce::String& controller)
 {
-    return controller.startsWith ("param:") || controller.startsWith ("fx:") || controller.startsWith ("cc:");
+    const auto local = controller.startsWith ("track:") ? controller.fromFirstOccurrenceOf ("/", false, false) : controller;
+    return local.startsWith ("param:") || local.startsWith ("fx:") || local.startsWith ("cc:");
+}
+
+bool TrackAudioEngine::isModulatedByOtherTracks (int trackIndex) const
+{
+    if (auto render = getRenderTrack (trackIndex))
+        for (const auto& target : render->modTargets)
+            for (const auto& source : target->sources)
+                if (source->track != trackIndex)
+                    return true;
+    return false;
+}
+
+int TrackAudioEngine::getTrackIndexOf (const juce::String& uuid) const
+{
+    for (int t = 0;; ++t)
+    {
+        const auto track = getTrackState (t);
+        if (! track.isValid())
+            return -1;
+        if (track.getProperty (ShepherdIDs::uuid).toString() == uuid)
+            return t;
+    }
+}
+
+TrackAudioEngine::ModulationTarget TrackAudioEngine::resolveModulationTarget (int trackIndex, const juce::String& key) const
+{
+    // "track:<uuid>/<controller>": that track's (-1 if there is none); otherwise the modulator's own track's
+    if (! key.startsWith ("track:"))
+        return { trackIndex, key };
+    const auto uuid = key.fromFirstOccurrenceOf ("track:", false, false).upToFirstOccurrenceOf ("/", false, false);
+    return { getTrackIndexOf (uuid), key.fromFirstOccurrenceOf ("/", false, false) };
+}
+
+juce::String TrackAudioEngine::modulationTargetKey (int trackIndex, int targetTrack, const juce::String& controller) const
+{
+    if (targetTrack == trackIndex)
+        return controller;
+    return "track:" + getTrackState (targetTrack).getProperty (ShepherdIDs::uuid).toString() + "/" + controller;
 }
 
 juce::Colour TrackAudioEngine::modulatorColour (int slot)
@@ -3758,9 +3817,21 @@ ActionResult TrackAudioEngine::setModulation (int trackIndex, int slot, const ju
     if (type == Modulators::none)
         return ActionResult::fail ("Modulator slot " + juce::String (slot + 1) + " is empty (set its type first)");
     if (! canBeModulated (controller))
-        return ActionResult::fail ("Can't modulate " + controller + " (a parameter of the instrument, an effect or the device: param:, fx: or cc:)");
-    if (! controller.startsWith ("cc:") && ! getControllerInfo (trackIndex, controller).valid)
-        return ActionResult::fail ("The track has no parameter " + controller);
+        return ActionResult::fail ("Can't modulate " + controller + " (a parameter of the instrument, an effect or the device: param:, fx: or cc:;"
+                                   " of another track: track:<uuid>/<parameter>)");
+    // The parameter, of this track or another
+    const auto target = resolveModulationTarget (trackIndex, controller);
+    if (target.track < 0)
+        return ActionResult::fail ("No track " + controller.fromFirstOccurrenceOf ("track:", false, false).upToFirstOccurrenceOf ("/", false, false));
+    if (! target.controller.startsWith ("cc:") && ! getControllerInfo (target.track, target.controller).valid)
+        return ActionResult::fail ((target.track == trackIndex ? juce::String ("The track") : "Track " + juce::String (target.track + 1))
+                                   + " has no parameter " + target.controller);
+    return setModulationKey (trackIndex, slot, modulationTargetKey (trackIndex, target.track, target.controller), depth);
+}
+
+ActionResult TrackAudioEngine::setModulationKey (int trackIndex, int slot, const juce::String& controller, float depth)
+{
+    const int type = getModulatorType (trackIndex, slot);
     depth = juce::jlimit (-1.0f, 1.0f, depth);
     const auto targets = getModulations (trackIndex, slot);
     const bool existed = std::any_of (targets.begin(), targets.end(), [&controller] (const auto& t) { return t.first == controller; });
@@ -3777,9 +3848,10 @@ ActionResult TrackAudioEngine::setModulation (int trackIndex, int slot, const ju
     targetsObject.getDynamicObject()->setProperty (controller, std::round ((double) depth * 1000.0) / 1000.0);
     setModulatorsJson (trackIndex, json);
     // A new target: the engine finds its parameter; one there: only its depth
-    auto target = existed ? findModTarget (trackIndex, controller) : nullptr;
-    if (target != nullptr)
-        target->depth[(size_t) slot] = depth;
+    const auto resolved = resolveModulationTarget (trackIndex, controller);
+    auto target = existed ? findModTarget (resolved.track, resolved.controller) : nullptr;
+    if (auto* source = target != nullptr ? target->findSource (trackIndex, slot) : nullptr)
+        source->depth = depth;
     else
         rebuild();
     return ActionResult::ok();
@@ -3791,9 +3863,12 @@ ActionResult TrackAudioEngine::removeModulation (int trackIndex, int slot, const
         return ActionResult::fail ("No modulator slot " + juce::String (slot + 1) + " (1 to " + juce::String (Modulators::numSlots) + ")");
     auto json = getModulatorsJson (trackIndex).clone();
     auto* targets = getSlotJson (json, slot)["targets"].getDynamicObject();
-    if (targets == nullptr || ! targets->hasProperty (controller))
+    // (Another track's parameter: as its key, or with this track's uuid for one of its own)
+    const auto resolved = resolveModulationTarget (trackIndex, controller);
+    const auto key = resolved.track >= 0 ? modulationTargetKey (trackIndex, resolved.track, resolved.controller) : controller;
+    if (targets == nullptr || ! targets->hasProperty (key))
         return ActionResult::fail ("Modulator " + juce::String (slot + 1) + " does not modulate " + controller);
-    targets->removeProperty (controller);
+    targets->removeProperty (key);
     setModulatorsJson (trackIndex, json);
     rebuild();
     return ActionResult::ok();
@@ -3801,18 +3876,26 @@ ActionResult TrackAudioEngine::removeModulation (int trackIndex, int slot, const
 
 void TrackAudioEngine::removeModulationsOf (int trackIndex, const juce::String& prefix)
 {
-    auto json = getModulatorsJson (trackIndex).clone();
-    bool changed = false;
-    for (int slot = 0; slot < Modulators::numSlots; ++slot)
-        if (auto* targets = getSlotJson (json, slot)["targets"].getDynamicObject())
-            for (int i = targets->getProperties().size(); --i >= 0;)
-                if (const auto name = targets->getProperties().getName (i).toString(); name.startsWith (prefix))
+    // The targets of the track's parameters that start with it, by the modulators of all the tracks
+    for (int t = 0; getTrackState (t).isValid(); ++t)
+    {
+        auto json = getModulatorsJson (t).clone();
+        bool changed = false;
+        for (int slot = 0; slot < Modulators::numSlots; ++slot)
+            if (auto* targets = getSlotJson (json, slot)["targets"].getDynamicObject())
+                for (int i = targets->getProperties().size(); --i >= 0;)
                 {
-                    targets->removeProperty (name);
-                    changed = true;
+                    const auto name = targets->getProperties().getName (i).toString();
+                    const auto target = resolveModulationTarget (t, name);
+                    if (target.track == trackIndex && target.controller.startsWith (prefix))
+                    {
+                        targets->removeProperty (name);
+                        changed = true;
+                    }
                 }
-    if (changed)
-        setModulatorsJson (trackIndex, json);
+        if (changed)
+            setModulatorsJson (t, json);
+    }
 }
 
 std::shared_ptr<TrackAudioEngine::ModTarget> TrackAudioEngine::findModTarget (int trackIndex, const juce::String& controller) const
@@ -3841,16 +3924,19 @@ TrackAudioEngine::ModulationInfo TrackAudioEngine::getModulationInfo (int trackI
     ModulationInfo info;
     float low = 0.0f, high = 0.0f;
     int count = 0;
+    // By the modulators of this track and of the others
+    for (int t = 0; getTrackState (t).isValid(); ++t)
     for (int slot = 0; slot < Modulators::numSlots; ++slot)
     {
-        const int type = getModulatorType (trackIndex, slot);
+        const int type = getModulatorType (t, slot);
         if (type == Modulators::none)
             continue;
-        for (const auto& [target, depth] : getModulations (trackIndex, slot))
+        for (const auto& [key, depth] : getModulations (t, slot))
         {
-            if (target != controller || depth == 0.0f)
+            const auto target = resolveModulationTarget (t, key);
+            if (target.track != trackIndex || target.controller != controller || depth == 0.0f)
                 continue;
-            const auto range = Modulators::outputRange (Modulators::isUnipolar (type, getModulatorValues (trackIndex, slot)));
+            const auto range = Modulators::outputRange (Modulators::isUnipolar (type, getModulatorValues (t, slot)));
             low += juce::jmin (depth * range.getStart(), depth * range.getEnd());
             high += juce::jmax (depth * range.getStart(), depth * range.getEnd());
             info.colour = count++ == 0 ? modulatorColour (slot) : juce::Colours::white;
@@ -3882,21 +3968,35 @@ std::vector<std::shared_ptr<TrackAudioEngine::ModTarget>> TrackAudioEngine::make
     std::vector<std::shared_ptr<ModTarget>> targets;
     const auto trackState = getTrackState (trackIndex);
     const auto source = trackState.getChildWithName (TrackAudioIDs::TRACK_AUDIO).getProperty (TrackAudioIDs::source, "device").toString();
+    // The parameters of this track that the modulators of any track move
+    for (int s = 0; getTrackState (s).isValid(); ++s)
     for (int slot = 0; slot < Modulators::numSlots; ++slot)
     {
-        if (getModulatorType (trackIndex, slot) == Modulators::none)
+        if (getModulatorType (s, slot) == Modulators::none)
             continue;
-        for (const auto& [controller, depth] : getModulations (trackIndex, slot))
+        for (const auto& [key, depth] : getModulations (s, slot))
         {
+            const auto resolved = resolveModulationTarget (s, key);
+            if (resolved.track != trackIndex)
+                continue;
+            const auto& controller = resolved.controller;
+            auto addSource = [s, slot, depth = depth] (ModTarget& target)
+            {
+                auto source = std::make_unique<ModTarget::Source>();
+                source->track = s;
+                source->slot = slot;
+                source->depth = depth;
+                target.sources.push_back (std::move (source));
+            };
             auto existing = std::find_if (targets.begin(), targets.end(), [&controller] (const auto& t) { return t->controller == controller; });
             if (existing != targets.end())
             {
-                (*existing)->depth[(size_t) slot] = depth;
+                addSource (**existing);
                 continue;
             }
             auto target = std::make_shared<ModTarget>();
             target->controller = controller;
-            target->depth[(size_t) slot] = depth;
+            addSource (*target);
             if (controller.startsWith ("param:"))
             {
                 if (instrument == nullptr)
@@ -3995,9 +4095,13 @@ void TrackAudioEngine::syncModulators()
             continue;
         }
         for (int slot = 0; slot < Modulators::numSlots; ++slot)
-            for (const auto& [controller, depth] : getModulations (t, slot))
-                if (auto target = findModTarget (t, controller))
-                    target->depth[(size_t) slot] = depth;
+            for (const auto& [key, depth] : getModulations (t, slot))
+            {
+                const auto resolved = resolveModulationTarget (t, key);
+                auto target = findModTarget (resolved.track, resolved.controller);
+                if (auto* source = target != nullptr ? target->findSource (t, slot) : nullptr)
+                    source->depth = depth;
+            }
     }
 }
 
@@ -4059,7 +4163,6 @@ void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& 
     notes.held = notes.numHeld > 0;
     notes.firstNoteOn = notes.noteOn && ! heldBefore;
 
-    std::array<float, Modulators::numSlots> values {};
     for (int slot = 0; slot < Modulators::numSlots; ++slot)
     {
         const int type = track.modulatorType[(size_t) slot].load();
@@ -4080,16 +4183,23 @@ void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& 
                                : juce::isPositiveAndBelow (followed - 1, (int) renderTracks.size()) ? renderTracks[(size_t) (followed - 1)].get() : nullptr;
             notes.audioLevel = source != nullptr ? source->followLevel.load() : 0.0f;
         }
-        values[(size_t) slot] = Modulators::advance (type, runtime, parameters, context, currentSampleRate, notes);
-        track.modulatorOutput[(size_t) slot] = values[(size_t) slot];
+        track.modulatorOutput[(size_t) slot] = Modulators::advance (type, runtime, parameters, context, currentSampleRate, notes);
         track.modulatorStep[(size_t) slot] = runtime.step;
     }
 
-    for (auto& target : track.modTargets)
+}
+
+void TrackAudioEngine::applyModulation()
+{
+    // Audio thread, after all the tracks' MIDI effects and modulators (processModulators): each track's targets, by
+    // the modulators of any track (their offsets add up)
+    for (const auto& render : renderTracks)
+    for (auto& target : render->modTargets)
     {
         float offset = 0.0f;
-        for (int slot = 0; slot < Modulators::numSlots; ++slot)
-            offset += target->depth[(size_t) slot].load() * values[(size_t) slot];
+        for (const auto& source : target->sources)
+            if (juce::isPositiveAndBelow (source->track, (int) renderTracks.size()))
+                offset += source->depth.load() * renderTracks[(size_t) source->track]->modulatorOutput[(size_t) source->slot].load();
         switch (target->kind)
         {
             case ModTarget::Kind::builtIn:
@@ -4128,9 +4238,10 @@ void TrackAudioEngine::processModulators (TrackRender& track, juce::MidiBuffer& 
                     break;
                 const float value = juce::jlimit (0.0f, 1.0f, base + offset);
                 const int cc = juce::roundToInt (value * 127.0f);
-                if (cc != target->lastCc)
+                auto* midi = sequencer.getTrackLastSliceMidiBuffer (render->trackIndex);
+                if (cc != target->lastCc && midi != nullptr)
                 {
-                    midi.addEvent (juce::MidiMessage::controllerEvent (target->channel, target->cc, cc), 0);
+                    midi->addEvent (juce::MidiMessage::controllerEvent (target->channel, target->cc, cc), 0);
                     target->lastCc = cc;
                 }
                 target->shown = value;

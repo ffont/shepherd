@@ -157,6 +157,17 @@ track.remove_modulation(2, 'param:3')
 track.set_modulator_type(2, 'none')                # Clears the slot
 ```
 
+A modulator can also move the parameters of other tracks: their targets are `track:<uuid>/<controller>` (the
+controller as that track names it). The modulators of several tracks that move a parameter add up. If that track is
+removed, the target stays (shown as missing) and does nothing.
+
+```python
+bass, lead = session.tracks[0], session.tracks[1]
+bass.set_modulator_type(1, 'audio')                # Follows the bass
+bass.set_modulation(1, 'fx:{}:cutoff'.format(lead.audio.effects[0].uuid), -0.5, track=lead)  # Ducks the lead's filter
+bass.audio.get_modulations(1)                      # {'track:<lead uuid>/fx:...:cutoff': -0.5}
+```
+
 The modulation is not saved in the parameters: a parameter keeps its own value (set as usual, by its knob, automation
 or the plugin's own interface), and the modulators move it from there. An effect's on/off (`fx:<uuid>:on`) is on while
 its own state (on: 1, off: 0) plus the modulation is 0.5 or more. A `cc:` target sends the modulated control changes to

@@ -294,6 +294,14 @@ public:
     /** Whether a parameter can be modulated: a parameter of the track's instrument plugin or its effects (or an
         effect's on/off, "fx:<uuid>:on"), or a CC of its device (not the modulators' own). */
     static bool canBeModulated (const juce::String& controller);
+    /** A modulator's target: the track whose parameter it is (-1: no such track) and the parameter there. Targets on
+        another track are "track:<uuid>/<controller>" (the controller as that track names it). */
+    struct ModulationTarget { int track = -1; juce::String controller; };
+    ModulationTarget resolveModulationTarget (int trackIndex, const juce::String& key) const;
+    /** The key a modulator of a track gives a parameter of a track (its own: the controller). */
+    juce::String modulationTargetKey (int trackIndex, int targetTrack, const juce::String& controller) const;
+    int getTrackIndexOf (const juce::String& uuid) const;  // -1 if there is none
+    bool isModulatedByOtherTracks (int trackIndex) const;  // Whether other tracks' modulators move its parameters
     /** The colour of each slot (the knobs' arcs). */
     static juce::Colour modulatorColour (int slot);
 
@@ -409,7 +417,9 @@ private:
     std::shared_ptr<TrackRender> getRenderTrack (int trackIndex) const;
     void updateModulatorParameters (int trackIndex);  // The audio thread's copies, from the state
     void removeModulationsOf (int trackIndex, const juce::String& prefix);  // Targets that start with it
-    void processModulators (TrackRender& track, juce::MidiBuffer& midi, const MidiEffectContext& context);
+    void processModulators (TrackRender& track, juce::MidiBuffer& midi, const MidiEffectContext& context);  // Their values
+    void applyModulation();  // Their targets, on all tracks (after all the tracks' modulators)
+    ActionResult setModulationKey (int trackIndex, int slot, const juce::String& key, float depth);
     std::vector<std::shared_ptr<ModTarget>> makeModTargets (int trackIndex, const std::shared_ptr<PluginSlot>& instrument,
                                                             const std::map<juce::String, std::shared_ptr<PluginSlot>>& slots,
                                                             const std::map<juce::String, std::shared_ptr<AudioEffectModule>>& effects);
@@ -445,6 +455,7 @@ private:
     void rebuild();
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
+    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
     void valueTreeRedirected (juce::ValueTree&) override;
     void timerCallback() override;
 

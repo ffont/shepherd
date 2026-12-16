@@ -1946,6 +1946,8 @@ void Sequencer::getNextMIDISlice (int sliceNumSamples)
             if (t == watchedTrack.load())
                 reportPlayedNotes(t, *tracks->objects[t]->getLastSliceMidiBuffer(), sliceNumSamples);
         }
+        if (afterMidiEffects)
+            afterMidiEffects();
     }
     
     // 8) -------------------------------------------------------------------------------------------------

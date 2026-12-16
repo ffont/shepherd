@@ -128,10 +128,10 @@ STATE (settings)
   `audioFollowTempo` and `audioBpm`; see `TrackAudioEngine::updateFreezing` and `updateAudioClips`). The clip
   actions that would need a frozen clip frozen again (notes, length, quantize, double, record) fail.
 - Modulators (`Source/Modulators.h`): each track has 4 slots (`1` to `4`), each empty or an LFO, an envelope, steps, random, notes or an audio follower;
-  their types, parameters and targets (controllers, with a depth -1..1; an effect's on/off is `fx:<uuid>:on`) in the
+  their types, parameters and targets (controllers, with a depth -1..1; an effect's on/off is `fx:<uuid>:on`; another track's parameter `track:<uuid>/<controller>`) in the
   TRACK_AUDIO property `modulators` (JSON, by slot), set with `/track/setModulatorType`,
   `/track/setModulatorParameter`, `/track/setModulation` and `/track/removeModulation`. They run on the audio thread
-  after the MIDI effects (`TrackAudioEngine::processModulators`, from `processTrackMidi`) and never write the state.
+  after the MIDI effects (`TrackAudioEngine::processModulators`, from `processTrackMidi`), and move their targets once all the tracks' have run (`applyModulation`, from `Sequencer::afterMidiEffects`; each target is on its own track's render, with its sources: track, slot, depth, which add up) and never write the state.
   Built-in effects read the modulated value (`AudioEffectModule::getParameter`; `getBaseParameter` is their own),
   CCs are added to the track's MIDI, and plugin parameters are set by the message thread (`applyPluginModulation`, at
   50 Hz as automation: setting them on the audio thread deadlocks with hosted Audio Units). A plugin parameter's own

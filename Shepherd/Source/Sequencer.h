@@ -234,6 +234,9 @@ public:
     /** Audio thread: processes a track's MIDI of the slice with its MIDI effects (set by TrackAudioEngine; called after
         the clips and the input played, before the MIDI goes to the output devices and the instruments). */
     std::function<void (int trackIndex, juce::MidiBuffer& midi, const MidiEffectContext& context)> processMidiEffects;
+    /** Audio thread: after all the tracks' MIDI effects of the slice (set by TrackAudioEngine: the modulators move their
+        targets, on any track). */
+    std::function<void()> afterMidiEffects;
 
     /** The notes a clip's track plays (after its MIDI effects) while the clip plays, at their position in the clip (for
         the clip editor, which shows them; see watchPlayedNotes). */
