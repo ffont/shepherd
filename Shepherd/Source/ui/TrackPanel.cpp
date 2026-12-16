@@ -1727,16 +1727,17 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     const auto slotText = juce::String (m + 1);
     const auto modColour = TrackAudioEngine::modulatorColour (m);
     const bool isSteps = type == Modulators::steps;
-    // Its width: the parameters in columns, filled from the top (lists take less height than knobs) as the panel's
-    // height lets them (steps: under their bars), then the shape and the targets
+    // Its width: under the display, the parameters in columns, filled from the top (lists take less height than
+    // knobs) as the panel's height lets them, then the targets
     const bool tempoSync = engine.getModulatorParameter (track, m, "sync") > 0.5f;
     std::vector<int> controlHeights;
     for (const auto& spec : Modulators::getParameters (type))
         if (Modulators::isShownAsControl (type, spec.id, tempoSync))
             controlHeights.push_back (spec.choices.isEmpty() ? knobCellHeight : listCellHeight);
-    const int bodyHeight = viewport.getHeight() - 52 - (isSteps ? 116 : 0);
-    const int columns = juce::jmax (2, (int) flowColumns (controlHeights, bodyHeight, 99).size()), cellWidth = 92, targetsWidth = 240;
-    const int leftWidth = juce::jmax (columns * cellWidth, isSteps ? 330 : 0);
+    const int displayHeight = isSteps ? 96 : 56;
+    const int bodyHeight = viewport.getHeight() - 52 - displayHeight - 8;
+    const int columns = juce::jmax (2, (int) flowColumns (controlHeights, bodyHeight, 99).size()), cellWidth = 90, targetsWidth = 220;
+    const int leftWidth = columns * cellWidth;
     auto* card = new Card (Modulators::getName (m, type).toUpperCase(), modColour, 16 + leftWidth + 10 + targetsWidth);
     cards.insert (0, card);
     card->onTitleTap = [this] { setOpenModulator (-1); };
@@ -1924,7 +1925,7 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
     addTarget->onTap = [this, m, safe = juce::Component::SafePointer<LedButton> (addTarget)] { if (safe != nullptr) showAddModulationMenu (m, safe); };
     addTarget->setEnabled ((int) targets.size() < Modulators::maxTargets);
 
-    card->layout = [typeBox, chancesButton, clear, visualization, controls, targetsLabel, rows, addTarget, isSteps, columns, targetsWidth] (juce::Rectangle<int> b, juce::Rectangle<int> header)
+    card->layout = [typeBox, chancesButton, clear, visualization, controls, targetsLabel, rows, addTarget, displayHeight, columns, targetsWidth] (juce::Rectangle<int> b, juce::Rectangle<int> header)
     {
         // The type and Clear at the right of the title (steps: Values or Chance before them)
         clear->setBounds (header.removeFromRight (64).withTrimmedLeft (4));
@@ -1935,20 +1936,12 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
             header.removeFromRight (4);
             chancesButton->setBounds (header.removeFromRight (78).withTrimmedLeft (4));
         }
-        // Left: the parameters (in columns; steps: under their bars); right: the shape and the targets
+        // The display at the top; under it, left: the parameters (in columns), right: the targets
+        visualization->setBounds (b.removeFromTop (displayHeight));
+        b.removeFromTop (8);
         auto right = b.removeFromRight (targetsWidth);
         b.removeFromRight (10);
-        if (isSteps)
-        {
-            visualization->setBounds (b.removeFromTop (juce::jmin (110, b.getHeight() / 2)));
-            b.removeFromTop (6);
-        }
-        else
-        {
-            visualization->setBounds (right.removeFromTop (juce::jmin (70, right.getHeight() / 4)));
-            right.removeFromTop (6);
-        }
-        // The controls in columns from the top (lists their height; knobs share what is left, up to 110)
+        // The controls in columns from the top (lists their height; knobs share what is left, up to 96)
         std::vector<int> heights;
         for (const auto& control : controls)
             heights.push_back (dynamic_cast<juce::ComboBox*> (control.first) != nullptr ? listCellHeight : knobCellHeight);
@@ -1967,7 +1960,7 @@ void TrackPanel::addModulatorCard (juce::Colour colour)
             for (const int i : flow[(size_t) c])
             {
                 const bool list = heights[(size_t) i] == listCellHeight;
-                const int height = list ? listCellHeight : juce::jmin (110, knobCellHeight + extra);
+                const int height = list ? listCellHeight : juce::jmin (96, knobCellHeight + extra);
                 auto cell = juce::Rectangle<int> (b.getX() + c * cellWidth, y, cellWidth, height).reduced (3, 0);
                 y += height;
                 controls[(size_t) i].second->setBounds (cell.removeFromBottom (16));
