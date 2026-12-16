@@ -234,36 +234,40 @@ public:
     void drawRotarySliderOnly (juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float rotaryStartAngle,
                                float rotaryEndAngle, juce::Slider& slider)
     {
-        if (! (bool) slider.getProperties()["bipolar"])
-        {
-            juce::LookAndFeel_V4::drawRotarySlider (g, x, y, width, height, sliderPos, rotaryStartAngle, rotaryEndAngle, slider);
-            return;
-        }
-        const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (juce::jmin (10.0f, (float) juce::jmin (width, height) * 0.08f));
+        // The arc's line is thinner on smaller knobs (8 px on the big ones, down to 3)
+        const bool bipolar = slider.getProperties()["bipolar"];
+        const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat()
+                                .reduced (bipolar ? juce::jmin (10.0f, (float) juce::jmin (width, height) * 0.08f) : 10.0f);
         const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
         const float toAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
         const float centreAngle = (rotaryStartAngle + rotaryEndAngle) * 0.5f;
-        const float lineW = juce::jmin (8.0f, radius * 0.5f);
+        const float lineW = juce::jlimit (3.0f, 8.0f, radius * 0.24f);
         const float arcRadius = radius - lineW * 0.5f;
         juce::Path background;
         background.addCentredArc (bounds.getCentreX(), bounds.getCentreY(), arcRadius, arcRadius, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
         g.setColour (slider.findColour (juce::Slider::rotarySliderOutlineColourId));
         g.strokePath (background, juce::PathStrokeType (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        if (std::abs (toAngle - centreAngle) > 0.01f)
+        // The value: from the start, or from the centre if bipolar
+        const float from = bipolar ? centreAngle : rotaryStartAngle;
+        if (slider.isEnabled() && std::abs (toAngle - from) > 0.01f)
         {
             juce::Path value;
             value.addCentredArc (bounds.getCentreX(), bounds.getCentreY(), arcRadius, arcRadius, 0.0f,
-                                 juce::jmin (centreAngle, toAngle), juce::jmax (centreAngle, toAngle), true);
+                                 juce::jmin (from, toAngle), juce::jmax (from, toAngle), true);
             g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
             g.strokePath (value, juce::PathStrokeType (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
-        // The centre mark and the thumb
-        g.setColour (slider.findColour (juce::Slider::rotarySliderOutlineColourId).brighter (0.5f));
-        const auto top = bounds.getCentre().getPointOnCircumference (arcRadius + lineW * 0.5f + 2.0f, centreAngle);
-        g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre (top));
+        if (bipolar)
+        {
+            // The centre mark
+            g.setColour (slider.findColour (juce::Slider::rotarySliderOutlineColourId).brighter (0.5f));
+            const auto top = bounds.getCentre().getPointOnCircumference (arcRadius + lineW * 0.5f + 2.0f, centreAngle);
+            g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre (top));
+        }
+        const float thumbSize = lineW * 2.0f + 1.0f;
         const auto thumb = bounds.getCentre().getPointOnCircumference (arcRadius, toAngle);
         g.setColour (slider.findColour (juce::Slider::thumbColourId));
-        g.fillEllipse (juce::Rectangle<float> (lineW * 2.0f, lineW * 2.0f).withCentre (thumb));
+        g.fillEllipse (juce::Rectangle<float> (thumbSize, thumbSize).withCentre (thumb));
     }
 
     void drawCallOutBoxBackground (juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image&) override
