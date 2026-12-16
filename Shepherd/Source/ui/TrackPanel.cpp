@@ -2107,6 +2107,13 @@ void TrackPanel::refreshPresetBox (juce::Component* box, const juce::String& eff
 {
     if (auto* button = dynamic_cast<juce::TextButton*> (box))
     {
+        // At most twice a second: a plugin's current preset can be slow to get (an Audio Unit builds the names of
+        // all its presets for it)
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        auto& properties = button->getProperties();
+        if (properties.contains ("presetLabelTime") && now - (double) properties["presetLabelTime"] < 500.0)
+            return;
+        properties.set ("presetLabelTime", now);
         const auto label = engine.getPresetLabel (track, effectUuid);
         const auto text = (label.isNotEmpty() ? label : juce::String ("Presets")) + juce::String::fromUTF8 ("  \u25be");
         if (button->getButtonText() != text)
